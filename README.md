@@ -37,7 +37,7 @@ Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Uplo
 | Limits | **None.** No plan, no quota, no metering, no phone-home | Per-plan encoding / AI / storage quotas |
 | Infrastructure | Yours: one container + an S3 bucket | Managed: API, workers, database, CDN, backups |
 | Code | This repository, MIT licensed | **The same code**, run with `HOVOD_CLOUD=true` |
-| Support | GitHub issues & discussions | Email support, SLA on Business |
+| Support | GitHub issues | Email support, SLA on Business |
 
 The cloud is the identical open-source build with billing switched on: nothing here is crippled to sell it, and there is no "open core" edition. See **[docs/self-host-vs-cloud.md](docs/self-host-vs-cloud.md)** for the honest, feature-by-feature comparison — and [docs/cloud.md](docs/cloud.md) if you want to run a paid Hovod service yourself.
 
@@ -461,7 +461,7 @@ node scripts/check-env-docs.mjs   # Every env var in env.ts is documented
 
 </details>
 
-Requirements: Node.js ≥ 20 and FFmpeg (for the worker). More in [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md).
+Requirements: Node.js ≥ 22.23.4 and FFmpeg (for the worker). More in [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md).
 
 ---
 
@@ -619,7 +619,7 @@ v1.0 ships what is in this README and nothing more — the list below is what we
 | **Yearly billing** (cloud) — two months free | v1.1 |
 | **AV1 rendition** (SVT-AV1) as an optional top rung | later |
 
-Playback ids are 16 random characters, so a video is unlisted-by-default today, but it is not access-controlled. Want to shape what comes next? [Open a discussion](https://github.com/Synapsr/Hovod/discussions).
+Playback ids are 16 random characters, so a video is unlisted-by-default today, but it is not access-controlled. Want to shape what comes next? [Open an issue](https://github.com/Synapsr/Hovod/issues).
 
 ---
 
@@ -628,7 +628,7 @@ Playback ids are 16 random characters, so a video is unlisted-by-default today, 
 Contributions are welcome — see **[CONTRIBUTING.md](CONTRIBUTING.md)** for the workflow, the coding conventions and how to add a database migration.
 
 - **Report bugs** — [open an issue](https://github.com/Synapsr/Hovod/issues)
-- **Suggest features** — start a [discussion](https://github.com/Synapsr/Hovod/discussions)
+- **Suggest features** — [open an issue](https://github.com/Synapsr/Hovod/issues)
 - **Improve docs** — the `docs/` folder is as reviewable as the code
 
 ```bash
@@ -659,6 +659,6 @@ Security issues: please follow [SECURITY.md](SECURITY.md) rather than opening a 
 
 Built with FFmpeg, Fastify, and open-source spirit by [Synapsr](https://github.com/synapsr)
 
-[Report Bug](https://github.com/Synapsr/Hovod/issues) &bull; [Request Feature](https://github.com/Synapsr/Hovod/discussions) &bull; [Docker Guide](DOCKER.md) &bull; [Hovod Cloud](https://hovod.dev/#pricing)
+[Report Bug](https://github.com/Synapsr/Hovod/issues) &bull; [Request Feature](https://github.com/Synapsr/Hovod/issues) &bull; [Docker Guide](DOCKER.md) &bull; [Hovod Cloud](https://hovod.dev/#pricing)
 
 </div>
