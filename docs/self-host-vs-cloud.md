@@ -27,7 +27,7 @@ Everything a viewer or an editor touches:
 | **Backups & recovery** | Daily database backups with off-site copies and a tested restore path, plus object versioning on the bucket |
 | **Monitoring & upgrades** | Uptime and error monitoring, and upgrades applied for you — you never read a migration note again |
 | **Email out of the box** | Invitations, password resets and account emails already configured and deliverable |
-| **Support** | Email support, with an SLA on the Business plan. Self-host support is GitHub issues and discussions, best effort |
+| **Support** | Email support, with an SLA on the Business plan. Self-host support is GitHub issues, best effort |
 
 ## What the cloud takes away
 
