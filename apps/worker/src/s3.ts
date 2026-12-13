@@ -70,8 +70,12 @@ async function withRetry<T>(fn: () => Promise<T>, retries = MAX_RETRIES): Promis
 }
 
 export async function uploadDirectory(root: string, prefix: string): Promise<void> {
+  await uploadFiles(root, prefix, await readdir(root, { recursive: true }));
+}
+
+export async function uploadFiles(root: string, prefix: string, entries: string[]): Promise<number> {
+  let totalBytes = 0;
   const resolvedRoot = path.resolve(root);
-  const entries = await readdir(root, { recursive: true });
   const filePaths: { fullPath: string; key: string }[] = [];
 
   for (const entry of entries) {
@@ -88,6 +92,7 @@ export async function uploadDirectory(root: string, prefix: string): Promise<voi
     const fileStat = await stat(fullPath);
     if (!fileStat.isFile()) continue;
 
+    totalBytes += fileStat.size;
     filePaths.push({
       fullPath,
       key: `${prefix}/${relativePath.replaceAll('\\', '/')}`,
@@ -112,4 +117,5 @@ export async function uploadDirectory(root: string, prefix: string): Promise<voi
       })
     );
   }
+  return totalBytes;
 }

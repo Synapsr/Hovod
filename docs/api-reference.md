@@ -402,6 +402,7 @@ Filters combine with AND, except the statuses within `status`, which combine wit
       "customThumbnailKey": null,
       "durationSec": 128,
       "errorMessage": null,
+      "sourceArchive": null,
       "createdAt": "2026-06-01T12:00:00.000Z",
       "updatedAt": "2026-06-01T12:05:30.000Z",
       "thumbnailUrl": "https://cdn.example.com/playback/a1b2c3d4e5f6/thumbnail.jpg",
@@ -417,6 +418,14 @@ Filters combine with AND, except the statuses within `status`, which combine wit
 **Errors**: `400` for an invalid `cursor`, a `limit` outside 1–200, an empty or unknown `status` / unknown `sourceType`, or metadata filters exceeding the write limits. Repeating `status` or a metadata parameter (for example `metadata.genre=a&metadata.genre=b`) is also invalid; use comma-separated values only for `status`.
 
 ### `GET /v1/assets/:id` — detail
+
+Both the list (default and full) and detail responses include `sourceArchive`. A ready video remains playable with `errorMessage: null` while the worker archives its original.
+
+| `sourceArchive` | Meaning |
+|---|---|
+| `null` | No outstanding archive task. This also applies to imports without an original. |
+| `"pending"` | The worker is waiting to upload, uploading, verifying or retrying the original. |
+| `"attention"` | Automatic retries stopped. An operator must check storage and the shared upload volume. |
 
 The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. `404` for an asset of another organization.
 
@@ -435,10 +444,10 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete** is irreversible. The API cancels waiting, prioritized and delayed jobs (including retries), attempts to abort pending multipart uploads for the exact source key, deletes objects under `sources/{id}/` and `playback/{id}/`, and removes the local source file if present. Only then does it delete the row (cascading to renditions, jobs and playback sessions) and emit `asset.deleted`. There is no trash.
+**Hard delete** is irreversible. The API cancels waiting, prioritized and delayed jobs (including retries), attempts to abort pending multipart uploads for the exact source key, deletes objects under `playback/{id}/`, then deletes the row (cascading to renditions, jobs and playback sessions) in a transaction that commits only once the objects under `sources/{id}/` and the local upload directory `UPLOAD_DIR/{id}/` are gone. Only then does it emit `asset.deleted`. There is no trash.
 
 - **409** (`asset_busy`) — a worker is active, including background work after `ready`, or claimed the job during cancellation. After a worker crash, restart a worker so BullMQ can recover stalled jobs. When the queue entry is missing, recent processing records are protected for two minutes in case Redis lost data.
-- **409** (`asset_busy`) also applies during a concurrent file write or deletion, to an unconfirmed signed PUT until confirmation or expiry (15 minutes), and to a direct upload while the asset is `created` and the local file was written within the last hour.
+- **409** (`asset_busy`) also applies during a concurrent file write or deletion, to an unconfirmed signed PUT until confirmation or expiry (15 minutes), and to a direct upload while the asset is `created` and a file in its upload directory was written within the last hour.
 - **502** (`asset_delete_incomplete`) — storage cleanup failed. The API attempts each failed key up to three times in total. For persistent per-key errors the message includes the remaining count and server logs identify the keys. The row stays available for another DELETE. Cancelled jobs stay cancelled and their records show `failed` with a cancellation message. Files already removed are not restored and playback may be incomplete.
 
 Storage credentials must allow object listing and deletion. If multipart listing returns `AccessDenied` or `NotImplemented`, the API logs a warning and continues. Configure a bucket lifecycle rule to expire unfinished uploads. Object retention can prevent deletion until it expires. Deletion does not revoke previously issued PUT URLs or purge CDN caches.
@@ -548,6 +557,15 @@ A one-hour presigned download link.
 ```json
 { "data": { "downloadUrl": "https://…", "fileSizeBytes": 734003200 } }
 ```
+
+For original downloads the API checks storage before signing a URL.
+
+| HTTP status | Meaning |
+|---|---|
+| 409 `archive_pending` | The original is being archived. Retry later. |
+| 404 | No source key is available or the original object was not found. |
+| 503 `archive_attention` | Automatic retries stopped. Contact the operator. |
+| 503 | Storage could not verify the object. On AWS, missing keys can return 403 without `s3:ListBucket`, which the API treats as a verification failure. |
 
 ---
 

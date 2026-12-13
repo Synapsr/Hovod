@@ -10,10 +10,11 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
+import { ASSET_STATUS, SOURCE_ARCHIVE } from '@hovod/db';
 
 if (!process.env.HOVOD_TEST_STACK) {
   console.log('HOVOD_TEST_STACK not set — skipping cloud worker tests');
@@ -101,12 +102,46 @@ try {
   r = await api('POST', '/v1/auth/login', { email: 'active@example.test', password: 'password123' });
   const token = r.json.data.token;
 
+  // Keep the synthetic claim in the future so the live worker cannot consume it.
+  r = await api('POST', '/v1/assets', { title: 'pending' }, token);
+  const localId = r.json.data.id;
+  r = await api('PUT', `/v1/assets/${localId}/upload`, video, token, { 'content-type': 'video/mp4' });
+  assert.equal(r.status, 200);
+  // The upload is stored under the file name its source key records (input.<attempt>.mp4)
+  const [[local]] = await c.query('SELECT source_key FROM assets WHERE id = ?', [localId]);
+  assert.match(local.source_key, new RegExp(`^sources/${localId}/input\\.[A-Za-z0-9_-]+\\.mp4$`));
+  assert.ok(existsSync(`${SCRATCH}/uploads/${localId}/${local.source_key.split('/').pop()}`));
+  for (const [status, code, http] of [
+    [SOURCE_ARCHIVE.ATTENTION, 'archive_attention', 503],
+    [SOURCE_ARCHIVE.PENDING, 'archive_pending', 409],
+  ]) {
+    const metadata = { other: 42, sourceArchive: { status, due: Math.floor(Date.now() / 1000) + 3600, owner: 'private' } };
+    await c.query('UPDATE assets SET status = ?, metadata = ? WHERE id = ?', [ASSET_STATUS.READY, JSON.stringify(metadata), localId]);
+    for (const route of [`/v1/assets/${localId}`, '/v1/assets', '/v1/assets?fields=full']) {
+      const { json } = await api('GET', route, undefined, token);
+      const asset = Array.isArray(json.data) ? json.data[0] : json.data;
+      assert.equal(asset.sourceArchive, status);
+      assert.equal(asset.errorMessage, null);
+      if (route !== '/v1/assets') assert.deepEqual(asset.metadata, { other: 42 });
+    }
+    r = await api('GET', `/v1/assets/${localId}/download`, undefined, token);
+    assert.equal(r.status, http);
+    assert.equal(r.json.code, code);
+  }
+  r = await api('DELETE', `/v1/assets/${localId}`, undefined, token);
+  assert.equal(r.status, 200);
+  assert.equal(existsSync(`${SCRATCH}/uploads/${localId}`), false);
+  ok('pending originals have neutral list and detail responses and are removed on deletion');
+
   async function processOne(title) {
     let r = await api('POST', '/v1/assets', { title }, token);
     assert.equal(r.status, 201, JSON.stringify(r.json));
     const id = r.json.data.id;
     r = await api('PUT', `/v1/assets/${id}/upload`, video, token, { 'content-type': 'video/mp4' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
+    r = await api('GET', `/v1/assets/${id}/download`, undefined, token);
+    assert.equal(r.status, 404, JSON.stringify(r.json));
+    assert.match(r.json.error, /source file not found/i);
     r = await api('POST', `/v1/assets/${id}/process`, {}, token);
     assert.equal(r.status, 200, JSON.stringify(r.json));
     for (let i = 0; i < 240; i++) {
@@ -120,6 +155,21 @@ try {
   const a1 = await processOne('e2e-ok');
   assert.equal(a1.status, 'ready', a1.errorMessage); ok(`asset transcoded (${a1.durationSec}s, ${a1.renditions.length} rendition)`);
   assert.equal(a1.durationSec, 6);
+  assert.equal(a1.errorMessage, null);
+  for (let i = 0; i < 50; i++) {
+    r = await api('GET', `/v1/assets/${a1.id}/download`, undefined, token);
+    if (r.status !== 409) break;
+    assert.equal(r.json.code, 'archive_pending');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.data.fileSizeBytes, video.length);
+  assert.deepEqual(Buffer.from(await (await fetch(r.json.data.downloadUrl)).arrayBuffer()), video);
+  assert.match(a1.sourceKey, new RegExp(`^sources/${a1.id}/input\\.[A-Za-z0-9_-]+\\.mp4$`));
+  assert.equal(existsSync(`${SCRATCH}/uploads/${a1.id}`), false);
+  r = await api('GET', `/v1/assets/${a1.id}`, undefined, token);
+  assert.equal(r.json.data.sourceArchive, null);
+  ok('original download is unavailable before archival and returns the verified upload afterward');
   const [[row]] = await c.query('SELECT storage_bytes FROM assets WHERE id = ?', [a1.id]);
   assert.ok(Number(row.storage_bytes) > video.length, `storage_bytes ${row.storage_bytes} > source ${video.length}`);
   ok(`assets.storage_bytes = ${row.storage_bytes} (source ${video.length} + renditions/thumbnails)`);
