@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useBlocker, type BlockerFunction } from 'react-router-dom';
 import { useT } from '../../lib/i18n/index.js';
+import { isLeavingPage, setLeaveAsker } from '../../lib/leave-guard.js';
 import { ConfirmDialog } from '../ui/index.js';
 import { leaveNeedsConfirm } from './leave.js';
 
@@ -42,8 +43,10 @@ export function useDirtyRegistry() {
 /**
  * While `dirty`, anything that would drop the edits asks first: switching tabs
  * (through `guard`), every in-app navigation (links, Back/Forward, `navigate`),
- * held by the router before it happens, and closing or reloading the browser
- * tab (the browser's own prompt). Leaving after "Discard" navigates once.
+ * held by the router before it happens, switching or creating an organization
+ * and signing out (through `confirmLeave`, before the session changes), and
+ * closing or reloading the browser tab (the browser's own prompt, skipped once
+ * the user already agreed here). Leaving after "Discard" navigates once.
  */
 export function useLeaveGuard(dirty: boolean) {
   const { t } = useT();
@@ -72,10 +75,17 @@ export function useLeaveGuard(dirty: boolean) {
     else setPending({ proceed: run, cancel: onCancel });
   }, [dirty]);
 
+  // Organization switch, creation and sign-out (outside the page): asked before any side effect.
+  useEffect(() => {
+    if (!dirty) return;
+    return setLeaveAsker((proceed) => setPending({ proceed }));
+  }, [dirty]);
+
   // Closing or reloading the tab.
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isLeavingPage()) return;
       e.preventDefault();
       e.returnValue = '';
     };

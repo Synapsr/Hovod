@@ -22,7 +22,14 @@ const events = {
   },
   removeEventListener: (type: string, fn: unknown) => void listeners.get(type)?.delete(fn),
 };
-Object.assign(globalThis, { window: { ...events, HTMLIFrameElement: class {} }, IS_REACT_ACT_ENVIRONMENT: false });
+const location = { href: '/videos/abc' };
+const storage = new Map<string, string>();
+const localStorage = {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => void storage.set(key, value),
+  removeItem: (key: string) => void storage.delete(key),
+};
+Object.assign(globalThis, { window: { ...events, location, HTMLIFrameElement: class {} }, localStorage, IS_REACT_ACT_ENVIRONMENT: false });
 const asksBeforeUnload = () => (listeners.get('beforeunload')?.size ?? 0) > 0;
 
 /* React, React DOM and the router as the app loads them (one instance of each). */
@@ -42,7 +49,7 @@ const deps: Plugin = {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let vite: ViteDevServer;
 let rr: any, createElement: any, useState: any, createRoot: any;
-let editors: any, unsaved: any, tracks: any;
+let editors: any, unsaved: any, tracks: any, leaveGuard: any, auth: any;
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 before(async () => {
@@ -51,6 +58,8 @@ before(async () => {
   editors = await vite.ssrLoadModule('/src/components/video-detail/editor-state.ts');
   unsaved = await vite.ssrLoadModule('/src/components/video-detail/unsaved.tsx');
   tracks = await vite.ssrLoadModule('/src/components/video-detail/text-tracks.ts');
+  leaveGuard = await vite.ssrLoadModule('/src/lib/leave-guard.ts');
+  auth = await vite.ssrLoadModule('/src/lib/auth.ts');
 });
 
 after(async () => {
@@ -458,4 +467,97 @@ test('transcript: a save that fails after the line was restored leaves nothing t
   assert.equal(kept.editor().canSave, true);
   await assertBackIsHeld(kept.page, 'after a failed save');
   kept.page.unmount();
+});
+
+/* ─── Organization switch and sign-out ───────────────────── */
+
+/*
+ * The organization switcher and the account menu run their action through
+ * `confirmLeave`: the switch stores the new organization's session, sign-out
+ * clears it, then both load another page. With unsaved edits the page asks
+ * before either side effect. These run last: agreeing marks the page as left.
+ */
+
+/** What the organization switcher does once the switch is answered. */
+const switchOrg = () => {
+  auth.setToken('session-of-the-other-org');
+  leaveGuard.leavePage('/videos');
+};
+const signOut = () => auth.logout();
+const session = () => localStorage.getItem(auth.TOKEN_KEY);
+
+test('org switch and sign-out without unsaved edits run at once', async () => {
+  const { page } = await mountDescription('Hold');
+  localStorage.setItem(auth.TOKEN_KEY, 'current-session');
+  location.href = '/videos/abc';
+  leaveGuard.confirmLeave(switchOrg);
+  await settle();
+  assert.equal(page.dialogOpen(), false);
+  assert.equal(session(), 'session-of-the-other-org');
+  assert.equal(location.href, '/videos');
+  leaveGuard.confirmLeave(signOut);
+  await settle();
+  assert.equal(session(), null);
+  assert.equal(location.href, '/login');
+  page.unmount();
+});
+
+test('org switch and sign-out with unsaved edits ask first; "Keep editing" keeps the session and the edits', async () => {
+  const { page, server, editor } = await mountDescription('Hold');
+  localStorage.setItem(auth.TOKEN_KEY, 'current-session');
+  location.href = '/videos/abc';
+  editor().edit('Unsaved text');
+  await settle();
+  assert.equal(page.view.dirty, true);
+
+  for (const [what, action] of [['switch', switchOrg], ['sign-out', signOut]] as const) {
+    leaveGuard.confirmLeave(action);
+    await settle();
+    assert.equal(page.dialogOpen(), true, `${what}: the confirmation is shown`);
+    assert.equal(session(), 'current-session', `${what}: the session is untouched while asking`);
+    assert.equal(location.href, '/videos/abc');
+    await page.keepEditing();
+    assert.equal(page.dialogOpen(), false);
+    assert.equal(session(), 'current-session', `${what}: cancelled, the session is kept`);
+    assert.equal(location.href, '/videos/abc', `${what}: cancelled, the page stays`);
+    assert.equal(editor().draft, 'Unsaved text', `${what}: cancelled, the edits are kept`);
+    assert.equal(page.view.dirty, true);
+  }
+  assert.equal(server.requests.length, 0, 'nothing was saved behind the user');
+  page.unmount();
+
+  // Agreeing switches; the browser's own prompt does not ask a second time.
+  const switching = await mountDescription('Hold');
+  switching.editor().edit('Unsaved text');
+  await settle();
+  leaveGuard.confirmLeave(switchOrg);
+  await settle();
+  assert.equal(session(), 'current-session');
+  switching.page.view.guard.dialog.props.onConfirm();
+  await settle();
+  assert.equal(session(), 'session-of-the-other-org', 'agreed: the new session is stored');
+  assert.equal(location.href, '/videos');
+  let prevented = false;
+  for (const onBeforeUnload of listeners.get('beforeunload') ?? []) {
+    (onBeforeUnload as (e: unknown) => void)({ preventDefault: () => { prevented = true; }, returnValue: undefined });
+  }
+  assert.equal(prevented, false, 'no second prompt from the browser once the user agreed');
+  switching.page.unmount();
+
+  const signingOut = await mountDescription('Hold');
+  signingOut.editor().edit('Unsaved text');
+  await settle();
+  leaveGuard.confirmLeave(signOut);
+  await settle();
+  assert.equal(session(), 'session-of-the-other-org');
+  signingOut.page.view.guard.dialog.props.onConfirm();
+  await settle();
+  assert.equal(session(), null, 'agreed: signed out');
+  assert.equal(location.href, '/login');
+  signingOut.page.unmount();
+
+  // The page no longer asks once it is gone.
+  localStorage.setItem(auth.TOKEN_KEY, 'current-session');
+  leaveGuard.confirmLeave(signOut);
+  assert.equal(session(), null);
 });
