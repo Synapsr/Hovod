@@ -898,6 +898,44 @@ Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscr
 
 ---
 
+## AI assistants (OAuth)
+
+Hovod is an OAuth 2.1 authorization server for MCP clients (Claude, ChatGPT, code editors). Issuer: `APP_URL`; protected resource: `APP_URL/mcp`. Mounted in self-host and Cloud. Hovod must sit at the root of its host so the `/.well-known/` paths resolve.
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/.well-known/oauth-protected-resource/mcp` (also without `/mcp`) | `GET` | RFC 9728 metadata: `resource`, `authorization_servers`, `scopes_supported` (`read write admin offline_access`) |
+| `/.well-known/oauth-authorization-server` | `GET` | RFC 8414 metadata: S256 only, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported`, `authorization_response_iss_parameter_supported` |
+| `/oauth/authorize` | `GET` | Code flow with PKCE S256 and RFC 8707 `resource` (defaults to `APP_URL/mcp`). `redirect_uri` is required. An unknown client or unregistered `redirect_uri` gets an error page, never a redirect; later errors redirect with `error`, `state` (left out when `state` itself was refused) and `iss`. Success redirects to the dashboard consent screen `/oauth/consent?request=…` (signed, valid 10 minutes) |
+| `/oauth/token` | `POST` | Form-encoded. `authorization_code` (code valid 60 s, single use) and `refresh_token` (rotated on every use, 90 days idle; a spent token presented again within 30 s is only refused). A code presented again while its tokens live, or a spent refresh token presented again after 30 s, ends the whole connection (every sign-in of that user with that app). A connection left without any organization is ended too. `resource`, when sent, must be the MCP URL (an empty value is refused). Answers `{ access_token, token_type, expires_in: 3600, refresh_token, scope }`; errors use RFC 6749 `{ error, error_description }` |
+| `/oauth/register` | `POST` | RFC 7591 dynamic registration (`MCP_OAUTH_DCR`, on by default). JSON ≤ 8 KB, at most 5 redirect URIs, `client_name` ≤ 100 characters, always a public client (`hvd_dcr_…`, no secret). 10 per IP per hour and 500 per day (`429`); registrations without a connection are purged after 24 h |
+| `/oauth/revoke` | `POST` | RFC 7009. An access token, or a refresh token's whole family. Always `200` |
+
+A `client_id` that is an https URL with a path is a Client ID Metadata Document: Hovod fetches it (public addresses only, no redirects, 5 s, 16 KB), checks that its `client_id` matches and its auth method is `none`, and caches it for its `Cache-Control` max-age (5 minutes to 24 hours; a failing refresh keeps the copy for 7 days). A document no connection uses is dropped a day after its last use. Its `client_uri`, `logo_uri`, `policy_uri` and `tos_uri` are kept only when they are https URLs.
+
+Redirect URIs match exactly, except the port of loopback URIs (`http://127.0.0.1`, `http://localhost`, `http://[::1]`). Other http URIs, fragments, wildcards, backslashes and user info (even empty, as in `https://@host/`) are refused.
+
+Every response of these endpoints and of the dashboard API below carries `Cache-Control: no-store` and `Pragma: no-cache`, except the discovery documents (`public, max-age=300`); so does the consent page. When a route is off (registration with `MCP_OAUTH_DCR=false`, or every assistant route when the MCP server is switched off), its path answers a JSON `404 { "error": "Not found" }`, never the dashboard.
+
+Access tokens (`hvd_at_…`) and refresh tokens (`hvd_rt_…`) are opaque and stored as HMACs with `API_KEY_SECRET` (else `JWT_SECRET`). They are accepted on `/mcp` only, never on `/v1`. A connection ends when its user signs out everywhere, changes or resets their password, or disconnects it; removing a member stops it at once for that organization, and a connection left without any organization is over. Connecting the same app again after a connection ended starts a new one: none of the earlier tokens come back.
+
+**Levels.** `read` (View only), `write` (View and edit), `admin` (Full control: members, invitations, API keys). The effective level is the lower of the chosen level and the user's current role (owners and admins: `admin`; members: `write`).
+
+### Dashboard API
+
+These routes accept a dashboard session only (no API key, no assistant token) and need no active subscription, so a pending or read-only organization can still connect and disconnect. Malformed input answers `400 { error, code: "oauth_invalid_input" }`.
+
+| Endpoint | Method | Who | Description |
+|----------|--------|-----|-------------|
+| `/v1/oauth/consent/preview` | `POST` | signed-in user | `{ request }` → `{ client: { id, name, kind: "cimd"\|"dcr", verified, domain, claimsToBe }, redirect: { uri, host, kind: "https"\|"loopback"\|"private_use" }, requestedAccess, defaultAccess, expiresAt, user: { id, name, email }, currentOrgId, organizations: [{ id, name, role, entitlement, maxAccess }], existingGrant: { id, access, orgIds, activeOrgId, createdAt } \| null }`. `verified` is true only for a metadata-document client whose code goes back to an https or loopback address listed in that document (a loopback redirect, `kind: "loopback"`, is a CLI on the user's computer such as Claude Code or Codex: the consent screen calls it "this computer"); `domain` is then the document's host, otherwise where the user is sent back. A private-use redirect is never verified: `host` and `domain` show only its scheme (`cursor://`), never the host written after it. `400` `oauth_request_invalid`, `oauth_request_expired` or `oauth_client_unknown` |
+| `/v1/oauth/consent/decision` | `POST` | signed-in user | `{ request, allow, orgIds?, activeOrgId?, access? }` → `{ redirectTo }` (the app's redirect URI with `code`, `state` and `iss`, or `error=access_denied`). A refusal (`allow: false`) needs only `request`; the other fields are ignored. Allowing needs at least one organization (`400` `oauth_orgs_required`) and a level (`400` `oauth_access_required`). Every selected organization needs a membership (`403` `oauth_org_forbidden`); `admin` needs owner or admin in each (`403` `oauth_access_exceeds_role`). The level is also capped by the scope the app asked for. One connection per user and app; at most 50 (`409` `oauth_grant_limit`) |
+| `/v1/oauth/grants` | `GET` | signed-in user | My connections: `[{ id, client, access, activeOrgId, organizations: [{ id, name, role, active }], createdAt, firstUsedAt, lastUsedAt }]`. `firstUsedAt` is set by the assistant's first request ("connected") |
+| `/v1/oauth/grants?org=current` | `GET` | owner, admin | Every connection covering the current organization, with `user: { id, name, email }`; `organizations` lists only the current organization, and `activeOrgId` is `null` while another organization is active |
+| `/v1/oauth/grants/:id` | `DELETE` | owner of the connection, or owner/admin of the current organization | → `{ id, revoked, removedOrgId }`. The owner ends the whole connection; an org admin removes only the current organization (the connection ends when none is left) |
+| `/v1/oauth/grants/:id/activity?limit=20&cursor=` | `GET` | owner of the connection, or owner/admin of the current organization | Write actions recorded by the MCP server, newest first, kept 30 days: `[{ id, tool, targetId, targetTitle, outcome: "success"\|"error"\|"declined", errorCode, organization: { id, name }, createdAt }]` with `pagination: { limit, hasMore, nextCursor }`. An org admin sees the actions made in their organization, for a connection that covers it or acted in it; anyone else gets the same `404` as for an unknown id |
+
+---
+
 ## Embeddable player
 
 ```

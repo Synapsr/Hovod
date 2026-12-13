@@ -103,6 +103,10 @@ const envSchema = z.object({
   WHISPER_API_KEY: z.string().optional(),
   LLM_PROVIDER: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
+
+  /* ─── AI assistants (MCP OAuth) ───────────────────────── */
+  /** Allow dynamic client registration (`POST /oauth/register`). Clients with a metadata document keep working when off. */
+  MCP_OAUTH_DCR: bool('true'),
 }).superRefine((values, ctx) => {
   // Cloud mode is all-or-nothing: refuse to boot half-configured rather than
   // discover a missing Stripe price on the first signup.

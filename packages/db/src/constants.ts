@@ -339,3 +339,95 @@ export const DEFAULT_SETTINGS = {
   AI_AUTO_TRANSCRIBE: true,
   AI_AUTO_CHAPTER: true,
 } as const;
+
+/* ─── OAuth for AI assistants (MCP clients) ──────────── */
+
+/** Access level of an assistant connection. The effective level is never above the user's role. */
+export const OAUTH_ACCESS = {
+  /** View only: videos, captions, comments and statistics. */
+  READ: 'read',
+  /** View and edit: also upload, edit, process and delete. */
+  WRITE: 'write',
+  /** Full control: also members, invitations and API keys (owners and admins). */
+  ADMIN: 'admin',
+} as const;
+
+export type OAuthAccess = (typeof OAUTH_ACCESS)[keyof typeof OAUTH_ACCESS];
+
+/** How a client application is known: a Client ID Metadata Document, or a dynamic registration. */
+export const OAUTH_CLIENT_KIND = {
+  CIMD: 'cimd',
+  DCR: 'dcr',
+} as const;
+
+export type OAuthClientKind = (typeof OAUTH_CLIENT_KIND)[keyof typeof OAUTH_CLIENT_KIND];
+
+export const OAUTH_TOKEN_KIND = {
+  ACCESS: 'access',
+  REFRESH: 'refresh',
+} as const;
+
+export type OAuthTokenKind = (typeof OAUTH_TOKEN_KIND)[keyof typeof OAUTH_TOKEN_KIND];
+
+/** Scopes a client may request. The level scopes are an upper bound; the user picks the level at consent. */
+export const OAUTH_SCOPES = ['read', 'write', 'admin', 'offline_access'] as const;
+
+export type OAuthScope = (typeof OAUTH_SCOPES)[number];
+
+/** Lifetimes of the OAuth artefacts. */
+export const OAUTH_TTL = {
+  ACCESS_TOKEN_SECONDS: 3_600,
+  /** Idle lifetime: every rotation starts a new period. */
+  REFRESH_TOKEN_IDLE_DAYS: 90,
+  AUTHORIZATION_CODE_SECONDS: 60,
+  /** The signed authorization request carried by the consent screen. */
+  PENDING_REQUEST_SECONDS: 600,
+  /** A rotated refresh token presented again within this window is refused without revoking its family. */
+  REFRESH_REUSE_GRACE_SECONDS: 30,
+  /** CIMD documents are cached for their Cache-Control max-age, clamped to this range. */
+  CIMD_CACHE_MIN_SECONDS: 300,
+  CIMD_CACHE_MAX_SECONDS: 86_400,
+  /** A CIMD document that cannot be refreshed is still used for this long after its last fetch. */
+  CIMD_STALE_DAYS: 7,
+  /** Dynamic registrations that never led to a connection are purged after this. */
+  DCR_UNUSED_HOURS: 24,
+} as const;
+
+export const OAUTH_ID_LENGTH = {
+  CLIENT: 16,
+  DCR_CLIENT_ID: 24,
+  GRANT: 16,
+  TOKEN: 16,
+  FAMILY: 16,
+} as const;
+
+export const OAUTH_LIMITS = {
+  /** Dynamic registrations per IP per hour. */
+  DCR_PER_IP_PER_HOUR: 10,
+  /** Dynamic registrations per day, all IPs together. */
+  DCR_PER_DAY: 500,
+  DCR_MAX_REDIRECT_URIS: 5,
+  DCR_MAX_BODY_BYTES: 8_192,
+  CLIENT_NAME_MAX_LENGTH: 100,
+  /** CIMD document fetches per client host per minute. */
+  CIMD_FETCHES_PER_HOST_PER_MINUTE: 10,
+  CIMD_MAX_BYTES: 16_384,
+  CIMD_TIMEOUT_MS: 5_000,
+  CIMD_MAX_REDIRECT_URIS: 20,
+  /** Active assistant connections per user. */
+  GRANTS_PER_USER: 50,
+  REDIRECT_URI_MAX_LENGTH: 2_048,
+} as const;
+
+/** Outcome of an assistant action recorded in `mcp_activity`. */
+export const MCP_ACTIVITY_OUTCOME = {
+  SUCCESS: 'success',
+  ERROR: 'error',
+  /** The user refused the confirmation. */
+  DECLINED: 'declined',
+} as const;
+
+export type McpActivityOutcome = (typeof MCP_ACTIVITY_OUTCOME)[keyof typeof MCP_ACTIVITY_OUTCOME];
+
+/** Days an assistant action stays in `mcp_activity`. */
+export const MCP_ACTIVITY_RETENTION_DAYS = 30;

@@ -27,6 +27,7 @@ import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
+import { oauthRoutes, oauthCorsOptions } from './oauth/index.js';
 
 const app = createServer();
 
@@ -102,10 +103,16 @@ app.register(rateLimit, {
   keyGenerator: (request) => request.ip,
 });
 
-app.register(cors, {
+const defaultCorsOptions = {
   origin: corsReflectsAnyOrigin ? true : corsOrigins,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key'],
+};
+
+app.register(cors, {
+  // OAuth discovery and token endpoints answer any origin without credentials
+  // (browser-based MCP clients); everything else keeps CORS_ORIGIN.
+  delegator: (request, callback) => callback(null, oauthCorsOptions(request.url) ?? defaultCorsOptions),
 });
 
 // Runs once helmet/rate-limit/cors are loaded and before the route plugins are,
@@ -170,6 +177,7 @@ app.register(authRoutes);
 app.register(orgRoutes);
 app.register(invitationRoutes);
 app.register(commentRoutes);
+app.register(oauthRoutes);
 
 /* ─── Billing routes (cloud mode only — no Stripe client is ever created otherwise) ── */
 
