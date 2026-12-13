@@ -5,7 +5,12 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computePeakHours, resolveDatedPeakHourBuckets } from '../src/components/analytics/time.ts';
+import {
+  computePeakHours,
+  formatPeakHoursTimeZoneLabel,
+  formatPeakHourTooltipLabel,
+  resolveDatedPeakHourBuckets,
+} from '../src/components/analytics/time.ts';
 import { toDailyExportSeries, buildDailySeriesCsv } from '../src/components/analytics/csv.ts';
 import { formatStatDelta } from '../src/components/analytics/delta.ts';
 import {
@@ -36,12 +41,89 @@ test('computePeakHours preserves UTC by default even in a non-UTC browser timezo
   assert.match(res.buckets[23].rangeLabel, /23:00\s*–\s*23:59/);
   assert.equal(res.peakStartMin, 8 * 60);
   assert.equal(res.peakLabel, '08:00');
+  assert.deepEqual(res.timeZoneOffsets, ['UTC']);
+  assert.equal(formatPeakHoursTimeZoneLabel(res, 'heure locale'), 'UTC');
+  assert.equal(formatPeakHourTooltipLabel(res.buckets[8].rangeLabel, 'UTC'), '08:00 – 08:59 (UTC)');
 });
 
-test('computePeakHours applies date-specific offsets across Europe/Paris DST transition', () => {
-  // 12:00 UTC on Oct 24 (CEST, UTC+2) -> 14:00 local; 12:00 UTC on Oct 26 (CET, UTC+1) -> 13:00 local.
-  // Add a second view at 13:00 UTC on Oct 26 (14:00 CET) so local peak is 14:00 (2 views) while UTC peak is 12:00 (2 views).
-  const res = computePeakHours({
+test('computePeakHours labels Europe/Paris winter-only, summer-only and mixed periods from contributing buckets', () => {
+  const winterNow = new Date(Date.UTC(2026, 11, 13, 12, 0, 0)); // Dec 13 (GMT+1)
+  const summerNow = new Date(Date.UTC(2026, 6, 15, 12, 0, 0)); // Jul 15 (GMT+2)
+
+  // Winter clock (Dec 13) viewing summer-only activity (Oct 24, 12:00 UTC -> 14:00 GMT+2).
+  // A zero-view winter bucket must not change the detected offset.
+  const summerOnly = computePeakHours({
+    data: [{ hour: 12, views: 6 }],
+    datedBuckets: [
+      { bucket: '2026-10-24T12:00:00Z', views: 6 },
+      { bucket: '2026-12-10T12:00:00Z', views: 0 },
+    ],
+    timeZone: 'local',
+    locale: 'en',
+    ianaTimeZone: 'Europe/Paris',
+    now: winterNow,
+  });
+  assert.equal(summerOnly.usesFixedOffset, false);
+  assert.equal(summerOnly.spansDstChange, false);
+  assert.equal(summerOnly.peakStartMin, 14 * 60);
+  assert.equal(summerOnly.peakLabel, '02:00 PM');
+  assert.deepEqual(summerOnly.timeZoneOffsets, ['GMT+2']);
+  assert.equal(formatPeakHoursTimeZoneLabel(summerOnly, 'local time'), 'GMT+2');
+  assert.equal(
+    formatPeakHourTooltipLabel(summerOnly.buckets[14].rangeLabel, formatPeakHoursTimeZoneLabel(summerOnly, 'local time')),
+    '02:00 PM – 02:59 PM (GMT+2)',
+  );
+
+  // Summer clock (Jul 15) viewing winter-only activity (Jan 15, 12:00 UTC -> 13:00 GMT+1).
+  const winterOnly = computePeakHours({
+    data: [{ hour: 12, views: 4 }],
+    datedBuckets: [{ bucket: '2026-01-15T12:00:00Z', views: 4 }],
+    timeZone: 'local',
+    locale: 'en',
+    ianaTimeZone: 'Europe/Paris',
+    now: summerNow,
+  });
+  assert.equal(winterOnly.usesFixedOffset, false);
+  assert.equal(winterOnly.spansDstChange, false);
+  assert.equal(winterOnly.peakStartMin, 13 * 60);
+  assert.equal(winterOnly.peakLabel, '01:00 PM');
+  assert.deepEqual(winterOnly.timeZoneOffsets, ['GMT+1']);
+  assert.equal(formatPeakHoursTimeZoneLabel(winterOnly, 'local time'), 'GMT+1');
+
+  // Mixed DST period: 12:00 UTC on Oct 24 (CEST, GMT+2) -> 14:00; 12:00 UTC on Oct 26 (CET, GMT+1) -> 13:00;
+  // 13:00 UTC on Oct 26 -> 14:00. Local peak is 14:00 (2 views) while UTC peak is 12:00 (2 views).
+  const mixedEn = computePeakHours({
+    data: [
+      { hour: 12, views: 2 },
+      { hour: 13, views: 1 },
+    ],
+    datedBuckets: [
+      { bucket: '2026-10-24T12:00:00Z', views: 1 },
+      { bucket: '2026-10-26T12:00:00Z', views: 1 },
+      { bucket: '2026-10-26T13:00:00Z', views: 1 },
+    ],
+    timeZone: 'local',
+    locale: 'en',
+    ianaTimeZone: 'Europe/Paris',
+    now: winterNow,
+  });
+  assert.equal(mixedEn.usesFixedOffset, false);
+  assert.equal(mixedEn.spansDstChange, true);
+  assert.equal(mixedEn.buckets.length, 24);
+  assert.equal(mixedEn.buckets[13].views, 1);
+  assert.equal(mixedEn.buckets[14].views, 2);
+  assert.equal(mixedEn.peakStartMin, 14 * 60);
+  assert.equal(mixedEn.peakLabel, '02:00 PM');
+  assert.deepEqual(mixedEn.timeZoneOffsets, ['GMT+1', 'GMT+2']);
+  const mixedEnLabel = formatPeakHoursTimeZoneLabel(mixedEn, 'local time');
+  assert.equal(mixedEnLabel, 'local time (GMT+1/GMT+2)');
+  assert.equal(
+    formatPeakHourTooltipLabel(mixedEn.buckets[14].rangeLabel, mixedEnLabel),
+    '02:00 PM – 02:59 PM · local time (GMT+1/GMT+2)',
+  );
+
+  // Same mixed period in French locale uses localized zone names and 24-hour clock.
+  const mixedFr = computePeakHours({
     data: [
       { hour: 12, views: 2 },
       { hour: 13, views: 1 },
@@ -54,45 +136,140 @@ test('computePeakHours applies date-specific offsets across Europe/Paris DST tra
     timeZone: 'local',
     locale: 'fr',
     ianaTimeZone: 'Europe/Paris',
-    now: new Date(Date.UTC(2026, 11, 13, 12, 0, 0)),
+    now: winterNow,
   });
-
-  assert.equal(res.usesFixedOffset, false);
-  assert.equal(res.spansDstChange, true);
-  assert.equal(res.buckets.length, 24);
-  assert.equal(res.buckets[13].views, 1);
-  assert.equal(res.buckets[14].views, 2);
-  assert.equal(res.peakStartMin, 14 * 60);
-  assert.equal(res.peakLabel, '14:00');
-  assert.match(res.buckets[14].rangeLabel, /14:00\s*–\s*14:59/);
+  assert.equal(mixedFr.peakLabel, '14:00');
+  assert.match(mixedFr.buckets[14].rangeLabel, /14:00\s*–\s*14:59/);
+  assert.deepEqual(mixedFr.timeZoneOffsets, ['UTC+1', 'UTC+2']);
+  assert.equal(formatPeakHoursTimeZoneLabel(mixedFr, 'heure locale'), 'heure locale (UTC+1/UTC+2)');
 });
 
-test('computePeakHours preserves fractional-offset ranges (Asia/Kolkata UTC+5:30)', () => {
-  const res = computePeakHours({
+test('computePeakHours labels America/New_York winter-only, summer-only and mixed periods accurately', () => {
+  const winterNow = new Date(Date.UTC(2026, 11, 13, 12, 0, 0)); // Dec 13 (EST)
+  const summerNow = new Date(Date.UTC(2026, 6, 15, 12, 0, 0)); // Jul 15 (EDT)
+
+  // Winter-only activity viewed on a summer clock: 17:00 UTC in Jan -> 12:00 PM EST.
+  const winterOnly = computePeakHours({
+    data: [{ hour: 17, views: 5 }],
+    datedBuckets: [{ bucket: '2026-01-15T17:00:00Z', views: 5 }],
+    timeZone: 'local',
+    locale: 'en',
+    ianaTimeZone: 'America/New_York',
+    now: summerNow,
+  });
+  assert.equal(winterOnly.spansDstChange, false);
+  assert.equal(winterOnly.peakStartMin, 12 * 60);
+  assert.equal(winterOnly.peakLabel, '12:00 PM');
+  assert.deepEqual(winterOnly.timeZoneOffsets, ['EST']);
+  assert.equal(formatPeakHoursTimeZoneLabel(winterOnly, 'local time'), 'EST');
+
+  // Summer-only activity viewed on a winter clock: 16:00 UTC in Jul -> 12:00 PM EDT.
+  const summerOnly = computePeakHours({
+    data: [{ hour: 16, views: 7 }],
+    datedBuckets: [{ bucket: '2026-07-15T16:00:00Z', views: 7 }],
+    timeZone: 'local',
+    locale: 'en',
+    ianaTimeZone: 'America/New_York',
+    now: winterNow,
+  });
+  assert.equal(summerOnly.spansDstChange, false);
+  assert.equal(summerOnly.peakStartMin, 12 * 60);
+  assert.equal(summerOnly.peakLabel, '12:00 PM');
+  assert.deepEqual(summerOnly.timeZoneOffsets, ['EDT']);
+  assert.equal(formatPeakHoursTimeZoneLabel(summerOnly, 'local time'), 'EDT');
+
+  // Mixed period across US fall-back DST (Nov 1, 2026):
+  // Oct 31 16:00 UTC (EDT, UTC-4) -> 12:00 PM; Nov 2 16:00 UTC (EST, UTC-5) -> 11:00 AM;
+  // Nov 2 17:00 UTC (EST, UTC-5) -> 12:00 PM.
+  const mixed = computePeakHours({
     data: [
-      { hour: 0, views: 10 },
-      { hour: 18, views: 5 },
+      { hour: 16, views: 2 },
+      { hour: 17, views: 1 },
     ],
     datedBuckets: [
-      { bucket: '2026-10-24T00:00:00Z', views: 10 },
-      { bucket: '2026-10-24T18:00:00Z', views: 5 },
+      { bucket: '2026-10-31T16:00:00Z', views: 1 },
+      { bucket: '2026-11-02T16:00:00Z', views: 1 },
+      { bucket: '2026-11-02T17:00:00Z', views: 1 },
     ],
     timeZone: 'local',
-    locale: 'en-GB',
-    ianaTimeZone: 'Asia/Kolkata',
+    locale: 'en',
+    ianaTimeZone: 'America/New_York',
+    now: winterNow,
   });
+  assert.equal(mixed.spansDstChange, true);
+  assert.equal(mixed.buckets[11].views, 1);
+  assert.equal(mixed.buckets[12].views, 2);
+  assert.equal(mixed.peakStartMin, 12 * 60);
+  assert.equal(mixed.peakLabel, '12:00 PM');
+  assert.deepEqual(mixed.timeZoneOffsets, ['EST', 'EDT']);
+  assert.equal(formatPeakHoursTimeZoneLabel(mixed, 'local time'), 'local time (EST/EDT)');
+  assert.equal(
+    formatPeakHourTooltipLabel(mixed.buckets[12].rangeLabel, formatPeakHoursTimeZoneLabel(mixed, 'local time')),
+    '12:00 PM – 12:59 PM · local time (EST/EDT)',
+  );
+});
 
-  assert.equal(res.usesFixedOffset, false);
-  assert.equal(res.spansDstChange, false);
-  assert.equal(res.buckets.length, 24);
-  assert.equal(res.buckets[0].startMin, 30);
-  assert.equal(res.buckets[5].startMin, 5 * 60 + 30);
-  assert.equal(res.buckets[5].views, 10);
-  assert.match(res.buckets[5].rangeLabel, /05:30\s*–\s*06:29/);
-  assert.equal(res.buckets[23].startMin, 23 * 60 + 30);
-  assert.equal(res.buckets[23].views, 5);
-  assert.match(res.buckets[23].rangeLabel, /23:30\s*–\s*00:29/);
-  assert.equal(res.peakLabel, '05:30');
+test('computePeakHours preserves fractional-offset ranges and single offset in Asia/Kolkata across winter, summer and mixed periods', () => {
+  const winterNow = new Date(Date.UTC(2026, 11, 13, 12, 0, 0));
+  const summerNow = new Date(Date.UTC(2026, 6, 15, 12, 0, 0));
+
+  for (const scenario of [
+    {
+      name: 'winter-only',
+      datedBuckets: [
+        { bucket: '2026-01-15T00:00:00Z', views: 10 },
+        { bucket: '2026-01-15T18:00:00Z', views: 5 },
+      ],
+      now: summerNow,
+    },
+    {
+      name: 'summer-only',
+      datedBuckets: [
+        { bucket: '2026-07-15T00:00:00Z', views: 10 },
+        { bucket: '2026-07-15T18:00:00Z', views: 5 },
+      ],
+      now: winterNow,
+    },
+    {
+      name: 'mixed winter+summer',
+      datedBuckets: [
+        { bucket: '2026-01-15T00:00:00Z', views: 10 },
+        { bucket: '2026-07-15T18:00:00Z', views: 5 },
+      ],
+      now: winterNow,
+    },
+  ]) {
+    const res = computePeakHours({
+      data: [
+        { hour: 0, views: 10 },
+        { hour: 18, views: 5 },
+      ],
+      datedBuckets: scenario.datedBuckets,
+      timeZone: 'local',
+      locale: 'en-GB',
+      ianaTimeZone: 'Asia/Kolkata',
+      now: scenario.now,
+    });
+
+    assert.equal(res.usesFixedOffset, false, scenario.name);
+    assert.equal(res.spansDstChange, false, scenario.name);
+    assert.equal(res.buckets.length, 24, scenario.name);
+    assert.equal(res.buckets[0].startMin, 30, scenario.name);
+    assert.equal(res.buckets[5].startMin, 5 * 60 + 30, scenario.name);
+    assert.equal(res.buckets[5].views, 10, scenario.name);
+    assert.match(res.buckets[5].rangeLabel, /05:30\s*–\s*06:29/, scenario.name);
+    assert.equal(res.buckets[23].startMin, 23 * 60 + 30, scenario.name);
+    assert.equal(res.buckets[23].views, 5, scenario.name);
+    assert.match(res.buckets[23].rangeLabel, /23:30\s*–\s*00:29/, scenario.name);
+    assert.equal(res.peakLabel, '05:30', scenario.name);
+    assert.deepEqual(res.timeZoneOffsets, ['GMT+5:30'], scenario.name);
+    assert.equal(formatPeakHoursTimeZoneLabel(res, 'local time'), 'GMT+5:30', scenario.name);
+    assert.equal(
+      formatPeakHourTooltipLabel(res.buckets[23].rangeLabel, formatPeakHoursTimeZoneLabel(res, 'local time')),
+      '23:30 – 00:29 (GMT+5:30)',
+      scenario.name,
+    );
+  }
 });
 
 test('computePeakHours marks fixed-offset fallback explicitly when dated buckets are absent', () => {
@@ -106,9 +283,25 @@ test('computePeakHours marks fixed-offset fallback explicitly when dated buckets
     fallbackOffsetMinutes: -330, // UTC+5:30
   });
   assert.equal(res.usesFixedOffset, true);
+  assert.equal(res.spansDstChange, false);
   assert.equal(res.buckets[5].views, 10);
   assert.match(res.buckets[23].rangeLabel, /23:30\s*–\s*00:29/);
   assert.equal(res.peakLabel, '05:30');
+  assert.deepEqual(res.timeZoneOffsets, ['GMT+5:30']);
+  assert.equal(formatPeakHoursTimeZoneLabel(res, 'local time'), 'GMT+5:30');
+
+  // Without explicit fallbackOffsetMinutes, uses the current offset of `now` in `ianaTimeZone`.
+  const winterFallback = computePeakHours({
+    data: [{ hour: 12, views: 6 }],
+    timeZone: 'local',
+    locale: 'en',
+    ianaTimeZone: 'Europe/Paris',
+    now: new Date(Date.UTC(2026, 11, 13, 12, 0, 0)),
+  });
+  assert.equal(winterFallback.usesFixedOffset, true);
+  assert.equal(winterFallback.peakStartMin, 13 * 60);
+  assert.deepEqual(winterFallback.timeZoneOffsets, ['GMT+1']);
+  assert.equal(formatPeakHoursTimeZoneLabel(winterFallback, 'local time'), 'GMT+1');
 });
 
 test('resolveDatedPeakHourBuckets uses peakHourBuckets first, then 7d hourly timeSeries', () => {

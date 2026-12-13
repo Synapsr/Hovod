@@ -23,7 +23,7 @@ import { AnalyticsPanel } from '../components/analytics/AnalyticsPanel.js';
 import { toDailyExportSeries, buildDailySeriesCsv, downloadCsv } from '../components/analytics/csv.js';
 import {
   computePeakHours,
-  getLocalTimeZoneLabel,
+  formatPeakHoursTimeZoneLabel,
   resolveDatedPeakHourBuckets,
 } from '../components/analytics/time.js';
 import {
@@ -142,7 +142,6 @@ export function AnalyticsPage() {
   });
   const matchedData = view.periodMatches ? data : undefined;
 
-  const tzLabel = useMemo(() => getLocalTimeZoneLabel(locale), [locale]);
   const s = matchedData?.summary;
   const d = matchedData?.deltas ?? null;
   const topReferrers = matchedData?.topReferrers ?? [];
@@ -182,9 +181,9 @@ export function AnalyticsPage() {
     [matchedData, datedPeakBuckets, locale],
   );
 
-  const peakTzLabel = peak?.spansDstChange
-    ? t.analytics.localTime
-    : tzLabel || t.analytics.localTime;
+  const peakTzLabel = peak
+    ? formatPeakHoursTimeZoneLabel(peak, t.analytics.localTime)
+    : t.analytics.localTime;
 
   const formatViews = (count: number) =>
     formatCountLabel(count, fmt.compact(count), t.analytics.viewCountOne, t.analytics.viewCountMany, locale);

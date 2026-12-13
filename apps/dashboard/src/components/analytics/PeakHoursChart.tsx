@@ -10,7 +10,13 @@ import {
 } from 'recharts';
 import type { AnalyticsHourly, AnalyticsUtcHourBucket } from '../../lib/types.js';
 import { useT } from '../../lib/i18n/index.js';
-import { computePeakHours, getLocalTimeZoneLabel, type PeakHourBucket } from './time.js';
+import {
+  computePeakHours,
+  formatPeakHoursTimeZoneLabel,
+  formatPeakHourTooltipLabel,
+  getLocalTimeZoneLabel,
+  type PeakHourBucket,
+} from './time.js';
 
 export interface PeakHoursChartProps {
   /** 24 UTC hour buckets (always provided by the API; backward-compatible default prop). */
@@ -50,9 +56,9 @@ export function PeakHoursChart({
   const tzLabel = useMemo(() => {
     if (timeZoneLabel !== undefined) return timeZoneLabel;
     if (timeZone === 'utc') return 'UTC';
-    if (computed?.spansDstChange) return t.analytics.localTime;
+    if (computed) return formatPeakHoursTimeZoneLabel(computed, t.analytics.localTime);
     return getLocalTimeZoneLabel(locale) || t.analytics.localTime;
-  }, [timeZoneLabel, timeZone, computed?.spansDstChange, locale, t.analytics.localTime]);
+  }, [timeZoneLabel, timeZone, computed, locale, t.analytics.localTime]);
 
   if (buckets.length === 0 || buckets.every((d) => d.views === 0)) {
     return (
@@ -98,7 +104,7 @@ export function PeakHoursChart({
             labelFormatter={(_label, payload) => {
               const range = payload?.[0]?.payload?.rangeLabel as string | undefined;
               if (!range) return String(_label);
-              return tzLabel ? `${range} (${tzLabel})` : range;
+              return formatPeakHourTooltipLabel(range, tzLabel);
             }}
             formatter={(value: unknown) => [fmt.integer(Number(value)), t.analytics.totalViews]}
           />

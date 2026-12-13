@@ -45,6 +45,12 @@ export interface PeakHoursResult {
   usesFixedOffset: boolean;
   /** `true` when nonempty dated buckets spanned more than one UTC offset (e.g. across DST). */
   spansDstChange: boolean;
+  /**
+   * Short time zone / offset label(s) actually used to convert the shown hours
+   * (e.g. `['UTC']`, `['GMT+2']`, `['GMT+1', 'GMT+2']`, `['EST', 'EDT']`, `['GMT+5:30']`),
+   * ordered from smaller to larger UTC offset (standard time before daylight-saving time).
+   */
+  timeZoneOffsets: string[];
 }
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -108,11 +114,54 @@ function getOffsetMinutesForInstant(date: Date, ianaTimeZone?: string): number {
   return Math.round((instantMin - localAsUtc) / 60_000);
 }
 
+function formatOffsetMinutes(offsetMinutes: number): string {
+  const total = -offsetMinutes;
+  if (total === 0) return 'UTC';
+  const sign = total > 0 ? '+' : '-';
+  const abs = Math.abs(total);
+  const hours = Math.floor(abs / 60);
+  const minutes = abs % 60;
+  return minutes === 0
+    ? `GMT${sign}${hours}`
+    : `GMT${sign}${hours}:${String(minutes).padStart(2, '0')}`;
+}
+
+function getShortOffsetLabel(locale: string, date: Date, ianaTimeZone?: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat(locale, {
+      timeZoneName: 'shortOffset',
+      ...(ianaTimeZone ? { timeZone: ianaTimeZone } : {}),
+    }).formatToParts(date);
+    return parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function resolveOffsetLabels(
+  seenOffsets: Map<number, Date>,
+  locale: string,
+  ianaTimeZone?: string,
+): string[] {
+  // Sort by UTC+offset ascending (standard time before daylight-saving time), e.g. GMT+1 before GMT+2, EST before EDT.
+  const ordered = Array.from(seenOffsets.entries()).sort((a, b) => b[0] - a[0]);
+  const shortLabels = ordered.map(([offsetMin, sampleDate]) =>
+    getLocalTimeZoneLabel(locale, sampleDate, ianaTimeZone) || formatOffsetMinutes(offsetMin),
+  );
+  if (new Set(shortLabels).size === shortLabels.length) {
+    return shortLabels;
+  }
+  return ordered.map(([offsetMin, sampleDate]) =>
+    getShortOffsetLabel(locale, sampleDate, ianaTimeZone) || formatOffsetMinutes(offsetMin),
+  );
+}
+
 function finalizeBuckets(
   buckets: PeakHourBucket[],
   locale: string,
   usesFixedOffset: boolean,
   spansDstChange: boolean,
+  timeZoneOffsets: string[],
 ): PeakHoursResult {
   let peak: PeakHourBucket | null = null;
   for (const b of buckets) {
@@ -124,6 +173,7 @@ function finalizeBuckets(
     peakStartMin: peak ? peak.startMin : null,
     usesFixedOffset,
     spansDstChange,
+    timeZoneOffsets,
   };
 }
 
@@ -135,7 +185,8 @@ function finalizeBuckets(
  *   badges match the bars regardless of the viewer's browser time zone.
  * - In `'local'` mode with `datedBuckets`, projects every UTC hour bucket using the offset
  *   active on that specific date (DST-accurate), preserves fractional-offset ranges (e.g.
- *   `05:30 – 06:29`, `23:30 – 00:29`), and computes the peak from the grouped local buckets.
+ *   `05:30 – 06:29`, `23:30 – 00:29`), records the exact offset(s) used to convert the
+ *   contributing views, and computes the peak from the grouped local buckets.
  * - In `'local'` mode without `datedBuckets` (older API fallback), falls back to a fixed
  *   offset and sets `usesFixedOffset: true` so the UI can label that limitation.
  */
@@ -162,28 +213,45 @@ export function computePeakHours({
         views: byUtc.get(h) ?? 0,
       });
     }
-    return finalizeBuckets(buckets, locale, false, false);
+    return finalizeBuckets(buckets, locale, false, false, ['UTC']);
   }
 
   if (datedBuckets !== undefined) {
     const toLocalMinutes = makeMinuteExtractor(ianaTimeZone);
-    const refUtcHour = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
-    const baseMinute = toLocalMinutes(refUtcHour) % 60;
 
-    const counts = new Map<number, number>();
-    for (let h = 0; h < 24; h++) {
-      counts.set(h * 60 + baseMinute, 0);
-    }
-
-    const seenOffsets = new Set<number>();
+    const activeCounts = new Map<number, number>();
+    const seenOffsets = new Map<number, Date>();
     for (const item of datedBuckets) {
       if (item.views <= 0) continue;
       const dt = new Date(item.bucket);
       if (Number.isNaN(dt.getTime())) continue;
       const startMin = toLocalMinutes(dt);
-      counts.set(startMin, (counts.get(startMin) ?? 0) + item.views);
-      seenOffsets.add(getOffsetMinutesForInstant(dt, ianaTimeZone));
+      activeCounts.set(startMin, (activeCounts.get(startMin) ?? 0) + item.views);
+      const offsetMin = getOffsetMinutesForInstant(dt, ianaTimeZone);
+      if (!seenOffsets.has(offsetMin)) {
+        seenOffsets.set(offsetMin, dt);
+      }
     }
+
+    const refInstant = seenOffsets.size === 1
+      ? Array.from(seenOffsets.values())[0]!
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const baseMinute = toLocalMinutes(refInstant) % 60;
+
+    const counts = new Map<number, number>();
+    for (let h = 0; h < 24; h++) {
+      counts.set(h * 60 + baseMinute, 0);
+    }
+    for (const [startMin, views] of activeCounts) {
+      counts.set(startMin, (counts.get(startMin) ?? 0) + views);
+    }
+
+    const timeZoneOffsets = seenOffsets.size > 0
+      ? resolveOffsetLabels(seenOffsets, locale, ianaTimeZone)
+      : [
+          getLocalTimeZoneLabel(locale, now, ianaTimeZone)
+            || formatOffsetMinutes(getOffsetMinutesForInstant(now, ianaTimeZone)),
+        ];
 
     const buckets: PeakHourBucket[] = Array.from(counts.entries())
       .sort((a, b) => a[0] - b[0])
@@ -198,11 +266,14 @@ export function computePeakHours({
         };
       });
 
-    return finalizeBuckets(buckets, locale, false, seenOffsets.size > 1);
+    return finalizeBuckets(buckets, locale, false, seenOffsets.size > 1, timeZoneOffsets);
   }
 
   // Fixed-offset fallback for older servers that do not return `peakHourBuckets`.
   const offsetMinutes = fallbackOffsetMinutes ?? getOffsetMinutesForInstant(now, ianaTimeZone);
+  const fixedOffsetLabel = fallbackOffsetMinutes !== undefined
+    ? formatOffsetMinutes(fallbackOffsetMinutes)
+    : getLocalTimeZoneLabel(locale, now, ianaTimeZone) || formatOffsetMinutes(offsetMinutes);
   const byUtc = new Map(data.map((d) => [d.hour, d.views]));
   const buckets: PeakHourBucket[] = [];
   for (let utcHour = 0; utcHour < 24; utcHour++) {
@@ -217,7 +288,33 @@ export function computePeakHours({
     });
   }
   buckets.sort((a, b) => a.startMin - b.startMin);
-  return finalizeBuckets(buckets, locale, true, false);
+  return finalizeBuckets(buckets, locale, true, false, [fixedOffsetLabel]);
+}
+
+/**
+ * Format the time-zone label for a peak-hours heading and chart tooltips from the
+ * offset(s) actually used to convert the displayed hours:
+ * - Single offset: that short zone/offset label (e.g. `'GMT+2'`, `'EDT'`, `'GMT+5:30'`, `'UTC'`).
+ * - Multiple offsets (e.g. spanning a DST transition): `'{localTimeLabel} ({offset1}/{offset2})'`,
+ *   for example `'local time (GMT+1/GMT+2)'`.
+ */
+export function formatPeakHoursTimeZoneLabel(
+  result: Pick<PeakHoursResult, 'timeZoneOffsets' | 'spansDstChange'>,
+  localTimeLabel: string,
+): string {
+  const offsets = result.timeZoneOffsets.filter(Boolean);
+  if (offsets.length === 0) return localTimeLabel;
+  if (offsets.length === 1 && !result.spansDstChange) return offsets[0]!;
+  if (offsets.length >= 2) return `${localTimeLabel} (${offsets.join('/')})`;
+  return localTimeLabel;
+}
+
+/** Format a peak-hour tooltip heading without double-wrapping parenthesized zone labels. */
+export function formatPeakHourTooltipLabel(rangeLabel: string, timeZoneLabel: string): string {
+  if (!timeZoneLabel) return rangeLabel;
+  return timeZoneLabel.includes('(')
+    ? `${rangeLabel} · ${timeZoneLabel}`
+    : `${rangeLabel} (${timeZoneLabel})`;
 }
 
 /**
