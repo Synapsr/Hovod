@@ -107,6 +107,14 @@ Leave `HOVOD_CLOUD` unset for a self-hosted install: there are no plans, no limi
 
 The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI quotas of the plan and writes usage counters.
 
+### AI assistants (MCP)
+
+Assistants sign in through Hovod's OAuth server ([API reference](api-reference.md#ai-assistants-oauth)). Its issuer and resource come from `APP_URL`, which must be the public address of the deployment, at the root of its host.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MCP_OAUTH_DCR` | `true` | Allow dynamic client registration (`POST /oauth/register`), which Grok Build, Gemini CLI, Devin and Le Chat need. Registrations are rate-limited, shown as unverified on the consent screen and purged after 24 h without a connection. With `false`, clients that publish a metadata document (Claude, ChatGPT, VS Code, Codex) keep working |
+
 ### Dashboard (Build-time)
 
 | Variable | Default | Description |

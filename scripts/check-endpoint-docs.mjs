@@ -3,6 +3,7 @@
  * Cross-check the documented API endpoints against the Fastify routes.
  *
  * Extracts every `app.<method>('<path>')` from apps/api/src/routes/*.ts and
+ * apps/api/src/oauth/routes.ts, and
  * reports:
  *   - routes that appear in no documentation file  (undocumented)
  *   - paths documented that no route serves        (stale)
@@ -23,8 +24,12 @@ const ROUTE_RE = /\.(get|post|put|patch|delete)\s*(?:<[\s\S]*?>)?\s*\(\s*['"`]([
 
 /** method+path pairs served by the API. */
 const routes = new Map(); // path -> Set(methods)
-for (const file of readdirSync(routesDir).filter((f) => f.endsWith('.ts')).sort()) {
-  const src = readFileSync(path.join(routesDir, file), 'utf8');
+const routeFiles = [
+  ...readdirSync(routesDir).filter((f) => f.endsWith('.ts')).sort().map((f) => path.join(routesDir, f)),
+  path.join(root, 'apps/api/src/oauth/routes.ts'),
+];
+for (const file of routeFiles) {
+  const src = readFileSync(file, 'utf8');
   for (const m of src.matchAll(ROUTE_RE)) {
     const [, method, route] = m;
     if (!route.startsWith('/')) continue;

@@ -96,6 +96,15 @@ const sessionCache = new Map<string, Map<string, { value: SessionState; expiresA
  */
 let sessionCacheGeneration = 0;
 
+/**
+ * Changes whenever a session check is invalidated in this process, so other
+ * short-lived caches of credentials (assistant connections) can drop answers
+ * computed before a removal or a sign-out.
+ */
+export function sessionInvalidationCount(): number {
+  return sessionCacheGeneration;
+}
+
 /** Forget every cached session check of a user (token_version bump, account change). Call after the change is committed. */
 export function invalidateTokenVersion(userId: string): void {
   sessionCacheGeneration++;
