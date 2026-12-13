@@ -452,7 +452,7 @@ const revokeApiKey = defineTool({
 const getUsageAndBilling = defineTool({
   name: 'get_usage_and_billing',
   title: 'Usage and plan',
-  description: 'Plan, subscription state and this month\'s usage against the plan limits. Self-hosted servers have no plan and no limits. Billing changes are made in the dashboard: give the user billingUrl.',
+  description: 'Plan, subscription state and usage against the plan limits: this month\'s, or since the free trial started while the organization is on a trial. Self-hosted servers have no plan and no limits. Billing changes are made in the dashboard: give the user billingUrl.',
   access: ACCESS.READ,
   userOnly: true,
   annotations: { readOnlyHint: true, idempotentHint: true },
@@ -465,7 +465,9 @@ const getUsageAndBilling = defineTool({
     periodEnd: z.string().nullable(),
     cancelAtPeriodEnd: z.boolean(),
     graceUntil: z.string().nullable(),
-    usage: z.record(z.string(), z.number()),
+    usage: z.record(z.string(), z.number()).describe('Encoding and AI minutes, storage bytes, API keys, members and pending invitations.'),
+    usagePeriod: z.string().describe('month: minutes counted this calendar month (UTC) · trial: since the free trial started.'),
+    trialEndsAt: z.string().nullable().describe('End of the free trial (ISO 8601), null when the organization is not on a trial.'),
     limits: z.record(z.string(), z.number()).nullable().describe('null: unlimited.'),
     billingUrl: z.string(),
     notice: noticeSchema,
@@ -480,8 +482,15 @@ const getUsageAndBilling = defineTool({
         graceUntil: string | null;
         entitlement: string;
       }>>('GET', orgPath(ctx.principal)),
-      ctx.api<ApiData<{ usage: Record<string, number>; limits: Record<string, number> | null }>>('GET', orgPath(ctx.principal, '/usage')),
+      ctx.api<ApiData<{
+        usage: Record<string, unknown>;
+        limits: Record<string, number> | null;
+        trial?: { endsAt: string } | null;
+      }>>('GET', orgPath(ctx.principal, '/usage')),
     ]);
+    // `usage.period` says what the minutes count (`month` or `trial`); everything else is a number.
+    const { period, ...counters } = usage.data.usage;
+    const amounts = Object.fromEntries(Object.entries(counters).filter((entry): entry is [string, number] => typeof entry[1] === 'number'));
     const mode = org.data.entitlement;
     const canWrite = ([ENTITLEMENT_MODE.SELFHOST, ENTITLEMENT_MODE.ACTIVE, ENTITLEMENT_MODE.GRACE] as string[]).includes(mode);
     return {
@@ -493,7 +502,9 @@ const getUsageAndBilling = defineTool({
         periodEnd: org.data.currentPeriodEnd,
         cancelAtPeriodEnd: !!org.data.cancelAtPeriodEnd,
         graceUntil: org.data.graceUntil,
-        usage: usage.data.usage,
+        usage: amounts,
+        usagePeriod: typeof period === 'string' ? period : 'month',
+        trialEndsAt: usage.data.trial?.endsAt ?? null,
         limits: usage.data.limits,
         billingUrl: links.billing,
         notice: NOTICE.organization,

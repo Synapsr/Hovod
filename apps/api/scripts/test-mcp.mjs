@@ -535,6 +535,8 @@ writeGrants({});
     assert.deepEqual(res.data.keys.map((k) => k.access).sort(), ['read', 'read_write']);
     res = await call(owner, 'get_usage_and_billing');
     assert.equal(res.data.mode, 'selfhost'); assert.equal(res.data.canWrite, true); assert.equal(res.data.limits, null);
+    assert.equal(res.data.usagePeriod, 'month'); assert.equal(res.data.trialEndsAt, null);
+    assert.equal(typeof res.data.usage.encodingMinutes, 'number'); assert.equal(typeof res.data.usage.members, 'number');
     ok('list_members, list_api_keys (no secrets), get_usage_and_billing (self-host: unlimited)');
 
     // A ready video with viewers, comments and statistics.
