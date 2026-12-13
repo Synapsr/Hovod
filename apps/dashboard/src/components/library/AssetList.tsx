@@ -70,7 +70,7 @@ function SortHeader({ label, active, direction, onClick, className }: { label: s
 }
 
 function AssetRow({ asset, views, onOpen }: { asset: Asset; views: number | undefined; onOpen: () => void }) {
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const state = useAssetState(asset);
   const ready = asset.status === 'ready';
   const href = `/videos/${asset.id}`;
@@ -105,7 +105,7 @@ function AssetRow({ asset, views, onOpen }: { asset: Asset; views: number | unde
         {asset.durationSec ? formatTime(asset.durationSec) : <span className="text-fg-faint" aria-label={t.library.unknown}>—</span>}
       </td>
       <td className="hidden px-3 py-2.5 text-[13px] text-fg-muted lg:table-cell">
-        {views === undefined ? <span className="text-fg-faint" aria-label={t.library.unknown}>—</span> : viewsLabel(locale, views, t, fmt.compact)}
+        {views === undefined ? <span className="text-fg-faint" aria-label={t.library.unknown}>—</span> : viewsLabel(views, t, fmt)}
       </td>
       <td className="hidden px-3 py-2.5 text-[13px] text-fg-muted md:table-cell">
         <time dateTime={asset.createdAt} title={fmt.date(asset.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}>{fmt.relativeTime(asset.createdAt)}</time>

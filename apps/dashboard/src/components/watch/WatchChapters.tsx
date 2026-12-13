@@ -3,7 +3,6 @@ import type { Chapter } from '../../lib/types.js';
 import { formatTime } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
 import { cn } from '../ui/index.js';
-import { plural } from './plural.js';
 import { useVideoTime } from './useVideoTime.js';
 
 interface WatchChaptersProps {
@@ -18,7 +17,7 @@ interface WatchChaptersProps {
  * page): each row plays from its start; the one playing is marked.
  */
 export function WatchChapters({ chapters, videoRef, onSeek, className }: WatchChaptersProps) {
-  const { t, locale } = useT();
+  const { t, fmt } = useT();
   const titleId = useId();
   const now = useVideoTime(videoRef);
 
@@ -35,7 +34,7 @@ export function WatchChapters({ chapters, videoRef, onSeek, className }: WatchCh
       <div className="mb-3 flex items-baseline gap-2.5">
         <h2 id={titleId} className="text-lg font-bold tracking-[-0.035em] text-fg">{t.watch.chapters}</h2>
         <span className="text-sm font-semibold text-fg-subtle">
-          {plural(t.watch as unknown as Record<string, string>, 'chapterCount', chapters.length, locale)}
+          {fmt.plural(chapters.length, t.watch.chapterCount)}
         </span>
       </div>
       <ol className="flex flex-col gap-0.5">

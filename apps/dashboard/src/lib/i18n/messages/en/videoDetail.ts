@@ -97,8 +97,12 @@ export default {
   chaptersConflictEmpty: 'Their version has no chapters.',
   loadTheirs: 'Load their version',
   keepMine: 'Keep mine',
+  // Exactly one line: its own sentence, without the number (not a plural form).
   transcriptConflictOne: 'This line was also changed elsewhere. Choose which text to keep before saving.',
-  transcriptConflictOther: '{count} lines were also changed elsewhere. Choose which text to keep for each before saving.',
+  transcriptConflict: {
+    one: '{count} line was also changed elsewhere. Choose which text to keep before saving.',
+    other: '{count} lines were also changed elsewhere. Choose which text to keep for each before saving.',
+  },
   changedElsewhere: 'Changed elsewhere to:',
   useTheirText: 'Use this text',
   // Captions and chapters
@@ -131,8 +135,10 @@ export default {
   noTranscript: 'No transcript for this video.',
   searchTranscript: 'Search the transcript',
   noTranscriptMatch: 'No line matches your search.',
-  segmentsOne: '{count} line',
-  segmentsOther: '{count} lines',
+  segments: {
+    one: '{count} line',
+    other: '{count} lines',
+  },
   playFrom: 'Play from {time}',
   segmentAt: 'Line at {time}',
   saveTranscript: 'Save transcript',
@@ -157,8 +163,10 @@ export default {
   noViewsHint: 'Plays from the public page and embeds are counted here. Your own previews are not.',
   // Comments
   commentsTitle: 'Comments',
-  commentsCountOne: '{count} comment',
-  commentsCountOther: '{count} comments',
+  commentsCount: {
+    one: '{count} comment',
+    other: '{count} comments',
+  },
   commentsWhenReady: 'Comments open once the video is ready',
   commentsReadOnly: 'Only owners and admins can delete comments.',
   commentsToggleHint: 'Turn comments off to hide them and stop new ones on the public page.',
@@ -184,8 +192,10 @@ export default {
   codec: 'Codec',
   size: 'Size',
   estimated: 'estimated',
-  qualitiesOne: '{count} quality, streamed over HLS',
-  qualitiesOther: '{count} qualities, streamed over HLS',
+  qualities: {
+    one: '{count} quality, streamed over HLS',
+    other: '{count} qualities, streamed over HLS',
+  },
   metadata: 'Custom metadata',
   metadataHint: 'Key-value pairs for your integration, returned by the API and filterable in lists.',
   metadataEmpty: 'No metadata',

@@ -1,4 +1,5 @@
 import type { Translations } from './i18n/index.js';
+import { plural } from './i18n/plural.js';
 
 /* Free-trial indicator helpers — pure, so the dashboard tests can import them. */
 
@@ -10,17 +11,16 @@ export function trialDaysLeft(endsAt: string | null | undefined, now: Date = new
   return Math.max(0, Math.ceil((end - now.getTime()) / 86_400_000));
 }
 
-/** "Free trial · 9 days left" and its singular / last-day forms. */
-export function trialLeftLabel(daysLeft: number, t: Pick<Translations, 'billing'>): string {
+/** "Free trial · 9 days left" in the locale's plural form, "ends today" on the last day. */
+export function trialLeftLabel(daysLeft: number, t: Pick<Translations, 'billing'>, locale: string): string {
   if (daysLeft <= 0) return t.billing.trialLeftToday;
-  if (daysLeft === 1) return t.billing.trialLeftOne;
-  return t.billing.trialLeft.replace('{n}', String(daysLeft));
+  return plural(locale, daysLeft, t.billing.trialLeft);
 }
 
 /** The plan cards' "14-day free trial · …" line, or `null` when no trial is offered. */
-export function trialLine(trialDays: number | null | undefined, t: Pick<Translations, 'plans'>): string | null {
+export function trialLine(trialDays: number | null | undefined, t: Pick<Translations, 'plans'>, locale: string): string | null {
   if (!trialDays || trialDays <= 0) return null;
-  return t.plans.trialLine.replace('{days}', String(trialDays));
+  return plural(locale, trialDays, t.plans.trialLine);
 }
 
 /**

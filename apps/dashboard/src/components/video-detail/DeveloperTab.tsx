@@ -4,7 +4,7 @@ import { estimateRenditionSize } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
 import { Button, Card, CopyField, IconButton, IconTrash, Input } from '../ui/index.js';
 import { useUpdateAsset } from './data.js';
-import { formatBitrate, plural, sortedRenditions } from './media.js';
+import { formatBitrate, sortedRenditions } from './media.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 
 /** Mirrors the API limits (`METADATA_LIMITS`). */
@@ -45,7 +45,7 @@ function RenditionsTable({ asset }: { asset: AssetDetail }) {
         <h2 className="text-base font-bold tracking-[-0.02em] text-fg">{t.videoDetail.renditions}</h2>
         <p className="mt-1 text-[13px] text-fg-muted">
           {renditions.length
-            ? plural(locale, renditions.length, { one: t.videoDetail.qualitiesOne, other: t.videoDetail.qualitiesOther })
+            ? fmt.plural(renditions.length, t.videoDetail.qualities)
             : t.videoDetail.renditionsNone}
         </p>
       </div>

@@ -17,7 +17,6 @@ import { LanguagePopover } from './LanguagePicker.js';
 import { useLanguageChoice } from '../lib/account-locale.js';
 import { Button, EmptyState, IconButton, IconChevronRight, IconDownload, IconMoon, IconPencil, IconSun, IconVideo, Skeleton, cn, useToast } from './ui/index.js';
 import { PlayerStringsContext } from './watch/player-strings.js';
-import { plural } from './watch/plural.js';
 import { useComments } from './watch/useComments.js';
 import { ShareDialog } from './watch/ShareDialog.js';
 import { WatchChapters } from './watch/WatchChapters.js';
@@ -80,7 +79,7 @@ export function WatchPage() {
   const { playbackId = '' } = useParams<{ playbackId: string }>();
   const [searchParams] = useSearchParams();
   const startTime = useMemo(() => readStartTime(searchParams.get('t')), [searchParams]);
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const chooseLanguage = useLanguageChoice();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -157,10 +156,10 @@ export function WatchPage() {
     return Array.from(groups.values()).map((g) => ({
       timestampSec: g.timestampSec,
       label: g.count > 1
-        ? plural(t.comments as unknown as Record<string, string>, 'markers', g.count, locale)
+        ? fmt.plural(g.count, t.comments.markers)
         : `${g.first.authorName}: ${g.first.body}`,
     }));
-  }, [comments.data, t.comments, locale]);
+  }, [comments.data, t.comments, fmt]);
 
   const seekTo = useCallback((time: number) => {
     const el = videoRef.current;

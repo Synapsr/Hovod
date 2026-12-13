@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useT } from '../../lib/i18n/index.js';
+import { useT, type Formatters } from '../../lib/i18n/index.js';
 import type { Asset } from '../../lib/types.js';
 import {
   Button,
@@ -20,7 +20,6 @@ import { useUploadText } from '../upload/text.js';
 import { useAssetActions } from './actions.js';
 import { canRetryFromSource, estimateProgress, ratchetPercent, type ProgressEstimate } from './processing.js';
 import { useAssetProgress } from './queries.js';
-import { plural } from './plural.js';
 
 export interface AssetState {
   asset: Asset;
@@ -203,7 +202,7 @@ function phaseLabel(t: T, progress: ProgressEstimate | null): string {
 
 /** Status with its icon and word, then the one fact that matters most for that status. */
 export function StatusLine({ state, views, className }: { state: AssetState; views: number | undefined; className?: string }) {
-  const { t, locale, fmt } = useT();
+  const { t, fmt } = useT();
   const { asset, percent, upload } = state;
   const uploading = upload && (upload.phase === 'uploading' || upload.phase === 'creating' || upload.phase === 'queued');
 
@@ -223,7 +222,7 @@ export function StatusLine({ state, views, className }: { state: AssetState; vie
   if (asset.status === 'ready') {
     meta = views === undefined ? fmt.relativeTime(asset.createdAt) : (
       <>
-        <span title={t.library.columnViews}>{viewsLabel(locale, views, t, fmt.compact)}</span>
+        <span title={t.library.columnViews}>{viewsLabel(views, t, fmt)}</span>
         <span aria-hidden="true"> · </span>
         {fmt.relativeTime(asset.createdAt)}
       </>
@@ -269,6 +268,6 @@ export function LibraryStatus({ status, percent, className }: { status: string; 
   return <StatusBadge status={status} appearance="inline" percent={status === 'processing' ? percent : undefined} className={className} />;
 }
 
-export function viewsLabel(locale: string, views: number, t: T, compact: (n: number) => string): string {
-  return plural(locale, views, { one: t.library.views_one, other: t.library.views_other }, compact(views));
+export function viewsLabel(views: number, t: T, fmt: Pick<Formatters, 'plural' | 'compact'>): string {
+  return fmt.plural(views, t.library.views, fmt.compact(views));
 }

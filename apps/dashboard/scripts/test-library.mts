@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canRetryFromSource, estimateProgress, ratchetPercent } from '../src/components/library/processing.ts';
 import { sortAssets } from '../src/components/library/sort.ts';
-import { plural } from '../src/components/library/plural.ts';
+import { plural } from '../src/lib/i18n/plural.ts';
 import { createTransferMeter } from '../src/components/upload/transfer.ts';
 import { isImportableUrl, isVideoSitePage } from '../src/components/upload/url.ts';
 import { MAX_TITLE_LENGTH, clampTitle, titleFromFileName, titleFromUrl } from '../src/components/upload/title.ts';

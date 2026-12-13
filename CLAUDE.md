@@ -179,7 +179,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 - ESM everywhere (`"type": "module"`), relative imports end in `.js`.
 - New migration → new numbered file in `packages/db/migrations/`, never an edit to an applied one, never an ad-hoc `ALTER` at runtime.
 - Worker DB updates are wrapped so a bookkeeping failure never flips a `ready` asset back to `error`.
-- New interface strings go into `lib/i18n/messages/en/<namespace>.ts` first (it types every locale); `fr`, `de` and `es` are complete and must stay so, the other locales fall back to English per key. Format dates, numbers and sizes with `useT().fmt`, never `toLocaleString()` without a locale.
+- New interface strings go into `lib/i18n/messages/en/<namespace>.ts` first (it types every locale); `fr`, `de` and `es` are complete and must stay so, the other locales fall back to English per key. Format dates, numbers and sizes with `useT().fmt`, never `toLocaleString()` without a locale. A count-dependent message is one key holding plural forms (`{ one, other }`, plus the `few`/`many`… a language needs), shown with `fmt.plural(count, …)`; never pick a form yourself with `count === 1` (see `lib/i18n/README.md`).
 
 ## Transcoding profiles
 

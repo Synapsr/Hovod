@@ -107,7 +107,7 @@ function TrialIndicator({ collapsed }: { collapsed: boolean }) {
   const trial = me?.org.trial;
   const daysLeft = trialDaysLeft(trial?.endsAt);
   if (!trial || daysLeft === null) return null;
-  const label = trialLeftLabel(daysLeft, t);
+  const label = trialLeftLabel(daysLeft, t, locale);
   const detail = t.billing.trialLeftTitle.replace('{date}', formatDate(trial.endsAt, locale));
   return (
     <RailTip collapsed={collapsed} label={`${label}. ${detail}`}>

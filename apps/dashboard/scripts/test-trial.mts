@@ -34,36 +34,44 @@ test('days left are rounded up and never negative', () => {
 });
 
 test('indicator wording: plural, singular, last day, in each translated locale', () => {
-  assert.equal(trialLeftLabel(9, en), 'Free trial · 9 days left');
-  assert.equal(trialLeftLabel(1, en), 'Free trial · 1 day left');
-  assert.equal(trialLeftLabel(0, en), 'Free trial · ends today');
-  assert.equal(trialLeftLabel(9, withFallback(fr)), 'Essai gratuit · 9 jours restants');
-  assert.equal(trialLeftLabel(9, withFallback(de)), 'Testphase · noch 9 Tage');
-  assert.equal(trialLeftLabel(1, withFallback(es)), 'Prueba gratuita · queda 1 día');
+  assert.equal(trialLeftLabel(9, en, 'en'), 'Free trial · 9 days left');
+  assert.equal(trialLeftLabel(1, en, 'en'), 'Free trial · 1 day left');
+  assert.equal(trialLeftLabel(0, en, 'en'), 'Free trial · ends today');
+  assert.equal(trialLeftLabel(9, withFallback(fr), 'fr'), 'Essai gratuit · 9 jours restants');
+  assert.equal(trialLeftLabel(1, withFallback(fr), 'fr'), 'Essai gratuit · 1 jour restant');
+  assert.equal(trialLeftLabel(9, withFallback(de), 'de'), 'Testphase · noch 9 Tage');
+  assert.equal(trialLeftLabel(1, withFallback(es), 'es'), 'Prueba gratuita · queda 1 día');
+  // A language with more forms gets the one its rules pick (Polish "few" for 2 to 4).
+  const pl = { billing: { ...en.billing, trialLeft: { one: '{count} dzień', few: '{count} dni (few)', many: '{count} dni (many)', other: '{count} dnia' } } };
+  assert.equal(trialLeftLabel(3, pl, 'pl'), '3 dni (few)');
+  assert.equal(trialLeftLabel(5, pl, 'pl'), '5 dni (many)');
 });
 
 test('plan card trial line names the length, and only when a trial is offered', () => {
-  assert.equal(trialLine(14, en), '14-day free trial · card required · cancel anytime');
-  assert.equal(trialLine(14, withFallback(fr)), 'Essai gratuit de 14 jours · carte requise · résiliable à tout moment');
-  for (const none of [0, -1, null, undefined]) assert.equal(trialLine(none, en), null, String(none));
+  assert.equal(trialLine(14, en, 'en'), '14-day free trial · card required · cancel anytime');
+  assert.equal(trialLine(14, withFallback(fr), 'fr'), 'Essai gratuit de 14 jours · carte requise · résiliable à tout moment');
+  assert.equal(trialLine(1, withFallback(de), 'de'), '1 Tag kostenlos testen · Karte erforderlich · jederzeit kündbar');
+  for (const none of [0, -1, null, undefined]) assert.equal(trialLine(none, en, 'en'), null, String(none));
 });
 
 test('every trial string is translated in fr, de and es, with the same placeholders as English', () => {
   const keys = {
     plans: ['trialLine', 'startTrial'],
-    billing: ['trialEndsOn', 'trialUsage', 'trialLeft', 'trialLeftOne', 'trialLeftToday', 'trialLeftTitle', 'endTrialNow',
+    billing: ['trialEndsOn', 'trialUsage', 'trialLeft', 'trialLeftToday', 'trialLeftTitle', 'endTrialNow',
       'failedEndTrial', 'endTrialConfirm', 'endTrialConfirmButton', 'endTrialPaymentPending', 'trialUnavailable'],
   } as const;
+  // Plural entries are compared by their `other` form.
+  const text = (value: unknown) => (typeof value === 'object' && value !== null ? (value as { other: string }).other : value);
   const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
   for (const [name, messages] of Object.entries({ fr, de, es })) {
     for (const ns of ['plans', 'billing'] as const) {
       for (const key of keys[ns]) {
-        const source = (en[ns] as Record<string, string>)[key];
-        const translated = (messages[ns] as Record<string, string> | undefined)?.[key];
+        const source = text((en[ns] as Record<string, unknown>)[key]);
+        const translated = text((messages[ns] as Record<string, unknown> | undefined)?.[key]);
         assert.equal(typeof source, 'string', `en ${ns}.${key}`);
         assert.equal(typeof translated, 'string', `${name} ${ns}.${key}`);
         assert.notEqual(translated, source, `${name} ${ns}.${key} is translated`);
-        assert.deepEqual(placeholders(translated!), placeholders(source), `${name} ${ns}.${key} placeholders`);
+        assert.deepEqual(placeholders(translated as string), placeholders(source as string), `${name} ${ns}.${key} placeholders`);
       }
     }
   }

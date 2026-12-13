@@ -10,23 +10,6 @@ export function referrerSharePercent(referrerViews: number, totalViews: number):
   return Math.min(100, Math.round((referrerViews / totalViews) * 100));
 }
 
-/**
- * Format a count with a locale-aware singular or plural template (`{count}`).
- * Uses `Intl.PluralRules` so languages like French (`0 vue`, `1 vue`, `2 vues`)
- * and English/German/Spanish (`0 views`, `1 view`, `2 views`) select the right form.
- */
-export function formatCountLabel(
-  count: number,
-  formattedCount: string,
-  oneTemplate: string,
-  manyTemplate: string,
-  locale: string,
-): string {
-  const category = new Intl.PluralRules(locale).select(count);
-  const template = category === 'one' ? oneTemplate : manyTemplate;
-  return template.replace('{count}', formattedCount);
-}
-
 export interface OverviewViewStateInput {
   requestedPeriod: AnalyticsPeriod;
   data: OverviewAnalytics | undefined;

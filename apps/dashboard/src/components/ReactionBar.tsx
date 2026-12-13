@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { DropdownMenu, MenuItem, IconCheck, cn, useToast } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
-import { plural } from './watch/plural.js';
+import { fill } from './watch/player-strings.js';
 import { REACTION_KEYS, useReactions, type ReactionKey } from './watch/useReactions.js';
 import { IconFlame, IconFrown, IconHeart, IconLaugh, IconPartyPopper, IconSmilePlus, IconSparkles } from './watch/icons.js';
 
@@ -27,7 +27,7 @@ interface ReactionBarProps {
  * other reactions.
  */
 export function ReactionBar({ playbackId }: ReactionBarProps) {
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const { toast } = useToast();
   const { counts, mine, toggle } = useReactions(playbackId, () => toast({ title: t.watch.reactionFailed, tone: 'danger' }));
 
@@ -54,7 +54,7 @@ export function ReactionBar({ playbackId }: ReactionBarProps) {
             key={key}
             type="button"
             aria-pressed={active}
-            aria-label={plural(t.watch as unknown as Record<string, string>, 'reactionCount', count, locale, { label: labels[key] })}
+            aria-label={fill(fmt.plural(count, t.watch.reactionCount), { label: labels[key] })}
             title={labels[key]}
             onClick={() => toggle(key)}
             className={cn(

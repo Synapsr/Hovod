@@ -3,8 +3,13 @@
  * explicitly so it can be tested without a browser; components get bound
  * versions from `useT().fmt`.
  */
+import { plural, type PluralForms } from './plural.js';
+import type { Translations } from './types.js';
 
 type DateInput = string | number | Date;
+
+/** The `time` messages: "just now", and relative times where the browser has no wording. */
+export type TimeMessages = Translations['time'];
 
 function toDate(value: DateInput): Date {
   return value instanceof Date ? value : new Date(value);
@@ -38,36 +43,46 @@ function calendarDays(from: number, to: number): number {
   return Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / (DAY * 1000));
 }
 
+type RelativeUnit = 'minute' | 'hour' | 'day' | 'month' | 'year';
+
+/** The `time` keys of each unit, in the past and ahead. */
+const UNIT_MESSAGES = {
+  minute: ['minutesAgo', 'inMinutes'],
+  hour: ['hoursAgo', 'inHours'],
+  day: ['daysAgo', 'inDays'],
+  month: ['monthsAgo', 'inMonths'],
+  year: ['yearsAgo', 'inYears'],
+} as const satisfies Record<RelativeUnit, readonly [keyof TimeMessages, keyof TimeMessages]>;
+
 /**
- * "3 hours ago", "in 6 days", "yesterday": the distance from `now` in the
- * largest whole unit. Calendar words ("tomorrow", "après-demain") are used only
- * when they name the right day; months and years, counted in fixed lengths,
- * are always numeric ("1 month ago", not "last month"). Under a minute in the
- * past it is `justNow` when given (the interface's own wording), otherwise
- * Intl's "now"; under a minute ahead it is "in 1 minute" (past a few seconds
- * of clock skew).
+ * The `time` keys only the relative-time fallback reads: every one but
+ * `justNow`, which all locales show. Only the locales of
+ * `RELATIVE_TIME_LOCALES` (loader) must translate them.
  */
-export function formatRelativeTime(
-  value: DateInput,
-  locale: string,
-  options: { now?: number; justNow?: string | (() => string); style?: Intl.RelativeTimeFormatStyle } = {},
-): string {
-  const time = toDate(value).getTime();
-  if (Number.isNaN(time)) return '';
-  const now = options.now ?? Date.now();
+export const RELATIVE_TIME_KEYS: readonly (keyof TimeMessages)[] = [...Object.values(UNIT_MESSAGES).flat(), 'yesterday', 'tomorrow'];
+
+/** One relative time to put into words: `amount` units from now (negative in the past). */
+type Distance =
+  | { kind: 'justNow' }
+  | { kind: 'unit'; unit: RelativeUnit; amount: number; calendar: boolean };
+
+/**
+ * The distance from `now` in the largest whole unit. `calendar` says whether a
+ * word may replace the number: for days only when it names the right day
+ * ("tomorrow", "après-demain"), always for minutes and hours, never for
+ * months and years, counted in fixed lengths ("1 month ago", not "last
+ * month"). Under a minute in the past is "just now"; under a minute ahead is
+ * "in 1 minute" (past a few seconds of clock skew).
+ */
+function distance(time: number, now: number): Distance {
   const diff = (time - now) / 1000;
   const abs = Math.abs(diff);
-  const style = options.style ?? 'long';
-  const rtf = (numeric: 'auto' | 'always') =>
-    cached(`r|${locale}|${style}|${numeric}`, () => new Intl.RelativeTimeFormat(locale, { numeric, style }));
   if (abs < MINUTE) {
     // A few seconds ahead is clock skew (a comment just posted); further is a real future time.
-    if (diff > CLOCK_SKEW) return rtf('always').format(1, 'minute');
-    const justNow = typeof options.justNow === 'function' ? options.justNow() : options.justNow;
-    return justNow ?? rtf('auto').format(0, 'second');
+    return diff > CLOCK_SKEW ? { kind: 'unit', unit: 'minute', amount: 1, calendar: false } : { kind: 'justNow' };
   }
   const sign = diff < 0 ? -1 : 1;
-  const [unit, size]: [Intl.RelativeTimeFormatUnit, number] =
+  const [unit, size]: [RelativeUnit, number] =
     abs < HOUR ? ['minute', MINUTE]
       : abs < DAY ? ['hour', HOUR]
         : abs < MONTH ? ['day', DAY]
@@ -75,7 +90,78 @@ export function formatRelativeTime(
             : ['year', YEAR];
   const amount = sign * Math.floor(abs / size);
   const calendar = unit === 'day' ? calendarDays(now, time) === amount : unit === 'minute' || unit === 'hour';
-  return rtf(calendar ? 'auto' : 'always').format(amount, unit);
+  return { kind: 'unit', unit, amount, calendar };
+}
+
+function resolve<T>(value: T | (() => T) | undefined): T | undefined {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
+
+const relativeTimeData = new Map<string, boolean>();
+
+/**
+ * Whether the browser can word relative times in `locale` itself. Chromium
+ * ships no relative-time data for Irish and Maltese: there,
+ * `formatRelativeTime` builds them from the `time` messages instead of
+ * showing English.
+ */
+export function hasRelativeTimeData(locale: string): boolean {
+  let has = relativeTimeData.get(locale);
+  if (has === undefined) {
+    has = Intl.RelativeTimeFormat.supportedLocalesOf([locale]).length > 0;
+    relativeTimeData.set(locale, has);
+  }
+  return has;
+}
+
+interface RelativeTimeOptions {
+  now?: number;
+  /** The interface's own "just now" (instead of Intl's "now"). */
+  justNow?: string | (() => string);
+  style?: Intl.RelativeTimeFormatStyle;
+  /** The `time` messages, used where the browser has no relative-time data for the locale. */
+  messages?: TimeMessages | (() => TimeMessages);
+}
+
+/**
+ * "3 hours ago", "in 6 days", "yesterday", in the locale's words: Intl's where
+ * the browser has them, else the `time` messages (`messages`), with the same
+ * units and thresholds. Under a minute in the past it is `justNow` when
+ * given, otherwise Intl's "now".
+ */
+export function formatRelativeTime(value: DateInput, locale: string, options: RelativeTimeOptions = {}): string {
+  const time = toDate(value).getTime();
+  if (Number.isNaN(time)) return '';
+  const messages = options.messages && !hasRelativeTimeData(locale) ? resolve(options.messages) : undefined;
+  if (messages) return formatRelativeTimeFromMessages(value, locale, messages, options);
+  const d = distance(time, options.now ?? Date.now());
+  const style = options.style ?? 'long';
+  const rtf = (numeric: 'auto' | 'always') =>
+    cached(`r|${locale}|${style}|${numeric}`, () => new Intl.RelativeTimeFormat(locale, { numeric, style }));
+  if (d.kind === 'justNow') return resolve(options.justNow) ?? rtf('auto').format(0, 'second');
+  return rtf(d.calendar ? 'auto' : 'always').format(d.amount, d.unit);
+}
+
+/**
+ * The same relative time built from the `time` messages: a plural form per
+ * unit ("{count} minutes ago", "in {count} days"), "yesterday" and
+ * "tomorrow" where Intl would use them, and `justNow` (else
+ * `messages.justNow`) under a minute.
+ */
+export function formatRelativeTimeFromMessages(
+  value: DateInput,
+  locale: string,
+  messages: TimeMessages,
+  options: Pick<RelativeTimeOptions, 'now' | 'justNow'> = {},
+): string {
+  const time = toDate(value).getTime();
+  if (Number.isNaN(time)) return '';
+  const d = distance(time, options.now ?? Date.now());
+  if (d.kind === 'justNow') return resolve(options.justNow) ?? messages.justNow;
+  if (d.unit === 'day' && d.calendar && d.amount === -1) return messages.yesterday;
+  if (d.unit === 'day' && d.calendar && d.amount === 1) return messages.tomorrow;
+  const [past, ahead] = UNIT_MESSAGES[d.unit];
+  return plural(locale, Math.abs(d.amount), d.amount < 0 ? messages[past] : messages[ahead]);
 }
 
 /** "12 March 2026" (or the locale's order and month names). */
@@ -129,13 +215,16 @@ export function formatWatchTime(totalSeconds: number, locale: string): string {
 }
 
 /**
- * The functions above bound to one locale (see `useT().fmt`). `justNow` is read
- * only when needed, so an untranslated wording is not reported until it shows.
+ * The functions above bound to one locale (see `useT().fmt`). The `time`
+ * messages are read only when needed, so an untranslated wording is not
+ * reported until it shows.
  */
-export function createFormatters(locale: string, justNow?: () => string) {
+export function createFormatters(locale: string, time?: () => TimeMessages) {
   return {
     relativeTime: (value: DateInput, options: { style?: Intl.RelativeTimeFormatStyle } = {}) =>
-      formatRelativeTime(value, locale, { ...options, justNow }),
+      formatRelativeTime(value, locale, { ...options, justNow: time && (() => time().justNow), messages: time }),
+    /** The form of a count-dependent message for `count`, `{count}` filled (see `plural`). */
+    plural: (count: number, forms: PluralForms, formatted?: string) => plural(locale, count, forms, formatted),
     date: (value: DateInput | null | undefined, options?: Intl.DateTimeFormatOptions) => formatDate(value, locale, options),
     integer: (value: number) => formatInteger(value, locale),
     compact: (value: number) => formatCompactNumber(value, locale),

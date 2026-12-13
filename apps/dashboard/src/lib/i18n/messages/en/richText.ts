@@ -10,5 +10,8 @@ export default {
   applyLink: 'Apply',
   removeLink: 'Remove link',
   invalidLink: 'Enter a web address (https://…) or an email link (mailto:…).',
-  charactersLeft: '{count} characters left',
+  charactersLeft: {
+    one: '{count} character left',
+    other: '{count} characters left',
+  },
 };
