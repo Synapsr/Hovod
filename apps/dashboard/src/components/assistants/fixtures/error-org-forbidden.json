@@ -1,0 +1,4 @@
+{
+  "error": "You are not a member of every selected organization",
+  "code": "oauth_org_forbidden"
+}

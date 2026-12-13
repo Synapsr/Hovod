@@ -148,6 +148,7 @@ export interface PlanInfo {
 }
 
 export interface ServerConfig {
+  mcp?: { enabled: boolean; url: string; privateStorage?: boolean };
   aiAvailable: boolean;
   chaptersAvailable: boolean;
   /** `true` on Hovod Cloud, `false`/absent on every self-hosted install. */

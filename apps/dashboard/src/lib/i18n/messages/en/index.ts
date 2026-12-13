@@ -1,3 +1,5 @@
+import assistants from './assistants.js';
+import oauth from './oauth.js';
 import common from './common.js';
 import nav from './nav.js';
 import auth from './auth.js';
@@ -32,6 +34,8 @@ import upload from './upload.js';
 /** English is the source of truth: its shape types every other locale. */
 export const en = {
   common,
+  assistants,
+  oauth,
   nav,
   auth,
   videos,

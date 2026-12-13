@@ -89,7 +89,7 @@ function renderPage(path: string): string {
 }
 
 const UNKNOWN = ['/does-not-exist', '/some-missing-page', '/videos/abc/extra', '/settings/nope', '/watch', '/embed/abc/def', '/billing'];
-const KNOWN = ['/', '/videos', '/videos/new', '/videos/abc', '/analytics', '/api-keys', '/members', '/settings', '/watch/abc', '/embed/abc', '/login', '/signup', '/forgot-password', '/reset-password/t', '/invite/t', '/billing/cancel', '/billing/success'];
+const KNOWN = ['/', '/videos', '/videos/new', '/videos/abc', '/analytics', '/assistants', '/api-keys', '/members', '/settings', '/watch/abc', '/embed/abc', '/login', '/signup', '/forgot-password', '/reset-password/t', '/invite/t', '/billing/cancel', '/billing/success', '/oauth/consent'];
 
 test('every unknown address reaches the "page not found" route, and no known one does', () => {
   for (const path of UNKNOWN) assert.equal(leafIsNotFound(path), true, path);

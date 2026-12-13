@@ -1,3 +1,5 @@
+import assistants from './assistants.js';
+import oauth from './oauth.js';
 import common from './common.js';
 import nav from './nav.js';
 import auth from './auth.js';
@@ -32,6 +34,8 @@ import type { LocaleMessages } from '../../types.js';
 
 const messages: LocaleMessages = {
   common,
+  assistants,
+  oauth,
   nav,
   auth,
   videos,

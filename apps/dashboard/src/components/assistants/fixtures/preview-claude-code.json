@@ -1,0 +1,43 @@
+{
+  "data": {
+    "client": {
+      "id": "https://claude.ai/oauth/claude-code-client-metadata",
+      "name": "Claude Code",
+      "kind": "cimd",
+      "verified": true,
+      "domain": "claude.ai",
+      "claimsToBe": null
+    },
+    "redirect": {
+      "uri": "http://127.0.0.1:34797/callback",
+      "host": "127.0.0.1:34797",
+      "kind": "loopback"
+    },
+    "requestedAccess": "admin",
+    "defaultAccess": "write",
+    "expiresAt": "2026-12-13T19:43:11.000Z",
+    "user": {
+      "id": "IG5UOTlF2kts",
+      "name": "Alice Martin",
+      "email": "alice@example.test"
+    },
+    "currentOrgId": "Boz55NiyIIMz",
+    "organizations": [
+      {
+        "id": "wl4SHlga8002",
+        "name": "Acme Studio",
+        "role": "owner",
+        "entitlement": "selfhost",
+        "maxAccess": "admin"
+      },
+      {
+        "id": "Boz55NiyIIMz",
+        "name": "Northwind Films",
+        "role": "member",
+        "entitlement": "selfhost",
+        "maxAccess": "write"
+      }
+    ],
+    "existingGrant": null
+  }
+}
