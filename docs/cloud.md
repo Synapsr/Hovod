@@ -137,6 +137,8 @@ Stripe is the single source of truth. Every path — Checkout return, webhook, n
 | `past_due` after the grace deadline, `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | `readonly` | `GET` only: videos keep playing, dashboard read-only, uploads / processing / settings changes answer 402 |
 | no subscription yet | `pending` | `GET` only; the dashboard shows the paywall ("Finish setting up your subscription" → `POST /v1/billing/checkout`) |
 
+The guard checks the organization a request acts on: the session's current org, or for `/v1/orgs/:orgId/…` the org in the path once the caller's membership in it is confirmed — a member of several orgs cannot change a read-only org from a session opened on an active one, and is not blocked on an active org by a read-only session.
+
 ### Dunning policy
 
 What Hovod does, and what you must configure in Stripe so the two agree:

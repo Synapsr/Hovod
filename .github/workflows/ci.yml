@@ -77,12 +77,13 @@ jobs:
           node scripts/check-endpoint-docs.mjs
           node scripts/check-env-docs.mjs
 
-      - name: Asset filters and JSON repair (MySQL and MariaDB)
+      - name: Asset filters, JSON repair and org access (MySQL and MariaDB)
         run: |
           for port in 33306 33307; do
             export HOVOD_TEST_DATABASE_URL="mysql://root:root@127.0.0.1:$port/mysql"
             node --test apps/api/scripts/test-asset-filters.mjs
             node packages/db/scripts/test-migration-0006.mjs
+            npx tsx apps/api/scripts/test-org-access.mts
           done
 
       - &minio-fixture

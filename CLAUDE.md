@@ -170,7 +170,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 
 - Responses are `{ data: … }`; errors are `{ error: "…" }` (plus `code` when the error carries one). List endpoints add a `pagination` block (`limit`, `hasMore`, `nextCursor`, `total`).
 - **402 codes**: `subscription_required`, `storage_limit`, `encoding_limit`, `ai_limit`, `api_keys_limit`, `members_limit`. Raise them with `LimitError` from `services/entitlements.ts`; the error handler serialises `{ error, code }`.
-- **JWT payload is `{ sub, org, tv }`** — user id, current org id, `users.token_version` — signed HS256, valid **24 h**. It carries no tier/plan: entitlements are read from the DB (30 s cache). Bumping `token_version` (password change, `logout-all`, password reset) invalidates every earlier token.
+- **JWT payload is `{ sub, org, mid, tv }`** — user id, current org id, `org_members.id` of the membership it was issued for, `users.token_version` — signed HS256, valid **24 h**. It carries no tier/plan: entitlements are read from the DB (30 s cache). Bumping `token_version` (password change, `logout-all`, password reset) invalidates every earlier token; removing the member invalidates every token issued for that membership, and a later membership (re-invitation) does not revive them.
 - API keys are peppered with `API_KEY_SECRET` (falling back to `JWT_SECRET`), carry `scopes` (`read` / `read`+`write`), an optional `expires_at`, and are revoked when their creator leaves the org.
 - Statuses and enums come from `@hovod/db` constants — never inline the strings.
 - IDs: `nanoid` with the lengths in `ID_LENGTH` (asset 12, playback 16, …).

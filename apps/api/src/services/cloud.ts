@@ -53,11 +53,20 @@ export interface JwtPayload {
   sub: string;
   /** Organization the token is scoped to. */
   org: string;
+  /**
+   * `org_members.id` of the membership the token was issued for, so a later
+   * membership of the same user in the same org (removed, then invited again)
+   * does not revive it. Absent from tokens minted before the claim existed.
+   */
+  mid?: string;
   /** `users.token_version` at signing time — a bump invalidates the token. */
   tv: number;
   iat: number;
   exp: number;
 }
+
+/** What a caller provides to {@link signJwt}: every new token names its membership. */
+export type JwtClaims = Pick<JwtPayload, 'sub' | 'org' | 'tv'> & { mid: string };
 
 function base64url(data: string | Buffer): string {
   const buf = typeof data === 'string' ? Buffer.from(data) : data;
@@ -74,7 +83,7 @@ const JWT_HEADER = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
 export const JWT_EXPIRY_SECONDS = 24 * 60 * 60; // 24 hours
 
 /** Sign a JWT with HS256. */
-export function signJwt(payload: Omit<JwtPayload, 'iat' | 'exp'>, secret: string): string {
+export function signJwt(payload: JwtClaims, secret: string): string {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: JwtPayload = { ...payload, iat: now, exp: now + JWT_EXPIRY_SECONDS };
   const body = base64url(JSON.stringify(fullPayload));
@@ -83,8 +92,12 @@ export function signJwt(payload: Omit<JwtPayload, 'iat' | 'exp'>, secret: string
   return `${data}.${sig}`;
 }
 
-/** Verify and decode a JWT. Throws on invalid/expired tokens. */
-export function verifyJwt(token: string, secret: string): JwtPayload {
+/**
+ * Verify and decode a JWT. Throws on invalid/expired tokens. `ignoreExpiration`
+ * is only for checking again, mid-request, a token that was valid when the
+ * request started: the signature and the payload are still verified.
+ */
+export function verifyJwt(token: string, secret: string, options: { ignoreExpiration?: boolean } = {}): JwtPayload {
   const parts = token.split('.');
   if (parts.length !== 3) throw new Error('Invalid token format');
 
@@ -104,7 +117,11 @@ export function verifyJwt(token: string, secret: string): JwtPayload {
   if (!payload || typeof payload.sub !== 'string' || typeof payload.org !== 'string') {
     throw new Error('Invalid token payload');
   }
-  if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
+  if (payload.mid !== undefined && typeof payload.mid !== 'string') {
+    throw new Error('Invalid token payload');
+  }
+  if (typeof payload.exp !== 'number') throw new Error('Invalid token payload');
+  if (!options.ignoreExpiration && payload.exp < Math.floor(Date.now() / 1000)) {
     throw new Error('Token expired');
   }
 
@@ -121,11 +138,32 @@ const API_KEY_PREFIX = 'mk_live_';
 /** Scopes an API key can carry. `null` in the DB means full access. */
 export const API_KEY_SCOPES = { READ: 'read', WRITE: 'write' } as const;
 
-/** True when the key may perform mutating requests. */
+/**
+ * Decode a stored `api_keys.scopes` value.
+ *
+ * MySQL hands JSON columns back parsed, MariaDB as text (its JSON type is a
+ * LONGTEXT alias), so both forms are accepted. Returns `null` only for a SQL
+ * NULL — keys created before scopes existed — and `[]` for anything that is
+ * not a JSON array of strings, so a damaged value never widens access.
+ */
+export function decodeScopes(raw: unknown): string[] | null {
+  if (raw === null || raw === undefined) return null;
+  let value: unknown = raw;
+  if (typeof value === 'string' || Buffer.isBuffer(value)) {
+    try {
+      value = JSON.parse(value.toString());
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(value) || !value.every((scope) => typeof scope === 'string')) return [];
+  return value as string[];
+}
+
+/** True when the key may perform mutating requests: legacy (NULL) keys, or an explicit `write` scope. */
 export function scopesAllowWrite(scopes: unknown): boolean {
-  if (scopes === null || scopes === undefined) return true; // legacy key → full access
-  const list = Array.isArray(scopes) ? scopes : [];
-  if (list.length === 0) return true;
+  const list = decodeScopes(scopes);
+  if (list === null) return true; // legacy key → full access
   return list.includes(API_KEY_SCOPES.WRITE);
 }
 

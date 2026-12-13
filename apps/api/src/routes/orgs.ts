@@ -1,5 +1,5 @@
-import type { FastifyInstance } from 'fastify';
-import { eq, and, gt, isNull, sql } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { eq, and, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import {
@@ -17,7 +17,8 @@ import {
   type Plan,
 } from '@hovod/db';
 import { db } from '../db.js';
-import { generateApiKey, signJwt, API_KEY_SCOPES } from '../services/cloud.js';
+import { generateApiKey, signJwt, decodeScopes, API_KEY_SCOPES } from '../services/cloud.js';
+import { invalidateMembership } from '../middleware/auth.js';
 import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
@@ -67,6 +68,68 @@ async function assertRole(userId: string | undefined, orgId: string, allowedRole
     throw new AppError(403, 'Insufficient permissions');
   }
   return member.role;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Lock the caller's membership of `orgId` until `tx` ends, and return it when
+ * it still grants one of `allowedRoles`. The row is locked by primary key, the
+ * order a removal takes its locks in (see `endMembership`), so the two queue up
+ * instead of deadlocking: a removal running at the same time either waits and
+ * then undoes what `tx` wrote, or has already ended the membership. In the org
+ * the session was issued for, it must also be that very membership, not a
+ * later one (the caller was removed and invited back while the request was in
+ * flight).
+ */
+async function lockOwnMembership(tx: Tx, request: FastifyRequest, orgId: string, allowedRoles: string[]) {
+  if (!request.userId) throw new AppError(401, 'Authentication required');
+  const [current] = await tx.select({ id: orgMembers.id })
+    .from(orgMembers)
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, request.userId)))
+    .limit(1);
+  const [member] = current
+    ? await tx.select({ id: orgMembers.id, orgId: orgMembers.orgId, role: orgMembers.role })
+      .from(orgMembers)
+      .where(eq(orgMembers.id, current.id))
+      .limit(1)
+      .for('update')
+    : [];
+  if (!member) throw new NotFoundError('Organization not found');
+  if (member.orgId === request.orgId && member.id !== request.memberId) {
+    throw new AppError(401, 'You are no longer a member of this organization — please sign in again');
+  }
+  if (!allowedRoles.includes(member.role)) throw new AppError(403, 'Insufficient permissions');
+  return member;
+}
+
+/**
+ * End one membership of an org: the membership row and every API key its user
+ * created for that org go in one transaction, so a failure part-way can never
+ * leave their keys working. The row is locked and re-checked first, so a late
+ * request cannot end a newer membership of the same user. Their sessions for
+ * the org stop at once in this process (other replicas within the short
+ * session cache window). Returns the number of revoked API keys, or null when
+ * the membership no longer exists.
+ */
+async function endMembership(orgId: string, memberId: string): Promise<number | null> {
+  const ended = await db.transaction(async (tx) => {
+    const [member] = await tx.select({ userId: orgMembers.userId, orgId: orgMembers.orgId, role: orgMembers.role })
+      .from(orgMembers)
+      .where(and(eq(orgMembers.id, memberId), eq(orgMembers.orgId, orgId)))
+      .limit(1)
+      .for('update');
+    if (!member) return null;
+    if (member.role === ORG_ROLE.OWNER) throw new AppError(403, 'Cannot remove the org owner');
+    await tx.delete(orgMembers).where(eq(orgMembers.id, memberId));
+    const [revoked] = await tx.delete(apiKeys)
+      .where(and(eq(apiKeys.orgId, member.orgId), eq(apiKeys.createdBy, member.userId)));
+    return { userId: member.userId, orgId: member.orgId, revokedApiKeys: revoked.affectedRows };
+  });
+  if (!ended) return null;
+  // After the commit, with the ids as stored (the cache's keys).
+  invalidateMembership(ended.userId, ended.orgId);
+  return ended.revokedApiKeys;
 }
 
 async function countRows(table: typeof apiKeys | typeof orgMembers, orgId: string): Promise<number> {
@@ -162,7 +225,7 @@ export async function orgRoutes(app: FastifyInstance) {
     });
 
     // Return a new JWT scoped to the new org so the user switches automatically
-    const token = signJwt({ sub: request.userId, org: orgId, tv: await tokenVersionOf(request.userId) }, env.JWT_SECRET);
+    const token = signJwt({ sub: request.userId, org: orgId, mid: memberId, tv: await tokenVersionOf(request.userId) }, env.JWT_SECRET);
 
     if (!isCloud) {
       reply.code(201);
@@ -283,15 +346,22 @@ export async function orgRoutes(app: FastifyInstance) {
     const { raw, hash, prefix } = generateApiKey(apiKeySecret);
     const id = nanoid(ID_LENGTH.MEMBER);
 
-    await db.insert(apiKeys).values({
-      id,
-      orgId: request.params.orgId,
-      name: body.name,
-      keyHash: hash,
-      keyPrefix: prefix,
-      createdBy: request.userId ?? null,
-      expiresAt,
-      scopes,
+    await db.transaction(async (tx) => {
+      // The creator's membership is locked and re-checked with the insert: a
+      // removal running at the same time either waits and revokes this key
+      // with the others, or has already ended the membership and the key is
+      // never stored.
+      const creator = await lockOwnMembership(tx, request, request.params.orgId, ADMINS);
+      await tx.insert(apiKeys).values({
+        id,
+        orgId: creator.orgId,
+        name: body.name,
+        keyHash: hash,
+        keyPrefix: prefix,
+        createdBy: request.userId!,
+        expiresAt,
+        scopes,
+      });
     });
 
     reply.code(201);
@@ -316,7 +386,7 @@ export async function orgRoutes(app: FastifyInstance) {
       .from(apiKeys)
       .where(eq(apiKeys.orgId, request.params.orgId));
 
-    return { data: keys };
+    return { data: keys.map((key) => ({ ...key, scopes: decodeScopes(key.scopes) })) };
   });
 
   /* ─── Revoke API key ─────────────────────────────────────── */
@@ -392,20 +462,36 @@ export async function orgRoutes(app: FastifyInstance) {
     }
 
     // A fresh invitation replaces any open one for the same address.
-    await db.delete(orgInvitations)
+    const open = await db.select({ id: orgInvitations.id })
+      .from(orgInvitations)
       .where(and(eq(orgInvitations.orgId, orgId), eq(orgInvitations.email, body.email), isNull(orgInvitations.acceptedAt)));
 
     const raw = newRawToken();
     const id = nanoid(ID_LENGTH.INVITATION);
     const expiresAt = new Date(Date.now() + TOKEN_TTL.INVITATION_DAYS * 86_400_000);
-    await db.insert(orgInvitations).values({
-      id,
-      orgId,
-      email: body.email,
-      role: body.role,
-      tokenHash: hashToken(raw),
-      invitedBy: request.userId ?? null,
-      expiresAt,
+    await db.transaction(async (tx) => {
+      // As for API keys: the inviter's membership is locked and re-checked
+      // with the insert, so an invitation is never issued on behalf of a
+      // membership that has ended.
+      const membership = await lockOwnMembership(tx, request, orgId, ADMINS);
+      if (body.role === ORG_ROLE.ADMIN && membership.role !== ORG_ROLE.OWNER) {
+        throw new AppError(403, 'Only org owners can assign admin roles');
+      }
+      // Deleted by primary key: a range delete here would hold gap locks that
+      // two admins inviting at the same time could deadlock on.
+      if (open.length > 0) {
+        await tx.delete(orgInvitations)
+          .where(and(inArray(orgInvitations.id, open.map((row) => row.id)), isNull(orgInvitations.acceptedAt)));
+      }
+      await tx.insert(orgInvitations).values({
+        id,
+        orgId: membership.orgId,
+        email: body.email,
+        role: body.role,
+        tokenHash: hashToken(raw),
+        invitedBy: request.userId ?? null,
+        expiresAt,
+      });
     });
 
     const inviteUrl = `${appUrl}/invite/${raw}`;
@@ -456,8 +542,15 @@ export async function orgRoutes(app: FastifyInstance) {
 
   /* ─── Change member role ─────────────────────────────────── */
   app.patch<{ Params: { orgId: string; memberId: string } }>('/v1/orgs/:orgId/members/:memberId', async (request) => {
-    await assertRole(request.userId, request.params.orgId, ADMINS);
+    const callerRole = await assertRole(request.userId, request.params.orgId, ADMINS);
     const body = updateRoleBody.parse(request.body);
+
+    // Same rule as invitations: only the owner grants the admin role — even to
+    // a member who already holds it, so an admin never writes it back over a
+    // concurrent demotion. (The owner's own role never changes.)
+    if (body.role === ORG_ROLE.ADMIN && callerRole !== ORG_ROLE.OWNER) {
+      throw new AppError(403, 'Only org owners can assign admin roles');
+    }
 
     const [target] = await db.select({ role: orgMembers.role })
       .from(orgMembers)
@@ -466,8 +559,17 @@ export async function orgRoutes(app: FastifyInstance) {
     if (!target) throw new NotFoundError('Member not found');
     if (target.role === ORG_ROLE.OWNER) throw new AppError(403, 'Cannot change the owner role');
 
-    await db.update(orgMembers).set({ role: body.role })
-      .where(eq(orgMembers.id, request.params.memberId));
+    if (target.role !== body.role) {
+      // Only over the role checked above: a change made in the meantime is
+      // reported, never silently overwritten.
+      const [updated] = await db.update(orgMembers).set({ role: body.role })
+        .where(and(
+          eq(orgMembers.id, request.params.memberId),
+          eq(orgMembers.orgId, request.params.orgId),
+          eq(orgMembers.role, target.role),
+        ));
+      if (updated.affectedRows === 0) throw new AppError(409, 'This member was changed in the meantime — reload and try again');
+    }
 
     return { data: { id: request.params.memberId, role: body.role } };
   });
@@ -476,21 +578,11 @@ export async function orgRoutes(app: FastifyInstance) {
   app.delete<{ Params: { orgId: string; memberId: string } }>('/v1/orgs/:orgId/members/:memberId', async (request) => {
     await assertRole(request.userId, request.params.orgId, ADMINS);
 
-    const [target] = await db.select({ role: orgMembers.role, userId: orgMembers.userId })
-      .from(orgMembers)
-      .where(and(eq(orgMembers.id, request.params.memberId), eq(orgMembers.orgId, request.params.orgId)))
-      .limit(1);
-    if (!target) throw new NotFoundError('Member not found');
-    if (target.role === ORG_ROLE.OWNER) throw new AppError(403, 'Cannot remove the org owner');
-
-    await db.delete(orgMembers).where(eq(orgMembers.id, request.params.memberId));
-
     // Their API keys outlive the membership otherwise — a removed member would
     // keep full org access through a key they created before leaving.
-    const revoked = await db.delete(apiKeys).where(
-      and(eq(apiKeys.orgId, request.params.orgId), eq(apiKeys.createdBy, target.userId)),
-    );
+    const revokedApiKeys = await endMembership(request.params.orgId, request.params.memberId);
+    if (revokedApiKeys === null) throw new NotFoundError('Member not found');
 
-    return { data: { id: request.params.memberId, removed: true, revokedApiKeys: revoked[0].affectedRows } };
+    return { data: { id: request.params.memberId, removed: true, revokedApiKeys } };
   });
 }

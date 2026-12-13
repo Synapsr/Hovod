@@ -18,6 +18,7 @@ import { findAssetOrFail, withAssetWrite, getThumbnailUrl, getSourceKey, encodeC
 import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
 import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
+import { reverifyCredential } from '../middleware/auth.js';
 import { generateVttFromSegments } from '../services/vtt.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { assertCanStartEncoding } from '../services/usage.js';
@@ -383,6 +384,15 @@ export async function assetRoutes(app: FastifyInstance) {
         throw new AppError(400, hint);
       }
 
+      // The upload can take a long time: the sender must still have access
+      // once it is complete.
+      try {
+        await reverifyCredential(request);
+      } catch (err) {
+        await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
+        throw err;
+      }
+
       const sourceKey = getSourceKey(asset.id);
       const updateResult = await db.update(assets)
         .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
@@ -647,6 +657,7 @@ export async function assetRoutes(app: FastifyInstance) {
       }
       const buffer = Buffer.concat(chunks);
       if (buffer.length === 0) throw new AppError(400, 'Empty image file');
+      await reverifyCredential(request); // the sender must still have access once the body is in
 
       return withAssetWrite(request, async (asset, db) => {
         // Unique key per upload so the public URL changes on every replacement (cache-bust by design)
