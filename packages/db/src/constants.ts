@@ -11,6 +11,12 @@ export const ASSET_STATUS = {
 
 export type AssetStatus = (typeof ASSET_STATUS)[keyof typeof ASSET_STATUS];
 
+/** Public status of a direct upload awaiting source archival. */
+export const SOURCE_ARCHIVE = {
+  PENDING: 'pending',
+  ATTENTION: 'attention',
+} as const;
+
 /** Source type for assets */
 export const SOURCE_TYPE = {
   UPLOAD: 'upload',
@@ -219,6 +225,17 @@ export const ENTITLEMENT_MODE = {
 } as const;
 
 export type EntitlementMode = (typeof ENTITLEMENT_MODE)[keyof typeof ENTITLEMENT_MODE];
+
+/**
+ * Interface languages a user can save on their account (`users.locale`).
+ * Same list as the dashboard's `LOCALES` (apps/dashboard/src/lib/i18n/locales.ts).
+ */
+export const APP_LOCALES = [
+  'bg', 'cs', 'da', 'de', 'el', 'en', 'es', 'et', 'fi', 'fr', 'ga', 'hr', 'hu',
+  'it', 'lt', 'lv', 'mt', 'nb', 'nl', 'pl', 'pt', 'ro', 'sk', 'sl', 'sv',
+] as const;
+
+export type AppLocale = (typeof APP_LOCALES)[number];
 
 /** Invitation / password-reset token lifetimes. */
 export const TOKEN_TTL = {

@@ -32,7 +32,7 @@ export function ForgotPasswordPage() {
   };
 
   const footer = (
-    <Link to="/login" className="text-accent-400 hover:text-accent-500 transition-colors font-medium">
+    <Link to="/login" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
       {t.password.backToSignIn}
     </Link>
   );
@@ -40,7 +40,7 @@ export function ForgotPasswordPage() {
   if (sent) {
     return (
       <AuthShell title={t.password.sentTitle} footer={footer}>
-        <p className="text-sm text-zinc-400 text-center" data-testid="forgot-sent">
+        <p className="text-sm text-fg-muted text-center" data-testid="forgot-sent">
           {t.password.sentBody.replace('{email}', email)}
         </p>
         {!emailEnabled && <CliHint />}
@@ -73,9 +73,9 @@ export function ForgotPasswordPage() {
 function CliHint() {
   const { t } = useT();
   return (
-    <div className="mt-5 rounded-lg border border-zinc-800/60 bg-zinc-900/40 px-3 py-2.5" data-testid="reset-cli-hint">
-      <p className="text-xs font-medium text-zinc-400">{t.password.noEmailTitle}</p>
-      <p className="text-[11px] text-zinc-600 mt-1 leading-relaxed break-words">{t.password.noEmailHint}</p>
+    <div className="mt-5 rounded-lg border border-border/60 bg-surface/40 px-3 py-2.5" data-testid="reset-cli-hint">
+      <p className="text-xs font-medium text-fg-muted">{t.password.noEmailTitle}</p>
+      <p className="text-[11px] text-fg-faint mt-1 leading-relaxed break-words">{t.password.noEmailHint}</p>
     </div>
   );
 }

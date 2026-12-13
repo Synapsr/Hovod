@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Organization } from '../../lib/types.js';
+import type { Organization, PlanId } from '../../lib/types.js';
 import { api } from '../../lib/api.js';
 import { getCurrentOrgId, setToken } from '../../lib/auth.js';
 import { useSettings } from '../../lib/settings-context.js';
@@ -8,25 +8,36 @@ import { useServerConfig } from '../../lib/server-config.js';
 import { formatPlanPrice, resolvePlans } from '../../lib/plans.js';
 import { useT } from '../../lib/i18n/index.js';
 import { useSubscription } from '../SubscriptionGate.js';
-import type { PlanId } from '../../lib/types.js';
-
-const PLAN_STYLE: Record<PlanId, string> = {
-  pro: 'text-accent-400 bg-accent-500/10 border-accent-500/20',
-  business: 'text-amber-400 bg-amber-500/10 border-amber-500/20',
-};
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  IconChevronsUpDown,
+  IconPlus,
+  Input,
+  MenuGroup,
+  MenuItem,
+  MenuRadioItem,
+  MenuSeparator,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  Tooltip,
+  cn,
+  useToast,
+} from '../ui/index.js';
 
 /**
- * Plan chip — cloud only. A self-hosted install has no plan and no billing, so it
+ * Plan chip, cloud only. A self-hosted install has no plan and no billing, so it
  * must not grow a badge that hints at one.
  */
-function PlanChip({ plan, className = '' }: { plan: PlanId | null | undefined; className?: string }) {
+function PlanChip({ plan }: { plan: PlanId | null | undefined }) {
   const { t } = useT();
   if (!plan) return null;
-  const label = plan === 'business' ? t.plans.business : t.plans.pro;
   return (
-    <span className={`inline-block text-[10px] font-medium px-1.5 py-0.5 rounded border ${PLAN_STYLE[plan]} ${className}`}>
-      {label}
-    </span>
+    <Badge tone={plan === 'business' ? 'warning' : 'accent'} className="h-4 px-1 text-[10px]">
+      {plan === 'business' ? t.plans.business : t.plans.pro}
+    </Badge>
   );
 }
 
@@ -50,24 +61,27 @@ function cacheOrgName(orgId: string, name: string): void {
   } catch { /* ignore */ }
 }
 
-export function OrgSwitcher() {
-  const [open, setOpen] = useState(false);
+function OrgTile({ name, logoUrl, small = false }: { name: string; logoUrl?: string | null; small?: boolean }) {
+  const size = small ? 'h-6 w-6 text-[11px]' : 'h-[29px] w-[29px] text-[13px]';
+  if (logoUrl) {
+    return <img src={logoUrl} alt="" className={cn('shrink-0 rounded-sm bg-surface-raised object-contain', size)} />;
+  }
+  return (
+    <span aria-hidden="true" className={cn('grid shrink-0 place-items-center rounded-sm bg-fg font-[750] uppercase text-background', size)}>
+      {Array.from(name.trim())[0] ?? '?'}
+    </span>
+  );
+}
+
+export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
   const [switching, setSwitching] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [newOrgName, setNewOrgName] = useState('');
-  // Cloud bills each organization on its own subscription, so creating one is a
-  // purchase: the plan has to be picked here rather than discovered as a 400.
-  const [newOrgPlan, setNewOrgPlan] = useState<PlanId>('pro');
-  const [createError, setCreateError] = useState('');
-  const ref = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const currentOrgId = getCurrentOrgId();
   const { settings } = useSettings();
-  const { t, locale } = useT();
+  const { t } = useT();
+  const { toast } = useToast();
   const { cloud, me } = useSubscription();
-  const { config } = useServerConfig();
-  const planChoices = useMemo(() => resolvePlans(config?.plans), [config]);
 
   const { data: orgs, isError, refetch, isFetching } = useQuery({
     queryKey: ['orgs'],
@@ -81,32 +95,16 @@ export function OrgSwitcher() {
     if (loadedOrg) cacheOrgName(loadedOrg.id, loadedOrg.name);
   }, [loadedOrg]);
 
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-        setCreating(false);
-        setNewOrgName('');
-        setCreateError('');
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
-
-  useEffect(() => {
-    if (creating && inputRef.current) inputRef.current.focus();
-  }, [creating]);
-
   if (!currentOrgId) return null;
 
-  /* The org list can fail — the switcher must not disappear with it.
+  /* The org list can fail; the switcher must not disappear with it.
      Fall back to the last known name plus the plan carried by /v1/auth/me. */
   const currentOrg: Pick<Organization, 'id' | 'name' | 'plan'> = loadedOrg ?? {
     id: currentOrgId,
     name: readCachedOrgName(currentOrgId) ?? t.orgs.organizations,
     plan: me?.org.plan ?? null,
   };
+  const currentPlan = currentOrg.plan ?? me?.org.plan ?? null;
 
   const handleSwitch = async (orgId: string) => {
     if (orgId === currentOrgId || switching) return;
@@ -118,206 +116,170 @@ export function OrgSwitcher() {
       });
       setToken(token);
       window.location.href = '/videos';
-    } catch {
+    } catch (err) {
       setSwitching(false);
+      toast({ tone: 'danger', title: err instanceof Error && err.message ? err.message : t.common.somethingWentWrong });
     }
   };
 
-  const handleCreateOrg = async () => {
-    const name = newOrgName.trim();
-    if (!name || switching) return;
-    setSwitching(true);
-    setCreateError('');
+  return (
+    <>
+      <DropdownMenu
+        label={t.orgs.switchOrg}
+        side={collapsed ? 'right' : 'bottom'}
+        align="start"
+        matchTriggerWidth={!collapsed}
+        trigger={(props) => {
+          const button = (
+            <button
+              {...props}
+              type="button"
+              aria-label={collapsed ? `${t.orgs.switchOrg}: ${currentOrg.name}` : undefined}
+              disabled={switching}
+              className={cn(
+                'flex items-center rounded-md border border-border bg-background text-left transition-colors duration-150 hover:border-border-hover hover:bg-surface-raised/50 disabled:opacity-60',
+                collapsed ? 'h-11 w-11 justify-center' : 'w-full gap-2.5 px-2.5 py-[9px]',
+              )}
+            >
+              <OrgTile name={currentOrg.name} logoUrl={settings.logoUrl} />
+              {!collapsed && (
+                <>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold text-fg">{currentOrg.name}</span>
+                    {cloud && <PlanChip plan={currentPlan} />}
+                  </span>
+                  <IconChevronsUpDown size={16} className="text-fg-subtle" />
+                </>
+              )}
+            </button>
+          );
+          return collapsed ? <Tooltip content={currentOrg.name} side="right" labelOnly>{button}</Tooltip> : button;
+        }}
+      >
+        <MenuGroup label={t.orgs.organizations}>
+          {isError ? (
+            <>
+              <p role="alert" className="px-2.5 py-1.5 text-xs text-fg-muted">{t.orgs.failedLoadOrgs}</p>
+              <MenuItem keepOpen disabled={isFetching} onSelect={() => { void refetch(); }}>
+                {isFetching ? t.common.loading : t.common.retry}
+              </MenuItem>
+            </>
+          ) : (
+            (orgs ?? [currentOrg]).map((org) => (
+              <MenuRadioItem
+                key={org.id}
+                checked={org.id === currentOrgId}
+                onSelect={() => { void handleSwitch(org.id); }}
+                icon={<OrgTile name={org.name} small />}
+                hint={cloud ? <PlanChip plan={org.plan} /> : undefined}
+                className="[&>span:first-child]:w-6"
+              >
+                {org.name}
+              </MenuRadioItem>
+            ))
+          )}
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuItem icon={<IconPlus size={16} />} onSelect={() => setCreating(true)}>
+          {t.orgs.createOrg}
+        </MenuItem>
+      </DropdownMenu>
+
+      {creating && <CreateOrgModal onClose={() => setCreating(false)} />}
+    </>
+  );
+}
+
+function CreateOrgModal({ onClose }: { onClose: () => void }) {
+  const { t, locale } = useT();
+  const { cloud } = useSubscription();
+  const { config } = useServerConfig();
+  const planChoices = useMemo(() => resolvePlans(config?.plans), [config]);
+  const [name, setName] = useState('');
+  // Cloud bills each organization on its own subscription, so creating one is a
+  // purchase: the plan has to be picked here rather than discovered as a 400.
+  const [plan, setPlan] = useState<PlanId>('pro');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || pending) return;
+    setPending(true);
+    setError('');
     try {
       const { token, checkoutUrl } = await api<{ token: string; checkoutUrl?: string }>('/v1/orgs', {
         method: 'POST',
-        body: JSON.stringify({ name, ...(cloud ? { plan: newOrgPlan } : {}) }),
+        body: JSON.stringify({ name: trimmed, ...(cloud ? { plan } : {}) }),
       });
       setToken(token);
       // In cloud mode the org exists but is unpaid: dropping the user on /videos
       // would show them a paywall instead of the checkout they just asked for.
       window.location.href = checkoutUrl ?? '/videos';
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : t.orgs.failedCreateOrg);
-      setSwitching(false);
+      setError(err instanceof Error ? err.message : t.orgs.failedCreateOrg);
+      setPending(false);
     }
   };
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => { setOpen(!open); setCreating(false); setCreateError(''); }}
-        aria-expanded={open}
-        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-zinc-900/50 hover:bg-zinc-800/50 transition-colors"
-      >
-        {/* Org avatar — logo if available, otherwise first letter */}
-        {settings.logoUrl ? (
-          <img src={settings.logoUrl} alt={currentOrg.name} className="w-8 h-8 rounded-lg object-contain shrink-0" />
-        ) : (
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-accent-600/20 to-accent-600/5 border border-accent-500/20 flex items-center justify-center shrink-0">
-            <span className="text-xs font-bold text-accent-400 uppercase">
-              {currentOrg.name.charAt(0)}
-            </span>
-          </div>
-        )}
-        <div className="min-w-0 flex-1 text-left">
-          <div className="text-sm font-medium text-zinc-200 truncate">{currentOrg.name}</div>
-          {cloud && <PlanChip plan={currentOrg.plan ?? me?.org.plan ?? null} />}
-        </div>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          className={`text-zinc-500 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-        >
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      </button>
-
-      {open && (
-        <div className="absolute left-0 right-0 mt-1.5 z-50 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl shadow-black/40 overflow-hidden">
-          {/* Org list */}
-          <div className="py-1.5">
-            <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
-              {t.orgs.organizations}
-            </p>
-            {isError ? (
-              <div className="px-3 py-2" role="alert">
-                <p className="text-[11px] text-zinc-400 mb-2">{t.orgs.failedLoadOrgs}</p>
-                <button
-                  onClick={() => refetch()}
-                  disabled={isFetching}
-                  className="h-7 px-2.5 text-xs font-medium rounded-lg bg-zinc-800 text-zinc-300 hover:bg-zinc-700 transition-colors disabled:opacity-50"
-                >
-                  {isFetching ? t.common.loading : t.common.retry}
-                </button>
+    <Modal title={t.orgs.createOrg} onClose={onClose} dismissible={!pending} size="sm">
+      <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <ModalBody className="space-y-4">
+          <Input
+            label={t.orgs.orgName}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={pending}
+            error={error || undefined}
+            autoComplete="organization"
+          />
+          {cloud && (
+            <div>
+              <div role="radiogroup" aria-label={t.plans.choosePlan} className="grid grid-cols-2 gap-2">
+                {planChoices.map((choice) => {
+                  const selected = plan === choice.id;
+                  return (
+                    <label
+                      key={choice.id}
+                      data-plan={choice.id}
+                      data-selected={selected ? 'true' : 'false'}
+                      className={cn(
+                        'flex cursor-pointer flex-col items-start gap-0.5 rounded-md border px-3 py-2 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus-ring',
+                        selected ? 'border-accent bg-accent-subtle' : 'border-border-strong hover:border-border-emphasis',
+                        pending && 'cursor-not-allowed opacity-50',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="new-org-plan"
+                        value={choice.id}
+                        checked={selected}
+                        disabled={pending}
+                        onChange={() => setPlan(choice.id)}
+                        className="sr-only"
+                      />
+                      <span className={cn('text-sm font-semibold', selected ? 'text-fg' : 'text-fg-muted')}>
+                        {choice.id === 'business' ? t.plans.business : t.plans.pro}
+                      </span>
+                      <span className="font-mono text-xs text-fg-subtle">
+                        {formatPlanPrice(choice, locale)}{t.plans.perMonth}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
-            ) : (orgs ?? []).map((org) => {
-              const isActive = org.id === currentOrgId;
-              return (
-                <button
-                  key={org.id}
-                  onClick={() => { handleSwitch(org.id); setOpen(false); }}
-                  disabled={switching}
-                  className={`w-full text-left px-3 py-2 flex items-center gap-3 transition-colors ${
-                    isActive ? 'bg-zinc-800/60' : 'hover:bg-zinc-800/40'
-                  } ${switching ? 'opacity-50' : ''}`}
-                >
-                  <div className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700/60 flex items-center justify-center shrink-0">
-                    <span className="text-[10px] font-bold text-zinc-400 uppercase">{org.name.charAt(0)}</span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-zinc-200 truncate">{org.name}</div>
-                    {cloud && <PlanChip plan={org.plan} />}
-                  </div>
-                  {isActive && (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="text-accent-400 shrink-0">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Separator */}
-          <div className="border-t border-zinc-800" />
-
-          {/* Create org */}
-          <div className="p-2">
-            {creating ? (
-              <div className="space-y-2">
-                <input
-                  ref={inputRef}
-                  type="text"
-                  placeholder={t.orgs.orgName}
-                  aria-label={t.orgs.orgName}
-                  value={newOrgName}
-                  onChange={(e) => setNewOrgName(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleCreateOrg(); if (e.key === 'Escape') { setCreating(false); setNewOrgName(''); setCreateError(''); } }}
-                  className="w-full h-8 px-2.5 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors"
-                  disabled={switching}
-                />
-                {cloud && (
-                  <div>
-                    <div role="radiogroup" aria-label={t.plans.choosePlan} className="grid grid-cols-2 gap-1.5">
-                      {planChoices.map((plan) => {
-                        const isSelected = newOrgPlan === plan.id;
-                        return (
-                          <label
-                            key={plan.id}
-                            data-plan={plan.id}
-                            data-selected={isSelected ? 'true' : 'false'}
-                            className={`flex flex-col items-start gap-0.5 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                              isSelected
-                                ? 'border-accent-500/60 bg-accent-500/[0.08]'
-                                : 'border-zinc-700/60 bg-zinc-800/40 hover:border-zinc-600'
-                            } ${switching ? 'opacity-50 cursor-not-allowed' : ''}`}
-                          >
-                            <input
-                              type="radio"
-                              name="new-org-plan"
-                              value={plan.id}
-                              checked={isSelected}
-                              disabled={switching}
-                              onChange={() => setNewOrgPlan(plan.id)}
-                              className="sr-only"
-                            />
-                            <span className={`text-xs font-medium ${isSelected ? 'text-zinc-100' : 'text-zinc-400'}`}>
-                              {plan.id === 'business' ? t.plans.business : t.plans.pro}
-                            </span>
-                            <span className="text-[10px] text-zinc-500 tabular-nums">
-                              {formatPlanPrice(plan, locale)}{t.plans.perMonth}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    <p className="text-[10px] text-zinc-600 mt-1.5 px-1">{t.orgs.ownSubscription}</p>
-                  </div>
-                )}
-
-                {createError && (
-                  <p className="text-[11px] text-red-400 px-1">{createError}</p>
-                )}
-                {/* Stacked rather than side by side: "Continue to payment" does not
-                    fit half of a sidebar dropdown in French or German. */}
-                <div className="flex flex-col gap-1">
-                  <button
-                    onClick={handleCreateOrg}
-                    disabled={!newOrgName.trim() || switching}
-                    className="w-full min-h-8 py-1.5 px-2 text-xs font-medium leading-tight rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {switching ? t.common.creating : cloud ? t.orgs.continueToPayment : t.common.create}
-                  </button>
-                  <button
-                    onClick={() => { setCreating(false); setNewOrgName(''); setCreateError(''); }}
-                    className="w-full h-7 text-xs font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 transition-colors"
-                    disabled={switching}
-                  >
-                    {t.common.cancel}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                onClick={() => setCreating(true)}
-                className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-sm text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40 transition-colors"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                {t.orgs.createOrg}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
+              <p className="mt-2 text-xs text-fg-subtle">{t.orgs.ownSubscription}</p>
+            </div>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="ghost" onClick={onClose} disabled={pending}>{t.common.cancel}</Button>
+          <Button type="submit" variant="primary" loading={pending} disabled={!name.trim()}>
+            {cloud ? t.orgs.continueToPayment : t.common.create}
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }

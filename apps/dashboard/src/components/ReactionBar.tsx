@@ -2,8 +2,6 @@ import { useState } from 'react';
 
 interface ReactionBarProps {
   onReact: (emoji: string) => void;
-  dark: boolean;
-  accentColor: string;
 }
 
 const EMOJIS = [
@@ -15,7 +13,7 @@ const EMOJIS = [
   { key: 'sad', char: '\u{1F622}' },
 ];
 
-export function ReactionBar({ onReact, dark, accentColor }: ReactionBarProps) {
+export function ReactionBar({ onReact }: ReactionBarProps) {
   const [animating, setAnimating] = useState<string | null>(null);
 
   const handleClick = (emoji: typeof EMOJIS[number]) => {
@@ -34,10 +32,9 @@ export function ReactionBar({ onReact, dark, accentColor }: ReactionBarProps) {
             onClick={() => handleClick(emoji)}
             className={`
               w-10 h-10 rounded-full flex items-center justify-center text-lg transition-all duration-200
-              ${isAnimating ? 'scale-125' : 'hover:scale-110 active:scale-95'}
-              ${dark ? 'hover:bg-zinc-800/80' : 'hover:bg-zinc-100'}
+              ${isAnimating ? 'scale-125 bg-accent-subtle' : 'hover:scale-110 active:scale-95'}
+              hover:bg-surface-raised/80
             `}
-            style={isAnimating ? { backgroundColor: accentColor + '15' } : undefined}
           >
             <span className={isAnimating ? 'animate-bounce' : ''}>
               {emoji.char}

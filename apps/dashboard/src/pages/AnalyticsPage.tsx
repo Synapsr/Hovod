@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, OverviewAnalytics } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { formatNumber, formatWatchTime } from '../lib/helpers.js';
 import { useT } from '../lib/i18n/index.js';
 import { StatCard } from '../components/analytics/StatCard.js';
 import { ViewsChart } from '../components/analytics/ViewsChart.js';
@@ -69,7 +68,7 @@ const Icons = {
 export function AnalyticsPage() {
   const navigate = useNavigate();
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
-  const { t } = useT();
+  const { t, fmt } = useT();
 
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['analytics', 'overview', period],
@@ -84,15 +83,15 @@ export function AnalyticsPage() {
   return (
     <>
       {/* Page header */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <div>
-          <h1 className="text-lg font-semibold text-zinc-50 flex items-center gap-2">
-            {t.analytics.title}
-            <span className="text-[10px] font-medium text-accent-400 bg-accent-500/10 border border-accent-500/20 px-2 py-0.5 rounded-full">
+          <div className="flex items-center gap-2">
+            <h1 className="text-page-title text-fg">{t.analytics.title}</h1>
+            <span className="text-[10px] leading-4 tracking-normal font-medium text-accent-text bg-accent-subtle border border-accent/20 px-2 py-0.5 rounded-full">
               {t.analytics.live}
             </span>
-          </h1>
-          <p className="text-sm text-zinc-500 mt-1">{t.analytics.subtitle}</p>
+          </div>
+          <p className="text-sm text-fg-subtle mt-1">{t.analytics.subtitle}</p>
         </div>
         <PeriodSelector value={period} onChange={setPeriod} size="md" />
       </div>
@@ -100,72 +99,72 @@ export function AnalyticsPage() {
       {isPending ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 bg-zinc-900/60 border border-zinc-800/60 rounded-xl animate-pulse" />
+            <div key={i} className="h-24 bg-surface/60 border border-border/60 rounded-xl animate-pulse" />
           ))}
         </div>
       ) : isError || !data ? (
         <div className="py-20 text-center">
-          <p className="text-sm text-zinc-400">{t.analytics.loadError}</p>
-          <button onClick={() => refetch()} className="mt-3 text-xs text-zinc-300 hover:text-zinc-100 underline">
+          <p className="text-sm text-fg-muted">{t.analytics.loadError}</p>
+          <button onClick={() => refetch()} className="mt-3 text-xs text-fg-secondary hover:text-fg underline">
             {t.analytics.retry}
           </button>
         </div>
       ) : empty ? (
         <div className="py-20 text-center">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600" aria-hidden="true">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-surface border border-border flex items-center justify-center text-fg-faint" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
               <line x1="18" y1="20" x2="18" y2="10" />
               <line x1="12" y1="20" x2="12" y2="4" />
               <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
           </div>
-          <p className="text-sm text-zinc-400">{t.analytics.noData}</p>
-          <p className="text-xs text-zinc-600 mt-1">{t.analytics.noDataHint}</p>
+          <p className="text-sm text-fg-muted">{t.analytics.noData}</p>
+          <p className="text-xs text-fg-faint mt-1">{t.analytics.noDataHint}</p>
         </div>
       ) : (
         <>
           {/* Stat cards — every tile answers the selected period */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <StatCard label={t.analytics.totalViews} value={formatNumber(s!.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
-            <StatCard label={t.analytics.uniqueViewers} value={formatNumber(s!.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
-            <StatCard label={t.analytics.watchTime} value={formatWatchTime(s!.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
+            <StatCard label={t.analytics.totalViews} value={fmt.compact(s!.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
+            <StatCard label={t.analytics.uniqueViewers} value={fmt.compact(s!.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
+            <StatCard label={t.analytics.watchTime} value={fmt.watchTime(s!.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
             <StatCard label={t.analytics.engagement} value={`${s!.engagementScore}`} subValue={t.analytics.outOf100} icon={Icons.pulse} hint={t.analytics.engagementTooltip} />
             <StatCard label={t.analytics.avgWatched} value={`${s!.avgWatchPercent}%`} icon={Icons.bars} />
             <StatCard label={t.analytics.completionRate} value={`${s!.completionRate}%`} icon={Icons.check} hint={t.analytics.completionTooltip} />
-            <StatCard label={t.analytics.errors} value={formatNumber(s!.errorCount)} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
-            <StatCard label={t.analytics.assets} value={formatNumber(s!.totalAssets)} icon={Icons.assets} />
+            <StatCard label={t.analytics.errors} value={fmt.compact(s!.errorCount)} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
+            <StatCard label={t.analytics.assets} value={fmt.compact(s!.totalAssets)} icon={Icons.assets} />
           </div>
 
           {/* Views chart */}
-          <div className="mt-4 p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-            <h3 className="text-xs font-medium text-zinc-400 mb-3">{t.analytics.viewsOverTime}</h3>
+          <div className="mt-4 p-4 bg-surface/60 border border-border/60 rounded-xl">
+            <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.viewsOverTime}</h3>
             <ViewsChart data={data.timeSeries} granularity={data.granularity} />
           </div>
 
           {/* Bottom row */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
             {/* Top assets */}
-            <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl md:col-span-1">
-              <h3 className="text-xs font-medium text-zinc-400 mb-3">{t.analytics.topAssets}</h3>
+            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl md:col-span-1">
+              <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.topAssets}</h3>
               {data.topAssets.length === 0 ? (
-                <div className="text-zinc-600 text-sm py-4 text-center">{t.analytics.noDataYet}</div>
+                <div className="text-fg-faint text-sm py-4 text-center">{t.analytics.noDataYet}</div>
               ) : (
                 <div className="space-y-2">
                   {data.topAssets.map((asset, i) => (
                     <button
                       key={asset.assetId}
                       onClick={() => navigate(`/videos/${asset.assetId}`)}
-                      className="w-full flex items-center gap-3 text-sm hover:bg-zinc-800/40 rounded-lg px-2 py-1.5 transition-colors"
-                      title={`${formatNumber(asset.uniqueViewers)} ${t.analytics.viewers} · ${formatWatchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
+                      className="w-full flex items-center gap-3 text-sm hover:bg-surface-raised/40 rounded-lg px-2 py-1.5 transition-colors"
+                      title={`${fmt.compact(asset.uniqueViewers)} ${t.analytics.viewers} · ${fmt.watchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
                     >
-                      <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-zinc-500 bg-zinc-800 rounded">
+                      <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-fg-subtle bg-surface-raised rounded">
                         {i + 1}
                       </span>
-                      <span className="flex-1 text-zinc-200 truncate text-xs text-left">
+                      <span className="flex-1 text-fg truncate text-xs text-left">
                         {asset.title}
                       </span>
-                      <span className="text-zinc-500 text-xs tabular-nums">
-                        {formatNumber(asset.views)} {t.analytics.views}
+                      <span className="text-fg-subtle text-xs tabular-nums">
+                        {fmt.compact(asset.views)} {t.analytics.views}
                       </span>
                     </button>
                   ))}
@@ -174,19 +173,19 @@ export function AnalyticsPage() {
             </div>
 
             {/* Peak hours */}
-            <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-              <h3 className="text-xs font-medium text-zinc-400 mb-3">
+            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl">
+              <h3 className="text-xs font-medium text-fg-muted mb-3">
                 {t.analytics.peakHoursUtc}
                 {s!.peakHour !== null && (
-                  <span className="ml-2 text-zinc-500 tabular-nums">· {t.analytics.peakHour} {String(s!.peakHour).padStart(2, '0')}:00</span>
+                  <span className="ml-2 text-fg-subtle tabular-nums">· {t.analytics.peakHour} {String(s!.peakHour).padStart(2, '0')}:00</span>
                 )}
               </h3>
               <PeakHoursChart data={data.peakHours} />
             </div>
 
             {/* Devices */}
-            <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-              <h3 className="text-xs font-medium text-zinc-400 mb-3">{t.analytics.devices}</h3>
+            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl">
+              <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.devices}</h3>
               <DevicesChart data={data.devices} />
             </div>
           </div>

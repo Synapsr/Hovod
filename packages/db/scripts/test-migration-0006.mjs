@@ -87,7 +87,8 @@ try {
   };
   const before = await snapshot();
   const result = await runMigrations(pool, { logger: quiet });
-  assert.deepEqual(result.applied, [REPAIR]);
+  // 0006 and every later migration (the repair is not necessarily the last file).
+  assert.deepEqual(result.applied, (await listMigrationFiles(MIGRATIONS_DIR)).filter((file) => file >= REPAIR));
   ok('0006 repair is recorded by the versioned runner');
 
   const after = await snapshot();

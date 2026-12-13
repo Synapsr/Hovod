@@ -7,7 +7,6 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 
 interface Props {
@@ -15,12 +14,12 @@ interface Props {
 }
 
 export function RetentionChart({ data }: Props) {
-  const { settings } = useSettings();
   const { t } = useT();
-  const color = settings.primaryColor;
+  // Follows the theme and the organization accent (src/theme.css).
+  const color = 'var(--hv-accent-text)';
   if (data.length === 0) {
     return (
-      <div className="h-40 flex items-center justify-center text-zinc-600 text-sm">
+      <div className="h-40 flex items-center justify-center text-fg-faint text-sm">
         {t.analytics.noDataYet}
       </div>
     );
@@ -43,18 +42,18 @@ export function RetentionChart({ data }: Props) {
           </defs>
           <CartesianGrid
             strokeDasharray="3 3"
-            stroke="#27272a"
+            stroke="var(--hv-border)"
             vertical={false}
           />
           <XAxis
             dataKey="label"
-            stroke="#52525b"
+            stroke="var(--hv-fg-faint)"
             fontSize={10}
             tickLine={false}
             axisLine={false}
           />
           <YAxis
-            stroke="#52525b"
+            stroke="var(--hv-fg-faint)"
             fontSize={10}
             tickLine={false}
             axisLine={false}
@@ -63,11 +62,11 @@ export function RetentionChart({ data }: Props) {
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: '#18181b',
-              border: '1px solid #3f3f46',
+              backgroundColor: 'var(--hv-surface)',
+              border: '1px solid var(--hv-border-strong)',
               borderRadius: '8px',
               fontSize: '12px',
-              color: '#fafafa',
+              color: 'var(--hv-fg)',
             }}
             formatter={(value: unknown) => [`${value}%`, t.analytics.stillWatching]}
           />

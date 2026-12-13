@@ -33,11 +33,16 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('*'),
   /** CSP `frame-ancestors` for the embeddable pages (`/embed`, `/watch`). */
   EMBED_FRAME_ANCESTORS: z.string().default('*'),
+  /** Opt in to search-engine indexing of the public `/watch/*` pages (never the dashboard or API). */
+  PUBLIC_PAGES_INDEXABLE: bool('false'),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   UPLOAD_DIR: z.string().default('/data/uploads'),
 
   /* ─── Auth (required) ─────────────────────────────────── */
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET is required and must be at least 32 characters'),
+  JWT_SECRET: z.string().min(32, 'Generate JWT_SECRET with openssl rand -hex 32').refine(
+    (value) => value.trim() !== 'change-me-generate-with-openssl-rand-hex-32',
+    'Replace the example JWT_SECRET with the output of openssl rand -hex 32',
+  ),
   /**
    * Pepper for API-key hashes. Optional: when unset the API falls back to
    * JWT_SECRET so keys issued before this variable existed keep working.
@@ -134,6 +139,9 @@ export const corsReflectsAnyOrigin = env.CORS_ORIGIN.trim() === '*';
  * player; set it to your own origins to keep the player on your pages.
  */
 export const embedFrameAncestors = env.EMBED_FRAME_ANCESTORS.trim() || '*';
+
+/** `/watch/*` may be indexed by search engines (`PUBLIC_PAGES_INDEXABLE=true`); everything else never is. */
+export const publicPagesIndexable = env.PUBLIC_PAGES_INDEXABLE;
 
 /** Parsed allow-list (empty when every origin is reflected). */
 export const corsOrigins = corsReflectsAnyOrigin

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { isLoggedIn, setToken } from '../lib/auth.js';
-import { useT } from '../lib/i18n/index.js';
+import { isLocale, useT } from '../lib/i18n/index.js';
 import { AuthError, AuthField, AuthShell, AuthSubmit } from './AuthShell.js';
 
 /** Only allow same-origin, absolute in-app paths from ?from= (no open redirect). */
@@ -21,18 +21,20 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { t } = useT();
+  const { t, locale, setLocale } = useT();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      const data = await api<{ token: string }>('/v1/auth/login', {
+      const data = await api<{ token: string; user: { locale?: string | null } }>('/v1/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
       setToken(data.token);
+      // The language saved on the account follows the user to this device.
+      if (isLocale(data.user?.locale) && data.user.locale !== locale) await setLocale(data.user.locale);
       navigate(target, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : t.common.somethingWentWrong);
@@ -51,7 +53,7 @@ export function LoginPage() {
       footer={
         <>
           {t.auth.noAccount}{' '}
-          <Link to="/signup" className="text-accent-400 hover:text-accent-500 transition-colors font-medium">
+          <Link to="/signup" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
             {t.auth.signUp}
           </Link>
         </>
@@ -81,7 +83,7 @@ export function LoginPage() {
         />
 
         <div className="text-right">
-          <Link to="/forgot-password" className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+          <Link to="/forgot-password" className="text-xs text-fg-subtle hover:text-fg-secondary transition-colors">
             {t.auth.forgotPassword}
           </Link>
         </div>

@@ -80,9 +80,11 @@ eq(files[0], BASELINE_MIGRATION, 'first migration is the baseline');
 const sorted = [...files].sort();
 eq(files, sorted, 'files are in lexical order');
 
+// Numbers are reserved by branches that may merge in any order, so a gap is
+// allowed; the runner applies every file not yet recorded, in lexical order.
 const seqs = files.map((f) => Number(f.slice(0, 4)));
-const expectedSeqs = seqs.map((_, i) => i + 1);
-eq(seqs, expectedSeqs, 'sequence numbers are contiguous from 0001');
+eq(seqs[0], 1, 'sequence numbers start at 0001');
+ok(seqs.every((n, i) => i === 0 || n > seqs[i - 1]), 'sequence numbers strictly increase');
 
 const allEntries = (await readdir(MIGRATIONS_DIR)).filter((n) => !n.startsWith('.'));
 eq(allEntries.length, files.length, 'no stray files in migrations dir');
@@ -150,7 +152,8 @@ for (const t of finalTables) {
 
 // The migrations cover every column of schema.ts: the CREATE TABLE that finally
 // defines each table (baseline or a later migration) plus the columns later files
-// add with ALTER TABLE ... ADD COLUMN.
+// add with ALTER TABLE ... ADD COLUMN (directly, or as the text of a prepared
+// statement in a re-runnable migration).
 
 /** table name → columns added by migrations after the baseline. */
 const addedColumns = new Map();
@@ -158,7 +161,7 @@ for (const file of files) {
   if (file === BASELINE_MIGRATION) continue;
   for (const stmt of parseMigrationSql(await readFile(path.join(MIGRATIONS_DIR, file), 'utf8'))) {
     const code = stmt.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim();
-    const target = /^ALTER\s+TABLE\s+`?([a-z0-9_]+)`?/i.exec(code)?.[1];
+    const target = /(?:^|')ALTER\s+TABLE\s+`?([a-z0-9_]+)`?/i.exec(code)?.[1];
     if (!target) continue;
     const list = addedColumns.get(target) ?? [];
     for (const m of code.matchAll(/ADD\s+COLUMN\s+`([a-z0-9_]+)`/gi)) list.push(m[1]);
@@ -389,7 +392,7 @@ async function dockerTests() {
     console.log('\n[3] failing migration');
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'hovod-mig-'));
     await cp(MIGRATIONS_DIR, tmp, { recursive: true });
-    const badName = `${String(files.length + 1).padStart(4, '0')}_bad.sql`;
+    const badName = `${String(Number(files[files.length - 1].slice(0, 4)) + 1).padStart(4, '0')}_bad.sql`;
     await writeFile(
       path.join(tmp, badName),
       'ALTER TABLE assets ADD COLUMN extra_ok INT NULL;\n-- >statement-breakpoint\nALTER TABLE does_not_exist ADD COLUMN x INT;\n',

@@ -16,8 +16,8 @@ It runs in two modes from the **same code and the same image**:
 ### Docker
 
 ```bash
-cp .env.example .env
-docker compose up -d --build        # dev stack: MySQL + Redis + MinIO + api + worker (dashboard on :3002)
+node scripts/dev-env.mjs
+docker compose up -d --build        # dev stack: MySQL + Redis + RustFS + api + worker (dashboard on :3002)
 docker compose -f docker-compose.prod.yml up -d   # split deployment example (HOVOD_ROLE=api / worker)
 ```
 
@@ -99,7 +99,7 @@ The API also serves the built dashboard, so a single container answers both. Pla
   - `src/lib/upload.ts` — S3 multipart upload (16 MB parts, 3 in parallel, per-part retry, resume)
   - `src/lib/analytics.ts` — session/viewer ids, `view_start`, heartbeats, `sendBeacon` flush
   - `src/components/Player.tsx` — aspect-ratio box, custom subtitle overlay, hls.js recovery, keyboard/touch
-  - `src/lib/i18n/` — en / fr / de / es, keys typed in `types.ts`
+  - `src/lib/i18n/` — 25 locales (`locales.ts`), one module per namespace per locale in `messages/<locale>/`; English is bundled and types every key, other locales are lazy chunks with a per-key English fallback; Intl formatters in `format.ts` (`useT().fmt`); coverage via `npm run i18n:report -w @hovod/dashboard`
   - `eslint.config.js` — flat config (typescript-eslint + react-hooks)
 
 - **`packages/db`** — shared Drizzle schemas, MySQL factory, constants, migration runner, URL guard, quota helpers.
@@ -170,7 +170,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 
 - Responses are `{ data: … }`; errors are `{ error: "…" }` (plus `code` when the error carries one). List endpoints add a `pagination` block (`limit`, `hasMore`, `nextCursor`, `total`).
 - **402 codes**: `subscription_required`, `storage_limit`, `encoding_limit`, `ai_limit`, `api_keys_limit`, `members_limit`. Raise them with `LimitError` from `services/entitlements.ts`; the error handler serialises `{ error, code }`.
-- **JWT payload is `{ sub, org, tv }`** — user id, current org id, `users.token_version` — signed HS256, valid **24 h**. It carries no tier/plan: entitlements are read from the DB (30 s cache). Bumping `token_version` (password change, `logout-all`, password reset) invalidates every earlier token.
+- **JWT payload is `{ sub, org, mid, tv }`** — user id, current org id, `org_members.id` of the membership it was issued for, `users.token_version` — signed HS256, valid **24 h**. It carries no tier/plan: entitlements are read from the DB (30 s cache). Bumping `token_version` (password change, `logout-all`, password reset) invalidates every earlier token; removing the member invalidates every token issued for that membership, and a later membership (re-invitation) does not revive them.
 - API keys are peppered with `API_KEY_SECRET` (falling back to `JWT_SECRET`), carry `scopes` (`read` / `read`+`write`), an optional `expires_at`, and are revoked when their creator leaves the org.
 - Statuses and enums come from `@hovod/db` constants — never inline the strings.
 - IDs: `nanoid` with the lengths in `ID_LENGTH` (asset 12, playback 16, …).
@@ -179,7 +179,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 - ESM everywhere (`"type": "module"`), relative imports end in `.js`.
 - New migration → new numbered file in `packages/db/migrations/`, never an edit to an applied one, never an ad-hoc `ALTER` at runtime.
 - Worker DB updates are wrapped so a bookkeeping failure never flips a `ready` asset back to `error`.
-- The dashboard's four locales (`en`, `fr`, `de`, `es`) must stay in sync with `lib/i18n/types.ts`.
+- New interface strings go into `lib/i18n/messages/en/<namespace>.ts` first (it types every locale); `fr`, `de` and `es` are complete and must stay so, the other locales fall back to English per key. Format dates, numbers and sizes with `useT().fmt`, never `toLocaleString()` without a locale.
 
 ## Transcoding profiles
 

@@ -1,387 +1,145 @@
-import { useCallback, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { getUser } from '../lib/auth.js';
-import { timeAgo } from '../lib/helpers.js';
-import { Modal } from '../components/Modal.js';
-import { useSubscription } from '../components/SubscriptionGate.js';
 import { useT } from '../lib/i18n/index.js';
-
-/* ─── Types ──────────────────────────────────────────────── */
+import { useSubscription } from '../components/SubscriptionGate.js';
+import { CreateKeyDialog } from '../components/api-keys/CreateKeyDialog.js';
+import { expiryStatus } from '../components/api-keys/expiry.js';
+import { PlanUsage, QueryBlock, useExpiryClock } from '../components/team/Controls.js';
+import { Badge, Button, ConfirmDialog, EmptyState, IconClock, IconInfo, IconKey, IconPlus } from '../components/ui/index.js';
 
 interface ApiKeyData {
   id: string;
   name: string;
   keyPrefix: string;
+  scopes: string[] | null;
+  expiresAt: string | null;
   lastUsedAt: string | null;
   createdAt: string;
 }
 
-/* ─── Page ───────────────────────────────────────────────── */
-
 export function ApiKeysPage() {
-  const { t } = useT();
-  const queryClient = useQueryClient();
+  const { t, fmt } = useT();
+  const k = t.apiKeys;
+  const client = useQueryClient();
   const orgId = getUser()?.org;
-
-  const [actionError, setActionError] = useState('');
-
-  // Create dialog
-  const [showCreate, setShowCreate] = useState(false);
-  const [newKeyName, setNewKeyName] = useState('');
-
-  // Revealed key
-  const [revealedKey, setRevealedKey] = useState<string | null>(null);
-  const [copiedField, setCopiedField] = useState('');
-
-  // Revoke confirmation
-  const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
-
+  const { me, cloud, entitlement, refetch } = useSubscription();
+  const role = me?.org.role;
+  const canManage = role === 'owner' || role === 'admin';
+  const [creating, setCreating] = useState(false);
+  const [target, setTarget] = useState<ApiKeyData | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const url = `/v1/orgs/${orgId}/api-keys`;
   const queryKey = ['api-keys', orgId];
-
-  // Limits live on the entitlement, not on the org row — `/v1/auth/me` is the source.
-  const { me, cloud } = useSubscription();
-
-  const { data: keysData, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey,
-    enabled: !!orgId,
-    queryFn: () => api<ApiKeyData[]>(`/v1/orgs/${orgId}/api-keys`),
+  const query = useQuery({
+    queryKey, enabled: !!orgId, queryFn: () => api<ApiKeyData[]>(url),
   });
+  const now = useExpiryClock(query.data);
+  const active = query.data?.filter(key => expiryStatus(key.expiresAt, now) !== 'expired').length ?? 0;
+  const limit = cloud ? me?.limits?.apiKeys : undefined;
+  const full = limit != null && active >= limit;
+  const refresh = () => client.invalidateQueries({ queryKey });
 
-  const keys = keysData ?? [];
-
-  const createMutation = useMutation({
-    mutationFn: (name: string) => api<{ key: string }>(
-      `/v1/orgs/${orgId}/api-keys`,
-      { method: 'POST', body: JSON.stringify({ name }) },
-    ),
-    onSuccess: (result) => {
-      setRevealedKey(result.key);
-      setNewKeyName('');
-      setShowCreate(false);
-      setActionError('');
-      queryClient.invalidateQueries({ queryKey });
-    },
-    onError: (err) => setActionError(err instanceof Error ? err.message : t.apiKeys.failedCreate),
-  });
-
-  const revokeMutation = useMutation({
-    mutationFn: (keyId: string) => api(`/v1/orgs/${orgId}/api-keys/${keyId}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      setRevokeTarget(null);
-      setActionError('');
-      queryClient.invalidateQueries({ queryKey });
-    },
-    onError: (err) => setActionError(err instanceof Error ? err.message : t.apiKeys.failedRevoke),
-  });
-
-  const handleCopy = useCallback((text: string, field: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(''), 2000);
-  }, []);
-
-  /* Loading skeleton */
-  if (isLoading) {
-    return (
-      <div className="max-w-3xl mx-auto" aria-busy="true">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <div className="h-6 w-32 bg-zinc-800 rounded animate-pulse" />
-            <div className="h-4 w-64 bg-zinc-800/60 rounded animate-pulse mt-2" />
-          </div>
-          <div className="h-9 w-28 bg-zinc-800 rounded-lg animate-pulse" />
-        </div>
-        <div className="h-3 w-40 bg-zinc-800/40 rounded animate-pulse mb-6" />
-        <div className="bg-zinc-900/60 border border-zinc-800/60 rounded-xl overflow-hidden">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="h-14 border-b border-zinc-800/20 last:border-b-0 animate-pulse bg-zinc-900/30" />
-          ))}
-        </div>
-      </div>
-    );
+  function date(value: string) {
+    return <time dateTime={value} title={fmt.date(value, { dateStyle: 'long', timeStyle: 'short' })}>{fmt.date(value, { dateStyle: 'medium' })}</time>;
   }
 
-  /* Load failure — never render an empty "no keys" state over a failed request */
-  if (isError) {
-    return (
-      <div className="max-w-3xl mx-auto py-20 text-center" role="alert">
-        <p className="text-sm text-zinc-300">{t.apiKeys.failedLoad}</p>
-        <button
-          onClick={() => refetch()}
-          disabled={isFetching}
-          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
-        >
-          {isFetching ? t.common.loading : t.common.retry}
-        </button>
-      </div>
-    );
+  function expiry(value: string | null) {
+    if (!value) return t.common.never;
+    switch (expiryStatus(value, now)) {
+      case 'expired': return <Badge tone="danger" title={fmt.date(value)}>{k.expired}</Badge>;
+      case 'soon': return <Badge tone="warning" icon={<IconClock size={12} />}>{date(value)}</Badge>;
+      default: return date(value);
+    }
   }
-
-  // Self-host is unlimited: no limit, no counter, no upsell.
-  const limit = cloud ? me?.limits?.apiKeys ?? null : null;
-  const atLimit = limit !== null && keys.length >= limit;
-  const targetKey = keys.find((k) => k.id === revokeTarget);
 
   return (
-    <div className="max-w-3xl mx-auto">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg font-semibold text-zinc-50">{t.apiKeys.title}</h1>
-          <p className="text-sm text-zinc-500 mt-1">{t.apiKeys.subtitle}</p>
+          <h1 ref={heading} tabIndex={-1} className="text-page-title">{k.title}</h1>
+          <p className="mt-1 text-sm text-fg-muted">{k.subtitle}</p>
         </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          disabled={atLimit}
-          className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
-          title={atLimit ? t.apiKeys.keyLimitReached : undefined}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          {t.apiKeys.createKey}
-        </button>
-      </div>
-
-      {/* Plan limit — cloud only */}
-      {limit !== null && (
-        <div className="flex items-center gap-3 mb-6" data-testid="api-keys-limit">
-          <div className="flex items-center gap-2 text-xs text-zinc-500">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-600">
-              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-            </svg>
-            <span>{t.apiKeys.keysUsed.replace('{count}', String(keys.length)).replace('{limit}', String(limit))}</span>
-          </div>
-          <div className="flex-1 h-1 bg-zinc-800 rounded-full max-w-32">
-            <div
-              className={`h-1 rounded-full transition-all ${atLimit ? 'bg-amber-500' : 'bg-accent-500'}`}
-              style={{ width: `${Math.min((keys.length / limit) * 100, 100)}%` }}
-            />
-          </div>
-          {atLimit && (
-            <span className="text-xs text-amber-400">{t.apiKeys.keyLimitPlan.replace('{limit}', String(limit))}</span>
-          )}
+        {canManage && <Button ref={opener} variant="primary" icon={<IconPlus />} disabled={full || !query.isSuccess}
+          onClick={() => setCreating(true)}>{k.createKey}</Button>}
+      </header>
+      {!me && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm text-fg-muted">
+          {t.common.failedToLoad}<Button size="sm" onClick={refetch}>{t.common.retry}</Button>
         </div>
       )}
-
-      {/* Error */}
-      {actionError && (
-        <div className="flex items-center justify-between text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 mb-6" role="alert">
-          <span>{actionError}</span>
-          <button onClick={() => setActionError('')} className="text-red-500 hover:text-red-400 ml-3">{t.common.dismiss}</button>
-        </div>
+      {role === 'member' && (
+        <p className="flex items-start gap-2 rounded-lg border border-info-border bg-info-subtle p-3 text-sm text-info">
+          <IconInfo className="mt-0.5 shrink-0" size={16} />{k.readOnly}
+        </p>
       )}
-
-      {/* Revealed key */}
-      {revealedKey && (
-        <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl mb-6">
-          <div className="flex items-center gap-2 mb-1">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-400">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            </svg>
-            <span className="text-sm font-medium text-emerald-400">{t.apiKeys.keyCreated}</span>
-          </div>
-          <p className="text-xs text-emerald-400/70 mb-3">{t.apiKeys.keyCreatedHint}</p>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 text-xs text-emerald-300 bg-emerald-950/50 px-3 py-2 rounded-lg font-mono truncate select-all">
-              {revealedKey}
-            </code>
-            <button
-              onClick={() => handleCopy(revealedKey, 'newKey')}
-              className="shrink-0 h-8 px-3 text-xs font-medium rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition-colors flex items-center gap-1.5"
-            >
-              {copiedField === 'newKey' ? (
-                <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>
-                  {t.common.copied}
-                </>
-              ) : (
-                <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                  {t.common.copy}
-                </>
-              )}
-            </button>
-          </div>
-          <button onClick={() => setRevealedKey(null)} className="text-xs text-zinc-500 hover:text-zinc-400 mt-3 transition-colors">
-            {t.common.dismiss}
-          </button>
-        </div>
-      )}
-
-      {/* Keys table / empty state */}
-      {keys.length > 0 ? (
+      <QueryBlock query={query} error={k.failedLoad}>{keys => (
         <>
-          {/* Desktop table */}
-          <div className="hidden sm:block bg-zinc-900/60 border border-zinc-800/60 rounded-xl overflow-hidden">
-            <div className="grid grid-cols-[1fr_140px_100px_100px_64px] px-5 py-3 border-b border-zinc-800/40 bg-zinc-900/40">
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.name}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.key}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.created}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.lastUsed}</span>
-              <span />
+          {limit != null && <PlanUsage count={active} limit={limit} label={limit === 1 ? k.oneKeyUsed : k.keysUsed}
+            warning={k.keyLimitReached} testId="api-keys-limit" />}
+          {!keys.length ? (
+            <EmptyState icon={<IconKey size={26} />} title={k.noKeys} description={canManage ? k.noKeysHint : undefined}
+              action={canManage && !full ? <Button variant="primary" icon={<IconPlus />} onClick={() => setCreating(true)}>{k.createKey}</Button> : undefined} />
+          ) : (
+            <div className="xl:rounded-lg xl:border xl:border-border">
+              <table className="block w-full text-start text-sm xl:table">
+                <caption className="sr-only">{k.title}</caption>
+                <thead className="hidden text-xs text-fg-subtle xl:table-header-group">
+                  <tr className="border-b border-border [&>th]:p-3 [&>th]:text-start [&>th]:font-semibold">
+                    {[k.name, k.prefix, k.scope, k.created, k.lastUsed, k.expires].map(label => <th scope="col" key={label}>{label}</th>)}
+                    {canManage && <th scope="col"><span className="sr-only">{t.ui.moreActions}</span></th>}
+                  </tr>
+                </thead>
+                <tbody className="grid gap-3 md:grid-cols-2 xl:table-row-group">
+                  {keys.map(key => {
+                    // NULL is a legacy full-access key; any list needs an explicit write scope.
+                    const write = key.scopes == null || key.scopes.includes('write');
+                    const cells = [
+                      [k.prefix, <code className="font-mono text-xs">{key.keyPrefix}…</code>],
+                      [k.scope, <Badge tone={write ? 'accent' : 'neutral'}>{write ? k.write : k.read}</Badge>],
+                      [k.created, date(key.createdAt)],
+                      [k.lastUsed, key.lastUsedAt ? date(key.lastUsedAt) : t.common.never],
+                      [k.expires, expiry(key.expiresAt)],
+                    ] as const;
+                    return (
+                      <tr key={key.id} className="block min-w-0 space-y-3 rounded-lg border border-border bg-surface p-4 xl:table-row xl:space-y-0 xl:rounded-none xl:border-0 xl:border-b xl:bg-transparent xl:last:border-0 xl:hover:bg-surface">
+                        <th scope="row" className="block text-start font-semibold [overflow-wrap:anywhere] xl:table-cell xl:max-w-52 xl:p-3">{key.name}</th>
+                        {cells.map(([label, content]) => (
+                          <td key={label} className="flex flex-wrap items-center justify-between gap-2 text-fg-muted xl:table-cell xl:p-3">
+                            <span className="text-xs text-fg-subtle xl:hidden">{label}</span>{content}
+                          </td>
+                        ))}
+                        {canManage && <td className="block text-end xl:table-cell xl:p-2">
+                          <Button variant="ghost" size="sm" className="text-danger!" aria-label={`${k.revoke} ${key.name}`}
+                            onClick={() => setTarget(key)}>{k.revoke}</Button>
+                        </td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            {keys.map((key) => (
-              <div
-                key={key.id}
-                className="grid grid-cols-[1fr_140px_100px_100px_64px] items-center px-5 py-3 border-b border-zinc-800/20 last:border-b-0 hover:bg-zinc-800/20 transition-colors"
-              >
-                <span className="text-sm text-zinc-200 truncate pr-2">{key.name}</span>
-                <code className="text-xs text-zinc-500 font-mono">{key.keyPrefix}...</code>
-                <span className="text-xs text-zinc-500">{timeAgo(key.createdAt, t.time)}</span>
-                <span className="text-xs text-zinc-500">
-                  {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : <span className="text-zinc-600">{t.common.never}</span>}
-                </span>
-                <div className="text-right">
-                  <button
-                    onClick={() => setRevokeTarget(key.id)}
-                    className="text-xs text-red-500/70 hover:text-red-400 transition-colors"
-                  >
-                    {t.apiKeys.revoke}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Mobile cards */}
-          <div className="sm:hidden space-y-3">
-            {keys.map((key) => (
-              <div key={key.id} className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-zinc-200 truncate">{key.name}</span>
-                  <button
-                    onClick={() => setRevokeTarget(key.id)}
-                    className="text-xs text-red-500/70 hover:text-red-400 transition-colors shrink-0 ml-3"
-                  >
-                    {t.apiKeys.revoke}
-                  </button>
-                </div>
-                <code className="text-xs text-zinc-500 font-mono block mb-2">{key.keyPrefix}...</code>
-                <div className="flex gap-4 text-[11px] text-zinc-600">
-                  <span>{t.apiKeys.created} {timeAgo(key.createdAt, t.time)}</span>
-                  <span>{t.apiKeys.lastUsed} {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : t.common.never.toLowerCase()}</span>
-                </div>
-              </div>
-            ))}
-          </div>
+          )}
         </>
-      ) : (
-        /* Empty state */
-        <div className="text-center py-16">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-600">
-              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-            </svg>
-          </div>
-          <p className="text-sm text-zinc-400">{t.apiKeys.noKeys}</p>
-          <p className="text-xs text-zinc-600 mt-1">{t.apiKeys.noKeysHint}</p>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors inline-flex items-center gap-2"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-            {t.apiKeys.createKey}
-          </button>
-        </div>
-      )}
-
-      {/* ─── Create dialog ─── */}
-      {showCreate && (
-        <Modal
-          title={t.apiKeys.createApiKey}
-          onClose={() => { setShowCreate(false); setNewKeyName(''); }}
-          dismissible={!createMutation.isPending}
-          align="center"
-          showHeader={false}
-        >
-          <div className="p-6">
-            <h2 className="text-base font-semibold text-zinc-100 mb-1">{t.apiKeys.createApiKey}</h2>
-            <p className="text-xs text-zinc-500 mb-5">{t.apiKeys.createKeyDesc}</p>
-
-            <label className="text-xs font-medium text-zinc-400 block mb-1.5" htmlFor="api-key-name">{t.apiKeys.name}</label>
-            <input
-              id="api-key-name"
-              type="text"
-              value={newKeyName}
-              onChange={(e) => setNewKeyName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && newKeyName.trim()) createMutation.mutate(newKeyName.trim()); }}
-              placeholder={t.apiKeys.keyNamePlaceholder}
-              autoFocus
-              className="w-full h-10 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors"
-              disabled={createMutation.isPending}
-            />
-
-            <div className="flex justify-end gap-2 mt-6">
-              <button
-                onClick={() => { setShowCreate(false); setNewKeyName(''); }}
-                disabled={createMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-              >
-                {t.common.cancel}
-              </button>
-              <button
-                onClick={() => createMutation.mutate(newKeyName.trim())}
-                disabled={!newKeyName.trim() || createMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {createMutation.isPending ? t.common.creating : t.apiKeys.createKey}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* ─── Revoke dialog ─── */}
-      {revokeTarget && (
-        <Modal
-          title={t.apiKeys.revokeApiKey}
-          onClose={() => setRevokeTarget(null)}
-          dismissible={!revokeMutation.isPending}
-          align="center"
-          size="sm"
-          showHeader={false}
-        >
-          <div className="p-6">
-            <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-red-400" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                <line x1="12" y1="9" x2="12" y2="13" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
-            </div>
-            <h2 className="text-base font-semibold text-zinc-100 text-center mb-1">{t.apiKeys.revokeApiKey}</h2>
-            <p className="text-xs text-zinc-500 text-center mb-5">
-              {t.apiKeys.revokeConfirm.replace('{name}', targetKey?.name ?? '')}{' '}
-              {t.apiKeys.revokeWarning}
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setRevokeTarget(null)}
-                disabled={revokeMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-              >
-                {t.common.cancel}
-              </button>
-              <button
-                onClick={() => revokeMutation.mutate(revokeTarget)}
-                disabled={revokeMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-40"
-              >
-                {revokeMutation.isPending ? t.apiKeys.revoking : t.apiKeys.revoke}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
+      )}</QueryBlock>
+      {creating && <CreateKeyDialog url={url} readOnly={entitlement === 'readonly'} onCreated={refresh} onClose={() => {
+        setCreating(false);
+        (opener.current?.disabled ? heading.current : opener.current)?.focus();
+      }} />}
+      {target && canManage && <ConfirmDialog title={k.revokeApiKey} confirmLabel={k.revoke}
+        description={<span className="[overflow-wrap:anywhere]">{k.revokeConfirm.replace('{name}', () => target.name)} {k.revokeWarning}</span>}
+        onClose={() => setTarget(null)} onConfirm={async () => {
+          try {
+            await api(`${url}/${target.id}`, { method: 'DELETE' });
+          } catch {
+            throw new Error(k.failedRevoke);
+          }
+          await refresh();
+          setTarget(null);
+          heading.current?.focus();
+        }} />}
     </div>
   );
 }

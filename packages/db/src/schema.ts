@@ -1,4 +1,39 @@
-import { bigint, char, int, json, mysqlTable, primaryKey, text, timestamp, tinyint, varchar, index, uniqueIndex } from 'drizzle-orm/mysql-core';
+import { bigint, char, customType, int, mysqlTable, primaryKey, text, timestamp, tinyint, varchar, index, uniqueIndex } from 'drizzle-orm/mysql-core';
+
+// mysql2 decodes native MySQL JSON but returns MariaDB's LONGTEXT alias as a
+// string. Keep the same JSON column type and write format on both engines.
+function decodeJson(value: unknown): unknown {
+  // Older rows can have one extra layer of JSON encoding.
+  for (let depth = 0; depth < 2 && typeof value === 'string'; depth++) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  return value;
+}
+
+const jsonObject = (name: string, stringsOnly = false) => customType<{ data: unknown }>({
+  dataType: () => 'json',
+  toDriver: (value) => JSON.stringify(value),
+  fromDriver: (value) => {
+    const parsed = decodeJson(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (stringsOnly && Object.values(parsed).some(entry => typeof entry !== 'string')) return null;
+    return parsed;
+  },
+})(name);
+
+const keyScopes = customType<{ data: string[] | null }>({
+  dataType: () => 'json',
+  toDriver: (value) => JSON.stringify(value),
+  fromDriver: (value) => {
+    const parsed = decodeJson(value);
+    // SQL NULL is handled by Drizzle. Malformed scopes must never grant legacy full access.
+    return Array.isArray(parsed) ? parsed : [];
+  },
+});
 
 export const assets = mysqlTable('assets', {
   id: varchar('id', { length: 36 }).primaryKey(),
@@ -9,10 +44,10 @@ export const assets = mysqlTable('assets', {
   sourceUrl: varchar('source_url', { length: 2048 }),
   title: varchar('title', { length: 255 }).notNull(),
   playbackId: varchar('playback_id', { length: 64 }).notNull().unique(),
-  metadata: json('metadata'),
-  customMetadata: json('custom_metadata'),
+  metadata: jsonObject('metadata'),
+  customMetadata: jsonObject('custom_metadata', true),
   description: text('description'),
-  publicSettings: json('public_settings'),
+  publicSettings: jsonObject('public_settings'),
   customThumbnailKey: varchar('custom_thumbnail_key', { length: 512 }),
   durationSec: int('duration_sec'),
   /** Source + every rendition + thumbnails + AI outputs, in bytes. Written by the worker at job end. */
@@ -23,6 +58,7 @@ export const assets = mysqlTable('assets', {
 }, (table) => ({
   statusIdx: index('idx_assets_status').on(table.status),
   orgIdIdx: index('idx_assets_org_id').on(table.orgId),
+  orgStatusIdx: index('idx_assets_org_status').on(table.orgId, table.status),
 }));
 
 export const renditions = mysqlTable('renditions', {
@@ -179,6 +215,8 @@ export const users = mysqlTable('users', {
   /** Set at subscription activation (cloud) — no separate verification email. */
   emailVerifiedAt: timestamp('email_verified_at'),
   name: varchar('name', { length: 255 }),
+  /** Interface language (one of `APP_LOCALES`); NULL until the user picks one. */
+  locale: varchar('locale', { length: 16 }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
 });
@@ -228,7 +266,7 @@ export const apiKeys = mysqlTable('api_keys', {
   /** NULL = never expires. */
   expiresAt: timestamp('expires_at'),
   /** NULL = full access. `["read"]` = GET only, `["read","write"]` = full access. */
-  scopes: json('scopes').$type<string[] | null>(),
+  scopes: keyScopes('scopes'),
   lastUsedAt: timestamp('last_used_at'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (table) => ({

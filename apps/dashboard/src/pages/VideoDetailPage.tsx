@@ -4,9 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AssetDetail } from '../lib/types.js';
 import type { Translations } from '../lib/i18n/types.js';
 import { api } from '../lib/api.js';
-import { formatDuration, formatFileSize, estimateRenditionSize } from '../lib/helpers.js';
+import { formatDuration, estimateRenditionSize } from '../lib/helpers.js';
 import { normalizeCustomMetadata } from '../lib/metadata.js';
-import { StatusBadge } from '../components/StatusBadge.js';
+import { StatusBadge } from '../components/ui/index.js';
 import { AssetAnalytics } from '../components/AssetAnalytics.js';
 import { ShareModal } from '../components/ShareModal.js';
 import { VideoSettingsModal } from '../components/VideoSettingsModal.js';
@@ -47,11 +47,11 @@ function getSourceLabels(t: Translations): Record<string, string> {
 /** Build AI row config using translated strings */
 function getAiRowCfg(t: Translations): Record<string, { label: string; color: string }> {
   return {
-    completed:  { label: t.videoDetail.ready,        color: 'text-zinc-300' },
-    processing: { label: t.videoDetail.generating,   color: 'text-blue-400' },
-    pending:    { label: t.videoDetail.queued,        color: 'text-zinc-500' },
-    failed:     { label: t.videoDetail.failed,        color: 'text-red-400' },
-    skipped:    { label: t.videoDetail.skipped,       color: 'text-zinc-600' },
+    completed:  { label: t.videoDetail.ready,        color: 'text-fg-secondary' },
+    processing: { label: t.videoDetail.generating,   color: 'text-info' },
+    pending:    { label: t.videoDetail.queued,        color: 'text-fg-subtle' },
+    failed:     { label: t.videoDetail.failed,        color: 'text-danger' },
+    skipped:    { label: t.videoDetail.skipped,       color: 'text-fg-faint' },
   };
 }
 
@@ -63,7 +63,7 @@ function hasFailedAiStep(aiJob: { transcriptionStatus: string; subtitlesStatus: 
 export function VideoDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { t } = useT();
+  const { t, fmt } = useT();
 
   const queryClient = useQueryClient();
 
@@ -164,11 +164,11 @@ export function VideoDetailPage() {
   if (isLoading) {
     return (
       <div className="space-y-4">
-        <div className="h-6 w-32 bg-zinc-800 rounded animate-pulse" />
-        <div className="aspect-video bg-zinc-900 rounded-xl animate-pulse" />
+        <div className="h-6 w-32 bg-surface-raised rounded animate-pulse" />
+        <div className="aspect-video bg-surface rounded-xl animate-pulse" />
         <div className="grid grid-cols-2 gap-4">
-          <div className="h-32 bg-zinc-900 rounded-xl animate-pulse" />
-          <div className="h-32 bg-zinc-900 rounded-xl animate-pulse" />
+          <div className="h-32 bg-surface rounded-xl animate-pulse" />
+          <div className="h-32 bg-surface rounded-xl animate-pulse" />
         </div>
       </div>
     );
@@ -177,17 +177,17 @@ export function VideoDetailPage() {
   if (isError || !asset) {
     return (
       <div className="py-20 text-center" role="alert">
-        <p className="text-sm text-zinc-300">{t.videoDetail.failedLoadAsset}</p>
-        <p className="text-xs text-zinc-600 mt-1">{t.videoDetail.assetNotFound}</p>
+        <p className="text-sm text-fg-secondary">{t.videoDetail.failedLoadAsset}</p>
+        <p className="text-xs text-fg-faint mt-1">{t.videoDetail.assetNotFound}</p>
         <div className="flex items-center justify-center gap-3 mt-4">
           <button
             onClick={() => refetch()}
             disabled={isFetching}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
           >
             {isFetching ? t.common.loading : t.common.retry}
           </button>
-          <Link to="/videos" className="text-xs text-accent-400 hover:text-accent-500">
+          <Link to="/videos" className="text-xs text-accent-text hover:text-accent-hover">
             {t.videoDetail.backToVideos}
           </Link>
         </div>
@@ -199,22 +199,23 @@ export function VideoDetailPage() {
     <>
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 mb-6">
-        <Link to="/videos" className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+        <Link to="/videos" className="text-xs text-fg-subtle hover:text-fg-secondary transition-colors">
           {t.nav.videos}
         </Link>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-zinc-600">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-fg-faint">
           <polyline points="9 18 15 12 9 6" />
         </svg>
-        <span className="text-xs text-zinc-300 truncate">{asset.title}</span>
+        <span className="text-xs text-fg-secondary truncate">{asset.title}</span>
       </div>
 
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-lg font-semibold truncate">{asset.title}</h1>
+      {/* Wraps instead of overflowing: on a phone the actions go on their own line(s). */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-3 min-w-0 max-w-full">
+          <h1 className="text-page-title truncate">{asset.title}</h1>
           <StatusBadge status={asset.status} />
         </div>
-        <div className="shrink-0 ml-3 flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isReady && (
             <>
               {/* Split button: View page (primary) + Copy link */}
@@ -223,7 +224,7 @@ export function VideoDetailPage() {
                   href={`/watch/${asset.playbackId}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="h-8 px-3 text-xs font-medium bg-accent-600 text-white hover:bg-accent-500 transition-colors flex items-center gap-1.5"
+                  className="h-8 px-3 text-xs font-medium bg-accent text-accent-foreground hover:bg-accent-hover transition-colors flex items-center gap-1.5"
                 >
                   {t.videoDetail.viewPage}
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -232,7 +233,7 @@ export function VideoDetailPage() {
                     <line x1="10" y1="14" x2="21" y2="3" />
                   </svg>
                 </a>
-                <div className="w-px h-8 bg-accent-700" />
+                <div className="w-px h-8 bg-accent-strong" />
                 <button
                   onClick={() => {
                     navigator.clipboard.writeText(`${window.location.origin}/watch/${asset.playbackId}`);
@@ -241,8 +242,8 @@ export function VideoDetailPage() {
                   }}
                   className={`h-8 px-2 transition-colors flex items-center cursor-pointer ${
                     linkCopied
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-accent-600 text-white/70 hover:bg-accent-500 hover:text-white'
+                      ? 'bg-success-solid/15 text-success'
+                      : 'bg-accent text-accent-foreground/70 hover:bg-accent-hover hover:text-accent-foreground'
                   }`}
                   title={linkCopied ? t.common.copied : t.videoDetail.copyLink}
                 >
@@ -260,7 +261,7 @@ export function VideoDetailPage() {
               </div>
               <button
                 onClick={() => setEmbedOpen(true)}
-                className="h-8 px-3 text-xs font-medium rounded-lg bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100 transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="16 18 22 12 16 6" />
@@ -271,7 +272,7 @@ export function VideoDetailPage() {
               <div className="relative" ref={dlRef}>
                 <button
                   onClick={() => setDlOpen(!dlOpen)}
-                  className="h-8 px-3 text-xs font-medium rounded-lg bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100 transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg transition-colors flex items-center gap-1.5 cursor-pointer"
                   title={t.common.download}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -284,7 +285,7 @@ export function VideoDetailPage() {
                   </svg>
                 </button>
                 {dlOpen && (
-                  <div className="absolute right-0 top-full mt-1.5 w-56 bg-zinc-900 border border-zinc-700/60 rounded-xl shadow-xl z-50 overflow-hidden">
+                  <div className="absolute right-0 top-full mt-1.5 w-56 bg-surface border border-border-strong/60 rounded-xl shadow-xl z-50 overflow-hidden">
                     {/* Original */}
                     <button
                       onClick={() => {
@@ -293,20 +294,20 @@ export function VideoDetailPage() {
                           setDlOpen(false);
                         }
                       }}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-zinc-800 transition-colors text-left cursor-pointer"
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-surface-raised transition-colors text-left cursor-pointer"
                     >
                       <div>
-                        <div className="text-xs font-medium text-zinc-200">{t.videoDetail.original}</div>
-                        <div className="text-[10px] text-zinc-500">{t.videoDetail.sourceFile}</div>
+                        <div className="text-xs font-medium text-fg">{t.videoDetail.original}</div>
+                        <div className="text-[10px] text-fg-subtle">{t.videoDetail.sourceFile}</div>
                       </div>
-                      <span className="text-[11px] text-zinc-400 tabular-nums">
-                        {dlInfo ? (dlInfo.fileSizeBytes ? formatFileSize(dlInfo.fileSizeBytes) : '--') : '...'}
+                      <span className="text-[11px] text-fg-muted tabular-nums">
+                        {dlInfo ? (dlInfo.fileSizeBytes ? fmt.fileSize(dlInfo.fileSizeBytes) : '--') : '...'}
                       </span>
                     </button>
                     {/* Renditions */}
                     {asset.renditions.length > 0 && asset.durationSec && (
                       <>
-                        <div className="h-px bg-zinc-800" />
+                        <div className="h-px bg-surface-raised" />
                         {[...asset.renditions]
                           .sort((a, b) => b.height - a.height)
                           .map((r) => {
@@ -323,14 +324,14 @@ export function VideoDetailPage() {
                                     // Rendition MP4 not yet available (old assets)
                                   }
                                 }}
-                                className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-zinc-800 transition-colors text-left cursor-pointer"
+                                className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-surface-raised transition-colors text-left cursor-pointer"
                               >
                                 <div>
-                                  <div className="text-xs font-medium text-zinc-300">{r.quality}</div>
-                                  <div className="text-[10px] text-zinc-500">{r.width}x{r.height}</div>
+                                  <div className="text-xs font-medium text-fg-secondary">{r.quality}</div>
+                                  <div className="text-[10px] text-fg-subtle">{r.width}x{r.height}</div>
                                 </div>
-                                <span className="text-[11px] text-zinc-500 tabular-nums">
-                                  {size ? `${r.fileSizeBytes ? '' : '~'}${formatFileSize(size)}` : '--'}
+                                <span className="text-[11px] text-fg-subtle tabular-nums">
+                                  {size ? `${r.fileSizeBytes ? '' : '~'}${fmt.fileSize(size)}` : '--'}
                                 </span>
                               </button>
                             );
@@ -340,10 +341,10 @@ export function VideoDetailPage() {
                   </div>
                 )}
               </div>
-              <div className="w-px h-5 bg-zinc-700/40 mx-1" />
+              <div className="w-px h-5 bg-surface-hover/40 mx-1" />
               <button
                 onClick={() => setSettingsOpen(true)}
-                className="h-8 px-2.5 text-xs rounded-lg bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200 transition-colors flex items-center cursor-pointer"
+                className="h-8 px-2.5 text-xs rounded-lg bg-surface-raised text-fg-muted hover:bg-surface-hover hover:text-fg transition-colors flex items-center cursor-pointer"
                 title={t.videoDetail.videoSettings}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -356,7 +357,7 @@ export function VideoDetailPage() {
           {!confirmDelete ? (
             <button
               onClick={() => setConfirmDelete(true)}
-              className="h-8 px-3 text-xs font-medium rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors"
+              className="h-8 px-3 text-xs font-medium rounded-lg bg-danger-subtle text-danger hover:bg-danger-solid/20 transition-colors"
             >
               {t.common.delete}
             </button>
@@ -365,14 +366,14 @@ export function VideoDetailPage() {
               <button
                 onClick={() => deleteMutation.mutate()}
                 disabled={deleting}
-                className="h-8 px-3 text-xs font-medium rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-50"
+                className="h-8 px-3 text-xs font-medium rounded-lg bg-danger-solid text-danger-foreground hover:bg-danger-hover transition-colors disabled:opacity-50"
               >
                 {deleting ? t.common.deleting : t.common.confirm}
               </button>
               <button
                 onClick={() => setConfirmDelete(false)}
                 disabled={deleting}
-                className="h-8 px-3 text-xs font-medium rounded-lg bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors disabled:opacity-50"
+                className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
               >
                 {t.common.cancel}
               </button>
@@ -382,7 +383,7 @@ export function VideoDetailPage() {
       </div>
 
       {asset.errorMessage && asset.status !== 'error' && (
-        <div className="mb-6 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+        <div className="mb-6 p-3 rounded-lg bg-danger-subtle border border-danger-border text-danger text-sm">
           {asset.errorMessage}
         </div>
       )}
@@ -423,8 +424,8 @@ export function VideoDetailPage() {
                 <AiFeatureRow label={t.videos.chapters} status={asset.aiJob.chaptersStatus} t={t} />
                 {asset.aiJob.language && (
                   <>
-                    <div className="w-px h-4 bg-zinc-800" />
-                    <span className="text-[11px] text-zinc-500">{t.languages[asset.aiJob.language as keyof typeof t.languages] ?? asset.aiJob.language}</span>
+                    <div className="w-px h-4 bg-surface-raised" />
+                    <span className="text-[11px] text-fg-subtle">{t.languages[asset.aiJob.language as keyof typeof t.languages] ?? asset.aiJob.language}</span>
                   </>
                 )}
                 {/* Regenerating AI means running the whole asset through again —
@@ -433,7 +434,7 @@ export function VideoDetailPage() {
                 {asset.status === 'ready' && hasFailedAiStep(asset.aiJob) && !confirmAiRetry && (
                   <button
                     onClick={() => setConfirmAiRetry(true)}
-                    className="ml-auto text-[11px] font-medium text-accent-400 hover:text-accent-300 transition-colors cursor-pointer"
+                    className="ml-auto text-[11px] font-medium text-accent-text transition-colors cursor-pointer"
                   >
                     {t.videoDetail.regenerateAi}
                   </button>
@@ -441,26 +442,26 @@ export function VideoDetailPage() {
               </div>
 
               {confirmAiRetry && (
-                <div className="mt-3 p-3 rounded-lg bg-amber-500/[0.07] border border-amber-500/20">
-                  <p className="text-xs text-amber-200/80 leading-relaxed">{t.videoDetail.regenerateAiWarning}</p>
+                <div className="mt-3 p-3 rounded-lg bg-warning-solid/[0.07] border border-warning-border">
+                  <p className="text-xs text-warning-strong/80 leading-relaxed">{t.videoDetail.regenerateAiWarning}</p>
                   <div className="flex gap-1.5 mt-3">
                     <button
                       onClick={() => retryMutation.mutate()}
                       disabled={retryMutation.isPending}
-                      className="h-8 px-3 text-xs font-medium rounded-lg bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 transition-colors disabled:opacity-50 cursor-pointer"
+                      className="h-8 px-3 text-xs font-medium rounded-lg bg-warning-solid/20 text-warning-strong hover:bg-warning-solid/30 transition-colors disabled:opacity-50 cursor-pointer"
                     >
                       {retryMutation.isPending ? t.videoDetail.retrying : t.common.confirm}
                     </button>
                     <button
                       onClick={() => setConfirmAiRetry(false)}
                       disabled={retryMutation.isPending}
-                      className="h-8 px-3 text-xs font-medium rounded-lg bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors disabled:opacity-50 cursor-pointer"
+                      className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-muted hover:text-fg transition-colors disabled:opacity-50 cursor-pointer"
                     >
                       {t.common.cancel}
                     </button>
                   </div>
                   {retryMutation.isError && (
-                    <p className="text-[11px] text-red-400 mt-2" role="alert">{t.videoDetail.regenerateAiFailed}</p>
+                    <p className="text-[11px] text-danger mt-2" role="alert">{t.videoDetail.regenerateAiFailed}</p>
                   )}
                 </div>
               )}
@@ -471,48 +472,48 @@ export function VideoDetailPage() {
         {/* Right column: Metadata */}
         <div className="space-y-6">
           {/* About */}
-          <div className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-            <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-4">{t.videoDetail.about}</h3>
+          <div className="p-5 bg-surface/60 border border-border/60 rounded-xl">
+            <h3 className="text-xs font-semibold text-fg-muted uppercase tracking-wider mb-4">{t.videoDetail.about}</h3>
             <div className="grid grid-cols-2 gap-4">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-zinc-800/80 flex items-center justify-center shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-zinc-500">
+                <div className="w-8 h-8 rounded-lg bg-surface-raised/80 flex items-center justify-center shrink-0">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-fg-subtle">
                     <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
                   </svg>
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-zinc-200 tabular-nums">{asset.durationSec ? formatDuration(asset.durationSec) : '\u2014'}</div>
-                  <div className="text-[10px] text-zinc-500">{t.videoDetail.duration}</div>
+                  <div className="text-sm font-semibold text-fg tabular-nums">{asset.durationSec ? formatDuration(asset.durationSec) : '\u2014'}</div>
+                  <div className="text-[10px] text-fg-subtle">{t.videoDetail.duration}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-zinc-800/80 flex items-center justify-center shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-zinc-500">
+                <div className="w-8 h-8 rounded-lg bg-surface-raised/80 flex items-center justify-center shrink-0">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-fg-subtle">
                     <rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" />
                   </svg>
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-zinc-200">{new Date(asset.createdAt).toLocaleDateString()}</div>
-                  <div className="text-[10px] text-zinc-500">{t.videoDetail.created}</div>
+                  <div className="text-sm font-semibold text-fg">{fmt.date(asset.createdAt)}</div>
+                  <div className="text-[10px] text-fg-subtle">{t.videoDetail.created}</div>
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-2.5 mt-4">
-              <div className="w-8 h-8 rounded-lg bg-zinc-800/80 flex items-center justify-center shrink-0">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-zinc-500">
+              <div className="w-8 h-8 rounded-lg bg-surface-raised/80 flex items-center justify-center shrink-0">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-fg-subtle">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
                 </svg>
               </div>
               <div>
-                <div className="text-sm text-zinc-300">{sourceLabels[asset.sourceType] ?? asset.sourceType}</div>
-                <div className="text-[10px] text-zinc-500">{t.videoDetail.source}</div>
+                <div className="text-sm text-fg-secondary">{sourceLabels[asset.sourceType] ?? asset.sourceType}</div>
+                <div className="text-[10px] text-fg-subtle">{t.videoDetail.source}</div>
               </div>
             </div>
             {/* Developer info (collapsible) */}
-            <div className="mt-4 pt-3 border-t border-zinc-800/40">
+            <div className="mt-4 pt-3 border-t border-border/40">
               <button
                 onClick={() => setDevInfoOpen(!devInfoOpen)}
-                className="flex items-center gap-2 text-xs font-medium text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+                className="flex items-center gap-2 text-xs font-medium text-fg-subtle hover:text-fg-secondary transition-colors cursor-pointer"
               >
                 <svg
                   width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -523,24 +524,24 @@ export function VideoDetailPage() {
                 {t.videoDetail.developerInfo}
               </button>
               {devInfoOpen && (
-                <div className="mt-3 space-y-2.5 pl-5 border-l border-zinc-800">
+                <div className="mt-3 space-y-2.5 pl-5 border-l border-border">
                   <DevIdRow label={t.videoDetail.assetId} value={asset.id} t={t} />
                   <DevIdRow label={t.videoDetail.playbackId} value={asset.playbackId} t={t} />
 
                   {/* Metadata key-value editor */}
                   <div className="pt-2">
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-600 mb-1.5">{t.videoDetail.metadata}</div>
+                    <div className="text-[10px] uppercase tracking-wider text-fg-faint mb-1.5">{t.videoDetail.metadata}</div>
                     {(() => {
                       const entries = Object.entries(asset.customMetadata ?? {});
                       return entries.length === 0 && !metaSaving ? (
-                        <div className="text-[11px] text-zinc-600 italic">{t.videoDetail.metadataEmpty}</div>
+                        <div className="text-[11px] text-fg-faint italic">{t.videoDetail.metadataEmpty}</div>
                       ) : (
                         <div className="space-y-1">
                           {entries.map(([k, v]) => (
                             <div key={k} className="flex items-center gap-1.5 group">
-                              <span className="text-[11px] font-mono text-zinc-500 truncate min-w-0">{k}</span>
-                              <span className="text-[10px] text-zinc-700">=</span>
-                              <span className="text-[11px] font-mono text-zinc-400 truncate min-w-0 flex-1">{v}</span>
+                              <span className="text-[11px] font-mono text-fg-subtle truncate min-w-0">{k}</span>
+                              <span className="text-[10px] text-fg-disabled">=</span>
+                              <span className="text-[11px] font-mono text-fg-muted truncate min-w-0 flex-1">{v}</span>
                               <button
                                 onClick={() => {
                                   const next = { ...asset.customMetadata };
@@ -548,7 +549,7 @@ export function VideoDetailPage() {
                                   saveMetadata(next);
                                 }}
                                 disabled={metaSaving}
-                                className="opacity-0 group-hover:opacity-100 shrink-0 p-0.5 rounded text-zinc-600 hover:text-red-400 transition-all cursor-pointer disabled:opacity-50"
+                                className="opacity-0 group-hover:opacity-100 shrink-0 p-0.5 rounded text-fg-faint hover:text-danger transition-all cursor-pointer disabled:opacity-50"
                                 title={t.common.remove}
                               >
                                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
@@ -579,7 +580,7 @@ export function VideoDetailPage() {
                           onChange={(e) => setMetaKey(e.target.value)}
                           placeholder={t.videoDetail.metadataKey}
                           maxLength={255}
-                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-zinc-800/60 border border-zinc-700/50 text-zinc-300 placeholder-zinc-600 outline-none focus:border-zinc-600"
+                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-surface-raised/60 border border-border-strong text-fg-secondary placeholder-fg-faint outline-none focus:border-focus-ring"
                         />
                         <input
                           type="text"
@@ -587,18 +588,18 @@ export function VideoDetailPage() {
                           onChange={(e) => setMetaValue(e.target.value)}
                           placeholder={t.videoDetail.metadataValue}
                           maxLength={255}
-                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-zinc-800/60 border border-zinc-700/50 text-zinc-300 placeholder-zinc-600 outline-none focus:border-zinc-600"
+                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-surface-raised/60 border border-border-strong text-fg-secondary placeholder-fg-faint outline-none focus:border-focus-ring"
                         />
                         <button
                           type="submit"
                           disabled={metaSaving || !metaKey.trim() || !metaValue.trim()}
-                          className="text-[10px] font-medium px-2 py-1 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                          className="text-[10px] font-medium px-2 py-1 rounded bg-surface-raised text-fg-muted hover:text-fg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
                         >
                           {metaSaving ? '...' : t.videoDetail.addMetadata}
                         </button>
                       </form>
                     )}
-                    <div className="text-[9px] text-zinc-700 mt-1">{t.videoDetail.metadataLimit}</div>
+                    <div className="text-[9px] text-fg-disabled mt-1">{t.videoDetail.metadataLimit}</div>
                   </div>
                 </div>
               )}
@@ -607,18 +608,18 @@ export function VideoDetailPage() {
 
           {/* Renditions — collapsible */}
           {asset.renditions.length > 0 && (
-            <div className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
+            <div className="p-5 bg-surface/60 border border-border/60 rounded-xl">
               <button
                 onClick={() => setRenditionsOpen(!renditionsOpen)}
                 className="w-full flex items-center justify-between cursor-pointer"
               >
-                <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+                <h3 className="text-xs font-semibold text-fg-muted uppercase tracking-wider">
                   {t.videoDetail.renditions}
-                  <span className="ml-2 text-zinc-600 normal-case font-normal">{asset.renditions.length} {t.videoDetail.qualities}</span>
+                  <span className="ml-2 text-fg-faint normal-case font-normal">{asset.renditions.length} {t.videoDetail.qualities}</span>
                 </h3>
                 <svg
                   width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                  className={`text-zinc-600 transition-transform ${renditionsOpen ? 'rotate-180' : ''}`}
+                  className={`text-fg-faint transition-transform ${renditionsOpen ? 'rotate-180' : ''}`}
                 >
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
@@ -629,11 +630,11 @@ export function VideoDetailPage() {
                     const size = r.fileSizeBytes ?? (asset.durationSec ? estimateRenditionSize(r.bitrateKbps, asset.durationSec) : null);
                     return (
                       <div key={r.id} className="flex items-center justify-between py-1.5">
-                        <span className="text-xs font-semibold text-zinc-200">{r.quality}</span>
-                        <span className="text-xs text-zinc-500">
+                        <span className="text-xs font-semibold text-fg">{r.quality}</span>
+                        <span className="text-xs text-fg-subtle">
                           {r.width}x{r.height} &middot;{' '}
                           {r.bitrateKbps >= 1000 ? `${(r.bitrateKbps / 1000).toFixed(0)}M` : `${r.bitrateKbps}k`}
-                          {size ? ` \u00b7 ${r.fileSizeBytes ? '' : '~'}${formatFileSize(size)}` : ''}
+                          {size ? ` \u00b7 ${r.fileSizeBytes ? '' : '~'}${fmt.fileSize(size)}` : ''}
                         </span>
                       </div>
                     );
@@ -718,28 +719,28 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
 }) {
   if (status === 'error') {
     return (
-      <div className="relative w-full rounded-xl overflow-hidden bg-red-500/5 border border-red-500/20" style={{ aspectRatio: '16/9' }}>
+      <div className="relative w-full rounded-xl overflow-hidden bg-danger-solid/5 border border-danger-border" style={{ aspectRatio: '16/9' }}>
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-red-400">
+          <div className="w-16 h-16 rounded-full bg-danger-subtle border border-danger-border flex items-center justify-center">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-danger">
               <circle cx="12" cy="12" r="10" />
               <path d="M12 8v4M12 16h.01" />
             </svg>
           </div>
           <div className="text-center">
-            <p className="text-sm font-medium text-red-400">{t.videoDetail.transcodingFailed}</p>
+            <p className="text-sm font-medium text-danger">{t.videoDetail.transcodingFailed}</p>
             {errorMessage && (
-              <p className="text-xs text-red-400/70 mt-1.5 max-w-md break-words">{errorMessage}</p>
+              <p className="text-xs text-danger/70 mt-1.5 max-w-md break-words">{errorMessage}</p>
             )}
             <button
               onClick={onRetry}
               disabled={retrying}
-              className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors disabled:opacity-50 cursor-pointer"
+              className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-danger-solid/15 text-danger-emphasis hover:bg-danger-solid/25 transition-colors disabled:opacity-50 cursor-pointer"
             >
               {retrying ? t.videoDetail.retrying : t.videoDetail.retryProcessing}
             </button>
             {retryError && (
-              <p className="text-xs text-red-400/70 mt-2">{t.videoDetail.retryFailed}</p>
+              <p className="text-xs text-danger/70 mt-2">{t.videoDetail.retryFailed}</p>
             )}
           </div>
         </div>
@@ -754,20 +755,20 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
     const stepLabel = activeIdx >= 0 ? steps[activeIdx].label : t.videoDetail.starting;
 
     return (
-      <div className="relative w-full rounded-xl overflow-hidden bg-zinc-900/80 border border-zinc-800/60" style={{ aspectRatio: '16/9' }}>
+      <div className="relative w-full rounded-xl overflow-hidden bg-surface/80 border border-border/60" style={{ aspectRatio: '16/9' }}>
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6">
           {/* Spinner */}
           <div className="relative w-16 h-16">
             <svg className="w-16 h-16 animate-spin" viewBox="0 0 64 64" style={{ animationDuration: '2.5s' }}>
-              <circle cx="32" cy="32" r="28" fill="none" stroke="rgb(39 39 42)" strokeWidth="3" />
-              <circle cx="32" cy="32" r="28" fill="none" strokeWidth="3" strokeLinecap="round" stroke="currentColor" strokeDasharray="100 176" className="text-accent-500" />
+              <circle cx="32" cy="32" r="28" fill="none" stroke="var(--hv-surface-raised)" strokeWidth="3" />
+              <circle cx="32" cy="32" r="28" fill="none" strokeWidth="3" strokeLinecap="round" stroke="currentColor" strokeDasharray="100 176" className="text-accent-text" />
             </svg>
             <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-xs font-bold text-accent-400">{activeIdx >= 0 ? `${Math.round(((activeIdx + 0.5) / steps.length) * 100)}%` : '...'}</span>
+              <span className="text-xs font-bold text-accent-text">{activeIdx >= 0 ? `${Math.round(((activeIdx + 0.5) / steps.length) * 100)}%` : '...'}</span>
             </div>
           </div>
           <div className="text-center">
-            <p className="text-sm font-medium text-zinc-200">{stepLabel}</p>
+            <p className="text-sm font-medium text-fg">{stepLabel}</p>
           </div>
           {/* Step dots */}
           <div className="flex items-center gap-1">
@@ -777,10 +778,10 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
                 title={step.label}
                 className={`h-1.5 rounded-full transition-all duration-500 ${
                   i < activeIdx
-                    ? 'w-5 bg-accent-500'
+                    ? 'w-5 bg-accent'
                     : i === activeIdx
-                      ? 'w-5 bg-accent-400 animate-pulse'
-                      : 'w-1.5 bg-zinc-700'
+                      ? 'w-5 bg-accent-text animate-pulse'
+                      : 'w-1.5 bg-surface-hover'
                 }`}
               />
             ))}
@@ -792,25 +793,25 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
 
   if (status === 'queued') {
     return (
-      <div className="relative w-full rounded-xl overflow-hidden bg-zinc-900/80 border border-zinc-800/60" style={{ aspectRatio: '16/9' }}>
+      <div className="relative w-full rounded-xl overflow-hidden bg-surface/80 border border-border/60" style={{ aspectRatio: '16/9' }}>
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6">
           {/* Pulsing queue icon */}
-          <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center animate-pulse">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-amber-400">
+          <div className="w-16 h-16 rounded-full bg-warning-subtle border border-warning-border flex items-center justify-center animate-pulse">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-warning">
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
             </svg>
           </div>
           <div className="text-center">
-            <p className="text-sm font-medium text-zinc-200">{t.videoDetail.queuedForTranscoding}</p>
-            <p className="text-xs text-zinc-500 mt-1">{t.videoDetail.waitingForWorker}</p>
+            <p className="text-sm font-medium text-fg">{t.videoDetail.queuedForTranscoding}</p>
+            <p className="text-xs text-fg-subtle mt-1">{t.videoDetail.waitingForWorker}</p>
           </div>
           {/* Bouncing dots */}
           <div className="flex items-center gap-1.5">
             {[0, 1, 2].map((i) => (
               <span
                 key={i}
-                className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                className="w-1.5 h-1.5 rounded-full bg-warning"
                 style={{
                   animation: 'bounce-dot 1.4s ease-in-out infinite',
                   animationDelay: `${i * 0.2}s`,
@@ -831,17 +832,17 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
 
   // created / uploaded — waiting to start
   return (
-    <div className="relative w-full rounded-xl overflow-hidden bg-zinc-900/80 border border-zinc-800/60" style={{ aspectRatio: '16/9' }}>
+    <div className="relative w-full rounded-xl overflow-hidden bg-surface/80 border border-border/60" style={{ aspectRatio: '16/9' }}>
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
-        <div className="w-16 h-16 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-zinc-500">
+        <div className="w-16 h-16 rounded-full bg-surface-raised border border-border-strong flex items-center justify-center">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-fg-subtle">
             <rect x="4" y="4" width="16" height="16" rx="2" />
             <path d="M9 9l6 6M15 9l-6 6" />
           </svg>
         </div>
         <div className="text-center">
-          <p className="text-sm font-medium text-zinc-300">{t.videoDetail.waitingForUpload}</p>
-          <p className="text-xs text-zinc-600 mt-1">{t.videoDetail.notProcessed}</p>
+          <p className="text-sm font-medium text-fg-secondary">{t.videoDetail.waitingForUpload}</p>
+          <p className="text-xs text-fg-faint mt-1">{t.videoDetail.notProcessed}</p>
         </div>
       </div>
     </div>
@@ -855,9 +856,9 @@ function DevIdRow({ label, value, t }: { label: string; value: string | null; t:
   if (!value) return null;
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wider text-zinc-600 mb-0.5">{label}</div>
+      <div className="text-[10px] uppercase tracking-wider text-fg-faint mb-0.5">{label}</div>
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-mono text-zinc-400 truncate select-all">{value}</span>
+        <span className="text-[11px] font-mono text-fg-muted truncate select-all">{value}</span>
         <button
           onClick={() => {
             navigator.clipboard.writeText(value);
@@ -865,7 +866,7 @@ function DevIdRow({ label, value, t }: { label: string; value: string | null; t:
             setTimeout(() => setCopied(false), 1500);
           }}
           className={`shrink-0 p-1 rounded transition-colors cursor-pointer ${
-            copied ? 'text-emerald-400' : 'text-zinc-600 hover:text-zinc-400'
+            copied ? 'text-success' : 'text-fg-faint hover:text-fg-muted'
           }`}
           title={copied ? t.common.copied : t.common.copy}
         >
@@ -886,7 +887,7 @@ function ThumbnailButton({ onClick, t }: { onClick: () => void; t: Translations 
   return (
     <button
       onClick={(e) => { e.stopPropagation(); onClick(); }}
-      className="absolute top-3 right-3 z-10 flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-black/60 backdrop-blur-sm text-white text-[11px] font-medium opacity-0 group-hover/player:opacity-100 transition-opacity duration-200 hover:bg-black/80 cursor-pointer"
+      className="absolute top-3 right-3 z-10 flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-overlay/60 backdrop-blur-sm text-white text-[11px] font-medium opacity-0 group-hover/player:opacity-100 transition-opacity duration-200 hover:bg-overlay/80 cursor-pointer"
     >
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
@@ -903,13 +904,13 @@ function AiFeatureRow({ label, status, t }: { label: string; status: string; t: 
   const c = aiRowCfg[status] ?? aiRowCfg.pending;
   return (
     <div className="flex items-center gap-2">
-      <span className="text-xs text-zinc-400">{label}</span>
+      <span className="text-xs text-fg-muted">{label}</span>
       <div className={`flex items-center gap-1 text-[11px] ${c.color}`}>
         {status === 'completed' && (
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>
         )}
         {status === 'processing' && (
-          <div className="w-3 h-3 rounded-full border-2 border-blue-500/30 border-t-blue-400 animate-spin" />
+          <div className="w-3 h-3 rounded-full border-2 border-info-solid/30 border-t-info animate-spin" />
         )}
         {status === 'failed' && (
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>

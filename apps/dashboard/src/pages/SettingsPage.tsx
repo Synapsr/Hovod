@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, API_BASE } from '../lib/api.js';
 import { getToken, getUser } from '../lib/auth.js';
-import { useSettings, applyAccentColor } from '../lib/settings-context.js';
+import { useSettings } from '../lib/settings-context.js';
+import { applyAccentColor, DEFAULT_ORG_ACCENT, HOVOD_DEFAULT_ACCENT, isCustomAccent } from '../lib/accent.js';
 import { UsageBar } from '../components/UsageBar.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import {
@@ -34,8 +35,9 @@ interface ApiKeyData {
 
 /* ─── Color presets ──────────────────────────────────────── */
 
+// The first entry is the stored default: it shows (and applies) the Hovod accent.
 const COLOR_PRESETS = [
-  '#4f46e5', // indigo
+  DEFAULT_ORG_ACCENT, // Hovod default
   '#2563eb', // blue
   '#7c3aed', // violet
   '#db2777', // pink
@@ -55,12 +57,12 @@ function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (
       aria-checked={checked}
       onClick={() => !disabled && onChange(!checked)}
       className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-        checked ? 'bg-accent-600' : 'bg-zinc-700'
+        checked ? 'bg-accent' : 'bg-border-strong'
       } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
     >
       <span
-        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transform transition-transform duration-200 ${
-          checked ? 'translate-x-5' : 'translate-x-0'
+        className={`pointer-events-none inline-block h-5 w-5 rounded-full shadow-lg transform transition-transform duration-200 ${
+          checked ? 'translate-x-5 bg-accent-foreground' : 'translate-x-0 bg-control-knob'
         }`}
       />
     </button>
@@ -159,48 +161,59 @@ function PlatformSettingsSection() {
     <>
       {/* Error / Success */}
       {error && (
-        <div className="flex items-center justify-between text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+        <div className="flex items-center justify-between text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2">
           <span>{error}</span>
-          <button onClick={() => setError('')} className="text-red-500 hover:text-red-400 ml-3">{t.common.dismiss}</button>
+          <button onClick={() => setError('')} className="text-danger-solid hover:text-danger ml-3">{t.common.dismiss}</button>
         </div>
       )}
       {success && (
-        <div className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">
+        <div className="text-xs text-success bg-success-subtle border border-success-border rounded-lg px-3 py-2">
           {success}
         </div>
       )}
 
       {/* Appearance */}
-      <section className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-        <h2 className="text-sm font-semibold text-zinc-300 mb-5">{t.settings.appearance}</h2>
+      <section className="p-5 bg-surface/60 border border-border/60 rounded-xl">
+        <h2 className="text-sm font-semibold text-fg-secondary mb-5">{t.settings.appearance}</h2>
 
         {/* Primary color */}
         <div className="mb-6">
-          <label className="text-xs text-zinc-500 mb-2 block">{t.settings.primaryColor}</label>
-          <div className="flex items-center gap-3">
+          <label className="text-xs text-fg-subtle mb-2 block">{t.settings.primaryColor}</label>
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex gap-1.5">
-              {COLOR_PRESETS.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => handleColorChange(c)}
-                  className={`w-7 h-7 rounded-lg border-2 transition-all ${
-                    primaryColor === c ? 'border-white scale-110' : 'border-transparent hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: c }}
-                  title={c}
-                />
-              ))}
+              {COLOR_PRESETS.map((c) => {
+                const isDefault = c === DEFAULT_ORG_ACCENT;
+                const label = isDefault ? t.settings.defaultColor : c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => handleColorChange(c)}
+                    aria-pressed={primaryColor.toLowerCase() === c}
+                    aria-label={label}
+                    className={`w-7 h-7 rounded-md border-2 transition-all ${
+                      primaryColor.toLowerCase() === c ? 'border-fg scale-110' : 'border-transparent hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: isDefault ? HOVOD_DEFAULT_ACCENT : c }}
+                    title={label}
+                  />
+                );
+              })}
             </div>
             <div className="flex items-center gap-2 ml-2">
               <input
                 type="color"
-                value={primaryColor}
+                aria-label={t.settings.primaryColor}
+                value={isCustomAccent(primaryColor) ? primaryColor : HOVOD_DEFAULT_ACCENT}
                 onChange={(e) => handleColorChange(e.target.value)}
                 className="w-7 h-7 rounded-lg cursor-pointer border-0 bg-transparent [&::-webkit-color-swatch]:rounded-md [&::-webkit-color-swatch-wrapper]:p-0"
               />
               <input
                 type="text"
-                value={primaryColor}
+                aria-label={t.settings.primaryColor}
+                // The stored default stands for the Hovod accent: show the field empty.
+                value={primaryColor.toLowerCase() === DEFAULT_ORG_ACCENT ? '' : primaryColor}
+                placeholder="Hovod"
                 onChange={(e) => {
                   const v = e.target.value;
                   if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
@@ -208,7 +221,7 @@ function PlatformSettingsSection() {
                     if (/^#[0-9a-fA-F]{6}$/.test(v)) applyAccentColor(v);
                   }
                 }}
-                className="w-20 h-8 px-2 text-xs font-mono bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-300 outline-none focus:border-accent-500/60 transition-colors"
+                className="w-20 h-8 px-2 text-xs font-mono bg-surface-raised/60 border border-border-strong rounded-lg text-fg-secondary outline-none focus:border-focus-ring transition-colors"
               />
             </div>
           </div>
@@ -216,15 +229,15 @@ function PlatformSettingsSection() {
 
         {/* Theme (public pages) */}
         <div className="mb-6">
-          <label className="text-xs text-zinc-500 mb-2 block">{t.settings.publicTheme}</label>
-          <p className="text-xs text-zinc-600 mb-2">{t.settings.themeDesc}</p>
+          <label className="text-xs text-fg-subtle mb-2 block">{t.settings.publicTheme}</label>
+          <p className="text-xs text-fg-faint mb-2">{t.settings.themeDesc}</p>
           <div className="flex gap-2">
             <button
               onClick={() => setTheme('dark')}
               className={`h-9 px-4 text-sm font-medium rounded-lg transition-colors ${
                 theme === 'dark'
-                  ? 'bg-accent-600 text-white'
-                  : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 border border-zinc-700/60'
+                  ? 'bg-accent text-accent-foreground'
+                  : 'bg-surface-raised/60 text-fg-muted hover:text-fg border border-border-strong/60'
               }`}
             >
               {t.settings.dark}
@@ -233,8 +246,8 @@ function PlatformSettingsSection() {
               onClick={() => setTheme('light')}
               className={`h-9 px-4 text-sm font-medium rounded-lg transition-colors ${
                 theme === 'light'
-                  ? 'bg-accent-600 text-white'
-                  : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 border border-zinc-700/60'
+                  ? 'bg-accent text-accent-foreground'
+                  : 'bg-surface-raised/60 text-fg-muted hover:text-fg border border-border-strong/60'
               }`}
             >
               {t.settings.light}
@@ -244,24 +257,24 @@ function PlatformSettingsSection() {
 
         {/* Logo */}
         <div>
-          <label className="text-xs text-zinc-500 mb-2 block">{t.settings.logo}</label>
-          <p className="text-xs text-zinc-600 mb-3">{t.settings.logoDesc}</p>
+          <label className="text-xs text-fg-subtle mb-2 block">{t.settings.logo}</label>
+          <p className="text-xs text-fg-faint mb-3">{t.settings.logoDesc}</p>
           {settings.logoUrl ? (
             <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-lg bg-zinc-800/60 border border-zinc-700/60 flex items-center justify-center overflow-hidden">
+              <div className="w-12 h-12 rounded-lg bg-surface-raised/60 border border-border-strong/60 flex items-center justify-center overflow-hidden">
                 <img src={settings.logoUrl} alt="Logo" className="w-full h-full object-contain" />
               </div>
               <div className="flex gap-2">
                 <button
                   onClick={() => logoInputRef.current?.click()}
-                  className="h-8 px-3 text-xs font-medium rounded-lg bg-zinc-800/60 text-zinc-300 border border-zinc-700/60 hover:bg-zinc-800 transition-colors"
+                  className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised/60 text-fg-secondary border border-border-strong/60 hover:bg-surface-raised transition-colors"
                   disabled={uploadingLogo}
                 >
                   {uploadingLogo ? t.common.uploading : t.settings.replace}
                 </button>
                 <button
                   onClick={removeLogo}
-                  className="h-8 px-3 text-xs font-medium rounded-lg text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors"
+                  className="h-8 px-3 text-xs font-medium rounded-lg text-danger hover:text-danger-emphasis hover:bg-danger-subtle transition-colors"
                 >
                   {t.common.remove}
                 </button>
@@ -271,7 +284,7 @@ function PlatformSettingsSection() {
             <button
               onClick={() => logoInputRef.current?.click()}
               disabled={uploadingLogo}
-              className="h-9 px-4 text-sm font-medium rounded-lg bg-zinc-800/60 text-zinc-300 border border-zinc-700/60 hover:bg-zinc-800 transition-colors disabled:opacity-50"
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised/60 text-fg-secondary border border-border-strong/60 hover:bg-surface-raised transition-colors disabled:opacity-50"
             >
               {uploadingLogo ? t.common.uploading : t.settings.uploadLogo}
             </button>
@@ -291,25 +304,25 @@ function PlatformSettingsSection() {
       </section>
 
       {/* AI Defaults */}
-      <section className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-        <h2 className="text-sm font-semibold text-zinc-300 mb-1">{t.settings.aiDefaults}</h2>
-        <p className="text-xs text-zinc-600 mb-5">
+      <section className="p-5 bg-surface/60 border border-border/60 rounded-xl">
+        <h2 className="text-sm font-semibold text-fg-secondary mb-1">{t.settings.aiDefaults}</h2>
+        <p className="text-xs text-fg-faint mb-5">
           {t.settings.aiDefaultsDesc}
         </p>
 
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-zinc-200">{t.settings.autoTranscribe}</p>
-              <p className="text-xs text-zinc-500 mt-0.5">{t.settings.autoTranscribeDesc}</p>
+              <p className="text-sm text-fg">{t.settings.autoTranscribe}</p>
+              <p className="text-xs text-fg-subtle mt-0.5">{t.settings.autoTranscribeDesc}</p>
             </div>
             <Toggle checked={aiAutoTranscribe} onChange={setAiAutoTranscribe} />
           </div>
 
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-zinc-200">{t.settings.autoChapter}</p>
-              <p className="text-xs text-zinc-500 mt-0.5">{t.settings.autoChapterDesc}</p>
+              <p className="text-sm text-fg">{t.settings.autoChapter}</p>
+              <p className="text-xs text-fg-subtle mt-0.5">{t.settings.autoChapterDesc}</p>
             </div>
             <Toggle checked={aiAutoChapter} onChange={setAiAutoChapter} />
           </div>
@@ -322,7 +335,7 @@ function PlatformSettingsSection() {
           <button
             onClick={save}
             disabled={saving}
-            className="h-9 px-5 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50"
+            className="h-9 px-5 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50"
           >
             {saving ? t.common.saving : t.common.saveChanges}
           </button>
@@ -391,7 +404,7 @@ function CloudSettings() {
     return (
       <div className="space-y-6" aria-busy="true">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="h-32 bg-zinc-900/60 border border-zinc-800/60 rounded-xl animate-pulse" />
+          <div key={i} className="h-32 bg-surface/60 border border-border/60 rounded-xl animate-pulse" />
         ))}
       </div>
     );
@@ -400,11 +413,11 @@ function CloudSettings() {
   if (isError) {
     return (
       <div className="py-20 text-center" role="alert">
-        <p className="text-sm text-zinc-300">{t.settings.failedLoadSettings}</p>
+        <p className="text-sm text-fg-secondary">{t.settings.failedLoadSettings}</p>
         <button
           onClick={() => refetch()}
           disabled={isFetching}
-          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
         >
           {isFetching ? t.common.loading : t.common.retry}
         </button>
@@ -416,9 +429,9 @@ function CloudSettings() {
     <div className="space-y-6">
       {/* Error Banner */}
       {error && (
-        <div className="flex items-center justify-between text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+        <div className="flex items-center justify-between text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2">
           <span>{error}</span>
-          <button onClick={() => setError('')} className="text-red-500 hover:text-red-400 ml-3">
+          <button onClick={() => setError('')} className="text-danger-solid hover:text-danger ml-3">
             {t.common.dismiss}
           </button>
         </div>
@@ -429,30 +442,30 @@ function CloudSettings() {
 
       {/* Account */}
       {me && (
-        <section className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-          <h2 className="text-sm font-semibold text-zinc-300 mb-4">{t.settings.account}</h2>
+        <section className="p-5 bg-surface/60 border border-border/60 rounded-xl">
+          <h2 className="text-sm font-semibold text-fg-secondary mb-4">{t.settings.account}</h2>
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-accent-600/20 border border-accent-500/30 flex items-center justify-center shrink-0">
-              <span className="text-lg font-semibold text-accent-400 uppercase">
+            <div className="w-12 h-12 rounded-full bg-accent/20 border border-accent/30 flex items-center justify-center shrink-0">
+              <span className="text-lg font-semibold text-accent-text uppercase">
                 {me.user.name.charAt(0)}
               </span>
             </div>
             <div>
-              <p className="text-sm font-medium text-zinc-200">{me.user.name}</p>
-              <p className="text-xs text-zinc-500">{me.user.email}</p>
+              <p className="text-sm font-medium text-fg">{me.user.name}</p>
+              <p className="text-xs text-fg-subtle">{me.user.email}</p>
             </div>
           </div>
         </section>
       )}
 
       {/* Organization */}
-      <section className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
+      <section className="p-5 bg-surface/60 border border-border/60 rounded-xl">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-semibold text-zinc-300">{t.settings.organization}</h2>
+          <h2 className="text-sm font-semibold text-fg-secondary">{t.settings.organization}</h2>
           {!editingName && (
             <button
               onClick={() => { setOrgName(org?.name ?? ''); setEditingName(true); }}
-              className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
+              className="text-xs text-fg-subtle hover:text-fg-secondary transition-colors"
             >
               {t.common.edit}
             </button>
@@ -460,7 +473,7 @@ function CloudSettings() {
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <p className="text-xs text-zinc-500 mb-1">{t.settings.name}</p>
+            <p className="text-xs text-fg-subtle mb-1">{t.settings.name}</p>
             {editingName ? (
               <div className="flex gap-2">
                 <input
@@ -468,52 +481,52 @@ function CloudSettings() {
                   value={orgName}
                   onChange={(e) => setOrgName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') saveOrgName(); if (e.key === 'Escape') { setEditingName(false); setOrgName(org?.name ?? ''); } }}
-                  className="flex-1 h-8 px-2.5 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors"
+                  className="flex-1 h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
                   autoFocus
                   disabled={savingName}
                 />
                 <button
                   onClick={saveOrgName}
                   disabled={savingName || !orgName.trim()}
-                  className="h-8 px-3 text-xs font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40"
+                  className="h-8 px-3 text-xs font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40"
                 >
                   {savingName ? t.common.saving : t.common.save}
                 </button>
                 <button
                   onClick={() => { setEditingName(false); setOrgName(org?.name ?? ''); }}
-                  className="h-8 px-2 text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
+                  className="h-8 px-2 text-xs text-fg-subtle hover:text-fg-secondary transition-colors"
                   disabled={savingName}
                 >
                   {t.common.cancel}
                 </button>
               </div>
             ) : (
-              <p className="text-sm text-zinc-200">{org?.name ?? '\u2014'}</p>
+              <p className="text-sm text-fg">{org?.name ?? '\u2014'}</p>
             )}
           </div>
           <div>
-            <p className="text-xs text-zinc-500 mb-1">{t.settings.slug}</p>
-            <p className="text-sm text-zinc-200 font-mono">{org?.slug ?? '\u2014'}</p>
+            <p className="text-xs text-fg-subtle mb-1">{t.settings.slug}</p>
+            <p className="text-sm text-fg font-mono">{org?.slug ?? '\u2014'}</p>
           </div>
           <div>
-            <p className="text-xs text-zinc-500 mb-1">{t.settings.orgId}</p>
-            <p className="text-xs text-zinc-400 font-mono truncate">{org?.id ?? '\u2014'}</p>
+            <p className="text-xs text-fg-subtle mb-1">{t.settings.orgId}</p>
+            <p className="text-xs text-fg-muted font-mono truncate">{org?.id ?? '\u2014'}</p>
           </div>
         </div>
       </section>
 
       {/* API Keys — link to dedicated page */}
-      <section className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
+      <section className="p-5 bg-surface/60 border border-border/60 rounded-xl">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-300">{t.nav.apiKeys}</h2>
-            <p className="text-xs text-zinc-500 mt-1">
+            <h2 className="text-sm font-semibold text-fg-secondary">{t.nav.apiKeys}</h2>
+            <p className="text-xs text-fg-subtle mt-1">
               {t.settings.keysActive.replace('{count}', String(keys.length))}
             </p>
           </div>
           <Link
             to="/api-keys"
-            className="text-xs font-medium text-accent-400 hover:text-accent-500 transition-colors flex items-center gap-1"
+            className="text-xs font-medium text-accent-text hover:text-accent-hover transition-colors flex items-center gap-1"
           >
             {t.settings.manage}
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -557,17 +570,17 @@ function SubscriptionCard({
         : null;
 
   return (
-    <section className="p-5 bg-zinc-900/60 border border-zinc-800/60 rounded-xl" data-testid="subscription-card">
+    <section className="p-5 bg-surface/60 border border-border/60 rounded-xl" data-testid="subscription-card">
       <div className="flex items-start justify-between gap-4 mb-5">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-300">{t.billing.subscription}</h2>
+          <h2 className="text-sm font-semibold text-fg-secondary">{t.billing.subscription}</h2>
           <div className="flex items-center gap-2 mt-1.5">
-            <span className="text-base font-semibold text-zinc-100">{planName}</span>
+            <span className="text-base font-semibold text-fg">{planName}</span>
             <span className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded-full border ${chip.className}`}>
               {chip.label}
             </span>
           </div>
-          {dateLine && <p className="text-xs text-zinc-500 mt-1">{dateLine}</p>}
+          {dateLine && <p className="text-xs text-fg-subtle mt-1">{dateLine}</p>}
         </div>
       </div>
 
@@ -591,7 +604,7 @@ function SubscriptionCard({
             limit={limits.storageGb}
             unit="GB"
           />
-          <p className="text-[11px] text-zinc-600">{t.billing.usageResets}</p>
+          <p className="text-[11px] text-fg-faint">{t.billing.usageResets}</p>
         </div>
       )}
 
@@ -600,7 +613,7 @@ function SubscriptionCard({
           type="button"
           onClick={() => portal.mutate()}
           disabled={portal.isPending}
-          className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {portal.isPending ? t.billing.opening : t.billing.manageBilling}
         </button>
@@ -608,7 +621,7 @@ function SubscriptionCard({
           type="button"
           onClick={() => portal.mutate()}
           disabled={portal.isPending}
-          className="h-9 px-4 text-sm font-medium rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="h-9 px-4 text-sm font-medium rounded-lg border border-border-strong text-fg-secondary hover:bg-surface-raised transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {t.billing.changePlan}
         </button>
@@ -625,8 +638,8 @@ export function SettingsPage() {
     <div className="max-w-2xl mx-auto">
       {/* Page Header */}
       <div className="mb-6">
-        <h1 className="text-lg font-semibold text-zinc-50">{t.settings.title}</h1>
-        <p className="text-sm text-zinc-500 mt-1">
+        <h1 className="text-page-title text-fg">{t.settings.title}</h1>
+        <p className="text-sm text-fg-subtle mt-1">
           {t.settings.subtitle}
         </p>
       </div>

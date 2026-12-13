@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import Stripe from 'stripe';
 import {
   organizations,
+  unwrapDbError,
   users,
   stripeEvents,
   GRACE_DAYS,
@@ -354,7 +355,7 @@ export async function applySubscription(sub: Stripe.Subscription, now: Date = ne
   };
 
   await notify(org, result, graceUntil).catch((err) => {
-    console.warn(`[billing] notification for org ${org.id} failed: ${(err as Error).message}`);
+    console.warn(`[billing] notification for org ${org.id} failed: ${unwrapDbError(err as Error).message}`);
   });
 
   return result;

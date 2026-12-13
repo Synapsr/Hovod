@@ -1,18 +1,22 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type SyntheticEvent } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { useSettings } from '../lib/settings-context.js';
-import { CopyField } from './CopyField.js';
+import { playerAccent } from '../lib/accent.js';
 import { useT } from '../lib/i18n/index.js';
+import type { Translations } from '../lib/i18n/index.js';
+import { Checkbox, CopyField, IconChevronRight, Input, Modal, ModalBody, Switch } from './ui/index.js';
 
-const PRESET_COLORS = [
-  { label: 'Indigo', value: '#6366f1' },
-  { label: 'Blue', value: '#3b82f6' },
-  { label: 'Cyan', value: '#06b6d4' },
-  { label: 'Emerald', value: '#10b981' },
-  { label: 'Amber', value: '#f59e0b' },
-  { label: 'Rose', value: '#f43f5e' },
-  { label: 'Purple', value: '#a855f7' },
-  { label: 'White', value: '#ffffff' },
+type ColorKey = keyof Translations['share'] & `color${string}`;
+
+const PRESET_COLORS: Array<{ labelKey: ColorKey; value: string }> = [
+  { labelKey: 'colorIndigo', value: '#6366f1' },
+  { labelKey: 'colorBlue', value: '#3b82f6' },
+  { labelKey: 'colorCyan', value: '#06b6d4' },
+  { labelKey: 'colorEmerald', value: '#10b981' },
+  { labelKey: 'colorAmber', value: '#f59e0b' },
+  { labelKey: 'colorRose', value: '#f43f5e' },
+  { labelKey: 'colorPurple', value: '#a855f7' },
+  { labelKey: 'colorWhite', value: '#ffffff' },
 ];
 
 interface ShareModalProps {
@@ -20,6 +24,22 @@ interface ShareModalProps {
   onClose: () => void;
   asset: AssetDetail;
   manifest: string;
+}
+
+/**
+ * Keys pressed after a click inside the preview go to the embedded document,
+ * which the dialog's Escape handler cannot see. The preview is same-origin, so
+ * pass an Escape the player did not use back to the page.
+ */
+function forwardEscape(e: SyntheticEvent<HTMLIFrameElement>) {
+  try {
+    e.currentTarget.contentWindow?.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+  } catch {
+    /* not reachable: Escape works again once focus leaves the preview */
+  }
 }
 
 function gcd(a: number, b: number): number {
@@ -39,11 +59,12 @@ function assetAspectRatio(asset: AssetDetail): { css: string } {
 export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) {
   const { t } = useT();
   const { settings } = useSettings();
-  const [copiedField, setCopiedField] = useState('');
   const [devOpen, setDevOpen] = useState(false);
+  const devId = useId();
 
-  // Embed customization — default to org's accent color
-  const [color, setColor] = useState(settings.primaryColor);
+  // Embed customization — default to the accent the player draws for this org
+  const orgAccent = playerAccent(settings.primaryColor);
+  const [color, setColor] = useState(orgAccent);
   const [showTitle, setShowTitle] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [autoplay, setAutoplay] = useState(false);
@@ -53,17 +74,11 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
 
   const aspect = useMemo(() => assetAspectRatio(asset), [asset]);
 
-  const handleCopy = useCallback((text: string, field: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(''), 2000);
-  }, []);
-
   const effectiveTitle = showTitle ? (customTitle || asset.title || '') : '';
 
   const previewQs = useMemo(() => {
     const params = new URLSearchParams();
-    if (color !== settings.primaryColor) params.set('color', color);
+    if (color !== orgAccent) params.set('color', color);
     if (effectiveTitle) params.set('title', effectiveTitle);
     if (autoplay) params.set('autoplay', '1');
     if (mutedOpt) params.set('muted', '1');
@@ -71,7 +86,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
     if (captions) params.set('cc', '1');
     const qs = params.toString();
     return qs ? `?${qs}` : '';
-  }, [color, effectiveTitle, settings.primaryColor, autoplay, mutedOpt, loop, captions]);
+  }, [color, effectiveTitle, orgAccent, autoplay, mutedOpt, loop, captions]);
 
   const embedUrl = useMemo(() => {
     if (!asset.playbackId) return '';
@@ -88,176 +103,123 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[8vh]"
-      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
-    >
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div
-        className="relative z-10 w-full max-w-lg mx-4 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl animate-slideUp max-h-[85vh] overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-0">
-          <h2 className="text-base font-semibold text-zinc-100">{t.share.embedVideo}</h2>
-          <button
-            onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
-          </button>
+    <Modal title={t.share.embedVideo} onClose={onClose} size="lg">
+      <ModalBody className="space-y-5">
+        {/* Live preview */}
+        <div className="relative mx-auto w-full overflow-hidden rounded-lg bg-black" style={{ aspectRatio: aspect.css, maxHeight: '45vh' }}>
+          <iframe
+            key={previewQs}
+            src={`/embed/${asset.playbackId}${previewQs}`}
+            title={t.share.embedPreview}
+            // A preview only: out of the Tab order, and never the dialog's first focus.
+            tabIndex={-1}
+            onLoad={forwardEscape}
+            className="absolute inset-0 h-full w-full border-0"
+            allow="autoplay; fullscreen; picture-in-picture"
+            allowFullScreen
+            sandbox="allow-scripts allow-same-origin"
+            referrerPolicy="no-referrer"
+          />
         </div>
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-          {/* Live preview */}
-          <div className="relative w-full bg-black rounded-xl overflow-hidden" style={{ aspectRatio: aspect.css, maxHeight: '45vh', margin: '0 auto' }}>
-            <iframe
-              key={previewQs}
-              src={`/embed/${asset.playbackId}${previewQs}`}
-              title={t.share.embedPreview}
-              className="absolute inset-0 w-full h-full border-0"
-              allow="autoplay; fullscreen; picture-in-picture"
-              allowFullScreen
-              sandbox="allow-scripts allow-same-origin"
-              referrerPolicy="no-referrer"
-            />
-          </div>
-
-          {/* Accent color */}
-          <div>
-            <label className="text-xs text-zinc-500 mb-2 block">{t.share.accentColor}</label>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {PRESET_COLORS.map((preset) => (
+        {/* Accent color */}
+        <fieldset>
+          <legend className="mb-2 text-xs font-semibold text-fg-subtle">{t.share.accentColor}</legend>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {PRESET_COLORS.map((preset) => {
+              const name = t.share[preset.labelKey];
+              return (
                 <button
                   key={preset.value}
+                  type="button"
                   onClick={() => setColor(preset.value)}
-                  className={`w-7 h-7 rounded-full border-2 transition-all hover:scale-110 ${
-                    color === preset.value ? 'border-white scale-110' : 'border-transparent hover:border-zinc-500'
+                  aria-pressed={color === preset.value}
+                  className={`h-7 w-7 rounded-full border-2 transition-transform motion-safe:hover:scale-110 ${
+                    color === preset.value ? 'border-fg motion-safe:scale-110' : 'border-transparent hover:border-border-emphasis'
                   }`}
                   style={{ backgroundColor: preset.value }}
-                  aria-label={preset.label}
-                  title={preset.label}
+                  aria-label={name}
+                  title={name}
                 />
-              ))}
-              <label className="relative w-7 h-7 cursor-pointer">
-                <input
-                  type="color"
-                  value={color}
-                  onChange={(e) => setColor(e.target.value)}
-                  className="sr-only"
-                  aria-label="Custom color"
-                />
-                <span
-                  className="block w-7 h-7 rounded-full border-2 border-dashed border-zinc-600 hover:border-zinc-400 transition-colors"
-                  style={{ background: 'conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #3b82f6, #a855f7, #f43f5e)' }}
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* Title overlay */}
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <label className="text-xs text-zinc-500">{t.share.titleOverlay}</label>
-              <button
-                onClick={() => setShowTitle(!showTitle)}
-                className="relative inline-flex items-center w-9 h-5 rounded-full transition-colors shrink-0"
-                style={{ backgroundColor: showTitle ? color : '#3f3f46' }}
-                role="switch"
-                aria-checked={showTitle}
-                aria-label={t.share.showTitleOverlay}
-              >
-                <span
-                  className="block w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform duration-200"
-                  style={{ transform: showTitle ? 'translateX(18px)' : 'translateX(3px)' }}
-                />
-              </button>
-            </div>
-            {showTitle && (
+              );
+            })}
+            <label className="relative h-7 w-7 cursor-pointer rounded-full has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus-ring" title={t.share.customColor}>
               <input
-                type="text"
-                value={customTitle}
-                onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder={asset.title}
-                className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors"
-                aria-label="Custom title"
+                type="color"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                className="sr-only"
+                aria-label={t.share.customColor}
               />
-            )}
+              <span
+                aria-hidden="true"
+                className="block h-7 w-7 rounded-full border-2 border-dashed border-border-hover transition-colors hover:border-fg-muted"
+                style={{ background: 'conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #3b82f6, #a855f7, #f43f5e)' }}
+              />
+            </label>
           </div>
+        </fieldset>
 
-          {/* Playback options */}
-          <div>
-            <label className="text-xs text-zinc-500 mb-2 block">{t.share.options}</label>
-            <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
-              {([
-                [t.share.autoplay, autoplay, setAutoplay],
-                [t.share.muted, mutedOpt, setMutedOpt],
-                [t.share.loop, loop, setLoop],
-                [t.share.captions, captions, setCaptions],
-              ] as Array<[string, boolean, (v: boolean) => void]>).map(([label, value, set]) => (
-                <label key={label} className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={value}
-                    onChange={(e) => set(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded border-zinc-600 bg-zinc-800"
-                    style={{ accentColor: color }}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {/* Embed code */}
-          <div>
-            <CopyField
-              label={t.share.embedCode}
-              value={iframeCode}
-              copied={copiedField === 'iframe'}
-              onCopy={() => handleCopy(iframeCode, 'iframe')}
+        {/* Title overlay */}
+        <div className="space-y-2">
+          <Switch
+            label={t.share.showTitleOverlay}
+            checked={showTitle}
+            onCheckedChange={setShowTitle}
+            size="sm"
+          />
+          {showTitle && (
+            <Input
+              value={customTitle}
+              onChange={(e) => setCustomTitle(e.target.value)}
+              placeholder={asset.title}
+              aria-label={t.share.customTitle}
+              inputSize="sm"
             />
-            <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">{t.share.embedParamsHint}</p>
-          </div>
-
-          {/* Developer section — collapsible */}
-          <div>
-            <button
-              onClick={() => setDevOpen(!devOpen)}
-              className="flex items-center gap-2 text-xs font-medium text-zinc-500 hover:text-zinc-300 transition-colors"
-            >
-              <svg
-                width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                className={`transition-transform ${devOpen ? 'rotate-90' : ''}`}
-              >
-                <polyline points="9 18 15 12 9 6" />
-              </svg>
-              {t.share.developer}
-            </button>
-            {devOpen && (
-              <div className="mt-3 space-y-4 pl-5 border-l border-zinc-800">
-                <CopyField
-                  label={t.share.directEmbedUrl}
-                  value={embedUrl}
-                  copied={copiedField === 'embed'}
-                  onCopy={() => handleCopy(embedUrl, 'embed')}
-                />
-                {manifest && (
-                  <CopyField
-                    label={t.share.hlsManifest}
-                    value={manifest}
-                    copied={copiedField === 'hls'}
-                    onCopy={() => handleCopy(manifest, 'hls')}
-                  />
-                )}
-              </div>
-            )}
-          </div>
+          )}
         </div>
-      </div>
-    </div>
+
+        {/* Playback options */}
+        <fieldset>
+          <legend className="mb-2 text-xs font-semibold text-fg-subtle">{t.share.options}</legend>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            {([
+              [t.share.autoplay, autoplay, setAutoplay],
+              [t.share.muted, mutedOpt, setMutedOpt],
+              [t.share.loop, loop, setLoop],
+              [t.share.captions, captions, setCaptions],
+            ] as Array<[string, boolean, (v: boolean) => void]>).map(([label, value, set]) => (
+              <Checkbox key={label} label={label} checked={value} onChange={(e) => set(e.target.checked)} />
+            ))}
+          </div>
+        </fieldset>
+
+        {/* Embed code */}
+        <div>
+          <CopyField label={t.share.embedCode} value={iframeCode} />
+          <p className="mt-2 text-[11px] leading-relaxed text-fg-subtle">{t.share.embedParamsHint}</p>
+        </div>
+
+        {/* Developer section, collapsible */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setDevOpen(!devOpen)}
+            aria-expanded={devOpen}
+            aria-controls={devId}
+            className="flex items-center gap-2 rounded-sm text-xs font-semibold text-fg-subtle transition-colors hover:text-fg-secondary"
+          >
+            <IconChevronRight size={14} className={`transition-transform motion-reduce:transition-none ${devOpen ? 'rotate-90' : ''}`} />
+            {t.share.developer}
+          </button>
+          {devOpen && (
+            <div id={devId} className="mt-3 space-y-4 border-l border-border pl-5">
+              <CopyField label={t.share.directEmbedUrl} value={embedUrl} />
+              {manifest && <CopyField label={t.share.hlsManifest} value={manifest} />}
+            </div>
+          )}
+        </div>
+      </ModalBody>
+    </Modal>
   );
 }

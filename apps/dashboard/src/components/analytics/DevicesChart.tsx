@@ -1,13 +1,12 @@
-import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 
 const ORDER = ['desktop', 'mobile', 'tablet', 'unknown'] as const;
 
 /** Views per device type (desktop / mobile / tablet), as horizontal bars. */
 export function DevicesChart({ data }: { data: Record<string, number> }) {
-  const { settings } = useSettings();
-  const { t } = useT();
-  const color = settings.primaryColor;
+  const { t, fmt } = useT();
+  // Follows the theme and the organization accent (src/theme.css).
+  const color = 'var(--hv-accent-text)';
 
   const labels: Record<string, string> = {
     desktop: t.analytics.deviceDesktop,
@@ -27,7 +26,7 @@ export function DevicesChart({ data }: { data: Record<string, number> }) {
 
   if (total === 0) {
     return (
-      <div className="h-40 flex items-center justify-center text-zinc-600 text-sm">
+      <div className="h-40 flex items-center justify-center text-fg-faint text-sm">
         {t.analytics.noDataYet}
       </div>
     );
@@ -40,12 +39,12 @@ export function DevicesChart({ data }: { data: Record<string, number> }) {
         return (
           <div key={key} className="text-xs">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-zinc-400">{labels[key] ?? key}</span>
-              <span className="text-zinc-500 tabular-nums">
-                {value.toLocaleString()} · {pctValue}%
+              <span className="text-fg-muted">{labels[key] ?? key}</span>
+              <span className="text-fg-subtle tabular-nums">
+                {fmt.integer(value)} · {pctValue}%
               </span>
             </div>
-            <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+            <div className="h-1.5 rounded-full bg-surface-raised overflow-hidden">
               <div
                 className="h-full rounded-full transition-[width] duration-300"
                 style={{ width: `${pctValue}%`, backgroundColor: color }}

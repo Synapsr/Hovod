@@ -78,30 +78,30 @@ export function BillingSuccessPage() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4 py-10">
+    <div className="min-h-screen bg-background flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm text-center">
         <AuthLogo />
-        <div className="bg-zinc-900/60 border border-zinc-800/60 rounded-2xl p-6">
+        <div className="bg-surface/60 border border-border/60 rounded-2xl p-6">
           {!cloud && !configLoading ? (
-            <p className="text-sm text-zinc-400">{t.billing.notAvailable}</p>
+            <p className="text-sm text-fg-muted">{t.billing.notAvailable}</p>
           ) : timedOut ? (
             <div data-testid="billing-success-slow">
-              <h1 className="text-base font-semibold text-zinc-50 mb-1">{t.billing.slowTitle}</h1>
-              <p className="text-sm text-zinc-500">{t.billing.slowBody}</p>
-              {error && <p className="text-xs text-red-400 mt-3">{error}</p>}
+              <h1 className="text-base font-semibold text-fg mb-1">{t.billing.slowTitle}</h1>
+              <p className="text-sm text-fg-subtle">{t.billing.slowBody}</p>
+              {error && <p className="text-xs text-danger mt-3">{error}</p>}
               <button
                 type="button"
                 onClick={retry}
-                className="mt-5 h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors"
+                className="mt-5 h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
               >
                 {t.billing.refresh}
               </button>
             </div>
           ) : (
             <div data-testid="billing-success-pending" aria-busy="true">
-              <div className="w-6 h-6 mx-auto mb-4 rounded-full border-2 border-zinc-700 border-t-accent-500 animate-spin" />
-              <h1 className="text-base font-semibold text-zinc-50 mb-1">{t.billing.successTitle}</h1>
-              <p className="text-sm text-zinc-500">{t.billing.successBody}</p>
+              <div className="w-6 h-6 mx-auto mb-4 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
+              <h1 className="text-base font-semibold text-fg mb-1">{t.billing.successTitle}</h1>
+              <p className="text-sm text-fg-subtle">{t.billing.successBody}</p>
             </div>
           )}
         </div>

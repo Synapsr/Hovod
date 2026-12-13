@@ -8,7 +8,6 @@ import {
   CartesianGrid,
 } from 'recharts';
 import type { AnalyticsHourly } from '../../lib/types.js';
-import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 
 // Fill missing hours with 0
@@ -22,14 +21,14 @@ function fillHours(data: AnalyticsHourly[]): AnalyticsHourly[] {
 
 /** Views per UTC hour of the day (the API always returns the 24 buckets). */
 export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
-  const { settings } = useSettings();
-  const { t } = useT();
-  const color = settings.primaryColor;
+  const { t, fmt } = useT();
+  // Follows the theme and the organization accent (src/theme.css).
+  const color = 'var(--hv-accent-text)';
   const filled = fillHours(data);
 
   if (data.length === 0 || data.every((d) => d.views === 0)) {
     return (
-      <div className="h-40 flex items-center justify-center text-zinc-600 text-sm">
+      <div className="h-40 flex items-center justify-center text-fg-faint text-sm">
         {t.analytics.noDataYet}
       </div>
     );
@@ -41,12 +40,12 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
         <BarChart data={filled} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
           <CartesianGrid
             strokeDasharray="3 3"
-            stroke="#27272a"
+            stroke="var(--hv-border)"
             vertical={false}
           />
           <XAxis
             dataKey="hour"
-            stroke="#52525b"
+            stroke="var(--hv-fg-faint)"
             fontSize={10}
             tickLine={false}
             axisLine={false}
@@ -54,7 +53,7 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
             interval={2}
           />
           <YAxis
-            stroke="#52525b"
+            stroke="var(--hv-fg-faint)"
             fontSize={10}
             tickLine={false}
             axisLine={false}
@@ -62,14 +61,14 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: '#18181b',
-              border: '1px solid #3f3f46',
+              backgroundColor: 'var(--hv-surface)',
+              border: '1px solid var(--hv-border-strong)',
               borderRadius: '8px',
               fontSize: '12px',
-              color: '#fafafa',
+              color: 'var(--hv-fg)',
             }}
             labelFormatter={(label: unknown) => `${label}:00 – ${label}:59 UTC`}
-            formatter={(value: unknown) => [Number(value).toLocaleString(), t.analytics.totalViews]}
+            formatter={(value: unknown) => [fmt.integer(Number(value)), t.analytics.totalViews]}
           />
           <Bar
             dataKey="views"

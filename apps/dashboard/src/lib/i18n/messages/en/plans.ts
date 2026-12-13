@@ -1,0 +1,18 @@
+export default {
+  pro: 'Pro',
+  business: 'Business',
+  perMonth: '/month',
+  exclTax: 'excl. tax',
+  featureEncoding: '{n} encoding minutes per month',
+  featureAi: '{n} AI minutes per month (transcripts, subtitles, chapters)',
+  featureStorage: '{n} GB of storage',
+  featureMembers: '{n} team members',
+  featureApiKeys: '{n} API keys',
+  featureViews: 'Unlimited views and bandwidth',
+  featureStreaming: 'Adaptive HLS streaming up to 1080p, player and public pages',
+  featurePriority: 'Priority support',
+  mostPopular: 'Most popular',
+  selectPlan: 'Select',
+  choosePlan: 'Choose a plan',
+  selected: 'Selected',
+};

@@ -22,13 +22,13 @@ export function QualityDonut({ data }: Props) {
     .map(([key, value]) => ({
       name: `${key}p`,
       value,
-      color: QUALITY_COLORS[key] || '#71717a',
+      color: QUALITY_COLORS[key] || 'var(--hv-fg-subtle)',
     }))
     .sort((a, b) => parseInt(a.name) - parseInt(b.name));
 
   if (entries.length === 0) {
     return (
-      <div className="h-40 flex items-center justify-center text-zinc-600 text-sm">
+      <div className="h-40 flex items-center justify-center text-fg-faint text-sm">
         {t.analytics.noDataYet}
       </div>
     );
@@ -57,11 +57,11 @@ export function QualityDonut({ data }: Props) {
             </Pie>
             <Tooltip
               contentStyle={{
-                backgroundColor: '#18181b',
-                border: '1px solid #3f3f46',
+                backgroundColor: 'var(--hv-surface)',
+                border: '1px solid var(--hv-border-strong)',
                 borderRadius: '8px',
                 fontSize: '12px',
-                color: '#fafafa',
+                color: 'var(--hv-fg)',
               }}
               formatter={(value: unknown) => [
                 `${Math.round((Number(value) / total) * 100)}%`,
@@ -78,8 +78,8 @@ export function QualityDonut({ data }: Props) {
               className="w-2.5 h-2.5 rounded-full"
               style={{ backgroundColor: entry.color }}
             />
-            <span className="text-zinc-400">{entry.name}</span>
-            <span className="text-zinc-500">
+            <span className="text-fg-muted">{entry.name}</span>
+            <span className="text-fg-subtle">
               {Math.round((entry.value / total) * 100)}%
             </span>
           </div>

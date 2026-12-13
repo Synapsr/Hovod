@@ -6,9 +6,10 @@ import { useBillingPortal, useCheckout, formatDate, limitMessage } from '../lib/
 import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
-import { Modal } from './Modal.js';
+import { Modal } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
 import type { Entitlement, MeData, PlanId } from '../lib/types.js';
+import { useAccountLocale } from '../lib/account-locale.js';
 
 /** Where a would-be cloud customer is pointed when they'd rather self-host. */
 export const SELF_HOST_README_URL = 'https://github.com/Synapsr/Hovod#readme';
@@ -55,7 +56,7 @@ export function useSubscription() {
 
 function FullScreen({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-50 px-4 py-12 flex items-start sm:items-center justify-center">
+    <div className="min-h-screen bg-background text-fg px-4 py-12 flex items-start sm:items-center justify-center">
       <div className="w-full max-w-2xl">{children}</div>
     </div>
   );
@@ -63,8 +64,8 @@ function FullScreen({ children }: { children: React.ReactNode }) {
 
 function Spinner() {
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center" aria-busy="true">
-      <div className="w-6 h-6 rounded-full border-2 border-zinc-700 border-t-accent-500 animate-spin" />
+    <div className="min-h-screen bg-background flex items-center justify-center" aria-busy="true">
+      <div className="w-6 h-6 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
     </div>
   );
 }
@@ -90,11 +91,11 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-zinc-50">{title ?? t.billing.paywallTitle}</h1>
-      <p className="text-sm text-zinc-400 mt-1.5">{body ?? t.billing.paywallBody}</p>
+      <h1 className="text-xl font-semibold text-fg">{title ?? t.billing.paywallTitle}</h1>
+      <p className="text-sm text-fg-muted mt-1.5">{body ?? t.billing.paywallBody}</p>
 
       {error && (
-        <p className="mt-4 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2" role="alert">
+        <p className="mt-4 text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2" role="alert">
           {error}
         </p>
       )}
@@ -110,13 +111,13 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
         />
       </div>
 
-      <div className="mt-6 rounded-xl border border-zinc-800/60 bg-zinc-900/40 px-4 py-3">
-        <p className="text-xs text-zinc-500">{t.billing.paywallSelfHost}</p>
+      <div className="mt-6 rounded-xl border border-border/60 bg-surface/40 px-4 py-3">
+        <p className="text-xs text-fg-subtle">{t.billing.paywallSelfHost}</p>
         <a
           href={SELF_HOST_README_URL}
           target="_blank"
           rel="noreferrer noopener"
-          className="text-xs font-medium text-accent-400 hover:text-accent-500 transition-colors"
+          className="text-xs font-medium text-accent-text hover:text-accent-hover transition-colors"
         >
           {t.billing.paywallSelfHostLink} →
         </a>
@@ -152,8 +153,8 @@ export function SubscriptionBanner() {
       data-testid="subscription-banner"
       className={`sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-xs border-b ${
         isGrace
-          ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
-          : 'bg-red-500/10 border-red-500/20 text-red-300'
+          ? 'bg-warning-subtle border-warning-border text-warning-emphasis'
+          : 'bg-danger-subtle border-danger-border text-danger-emphasis'
       }`}
     >
       <span className="flex-1 min-w-0">{error || message}</span>
@@ -161,7 +162,7 @@ export function SubscriptionBanner() {
         type="button"
         onClick={() => { setError(''); portal.mutate(); }}
         disabled={portal.isPending}
-        className="shrink-0 h-7 px-3 font-medium rounded-lg bg-zinc-900/60 border border-white/10 text-zinc-100 hover:bg-zinc-900 transition-colors disabled:opacity-50"
+        className="shrink-0 h-7 px-3 font-medium rounded-lg bg-surface/60 border border-fg/10 text-fg hover:bg-surface transition-colors disabled:opacity-50"
       >
         {portal.isPending ? t.billing.opening : t.billing.manageBilling}
       </button>
@@ -178,24 +179,24 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
   return (
     <Modal title={t.billing.blockedTitle} onClose={onClose} align="center" size="sm" showHeader={false}>
       <div className="p-6" data-testid="subscription-blocked-modal">
-        <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-amber-400">
+        <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-warning-subtle border border-warning-border flex items-center justify-center">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-warning">
             <rect x="1" y="4" width="22" height="16" rx="2" />
             <line x1="1" y1="10" x2="23" y2="10" />
           </svg>
         </div>
-        <h2 className="text-base font-semibold text-zinc-100 text-center mb-1">{t.billing.blockedTitle}</h2>
-        <p className="text-xs text-zinc-500 text-center mb-5">
+        <h2 className="text-base font-semibold text-fg text-center mb-1">{t.billing.blockedTitle}</h2>
+        <p className="text-xs text-fg-subtle text-center mb-5">
           {detail.error || limitMessage(detail.code, t)}
         </p>
         {error && (
-          <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 mb-4" role="alert">{error}</p>
+          <p className="text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2 mb-4" role="alert">{error}</p>
         )}
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 text-sm font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+            className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
           >
             {t.common.close}
           </button>
@@ -203,7 +204,7 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
             type="button"
             onClick={() => { setError(''); portal.mutate(); }}
             disabled={portal.isPending}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50"
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50"
           >
             {portal.isPending ? t.billing.opening : t.billing.manageBilling}
           </button>
@@ -223,6 +224,7 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
  */
 export function SubscriptionGate() {
   const { data: me, isLoading, isError, refetch } = useMe();
+  useAccountLocale(me?.user);
   const [blocked, setBlocked] = useState<SubscriptionRequiredDetail | null>(null);
 
   // Any 402 from `api()` lands here, wherever it was triggered from.

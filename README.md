@@ -37,7 +37,7 @@ Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Uplo
 | Limits | **None.** No plan, no quota, no metering, no phone-home | Per-plan encoding / AI / storage quotas |
 | Infrastructure | Yours: one container + an S3 bucket | Managed: API, workers, database, CDN, backups |
 | Code | This repository, MIT licensed | **The same code**, run with `HOVOD_CLOUD=true` |
-| Support | GitHub issues & discussions | Email support, SLA on Business |
+| Support | GitHub issues | Email support, SLA on Business |
 
 The cloud is the identical open-source build with billing switched on: nothing here is crippled to sell it, and there is no "open core" edition. See **[docs/self-host-vs-cloud.md](docs/self-host-vs-cloud.md)** for the honest, feature-by-feature comparison — and [docs/cloud.md](docs/cloud.md) if you want to run a paid Hovod service yourself.
 
@@ -123,7 +123,7 @@ Point Hovod at any Whisper-compatible endpoint and any OpenAI-compatible LLM —
 | **API keys** | Per-org keys with `read` / `read+write` scopes and optional expiry; revoked automatically when their creator leaves |
 | **REST API** | Paginated listing, presigned and multipart uploads, URL import, playback, analytics, webhooks |
 | **Branding** | Organization logo, primary colour and theme, applied to the player and the public pages |
-| **i18n** | Dashboard in English, French, German and Spanish |
+| **i18n** | Dashboard, sign-in and watch pages in 25 languages (English, French, German and Spanish complete; the others in progress, English fallback) |
 
 ---
 
@@ -165,15 +165,17 @@ See [`docker-compose.prod.yml`](docker-compose.prod.yml) and [DOCKER.md → Mode
 
 ### 4. Docker Compose (development only)
 
-MySQL, Redis and MinIO as separate containers plus the image built from source. Default credentials, ports bound to `127.0.0.1` — **not for production**.
+For local development, install Docker Compose and Node.js 20+. This builds Hovod from source and runs MySQL, Redis and RustFS alongside it. Every published port binds to `127.0.0.1`.
 
 ```bash
 git clone https://github.com/Synapsr/Hovod.git && cd Hovod
-cp .env.example .env
+node scripts/dev-env.mjs
 docker compose up -d --build
 ```
 
-Dashboard + API: **http://localhost:3002** | MinIO console: http://localhost:9001
+Open **http://localhost:3002**. The generator creates `.env` once with fresh JWT, database and storage credentials. The API and worker wait for `storage-init` to configure the bucket. Only `playback/*` and `settings/*` allow anonymous reads.
+
+Upgrading an existing stack? [Keep your database credentials, migrate MinIO objects and rotate any example JWT secret](DOCKER.md#upgrading-a-local-stack).
 
 ### One-click platforms
 
@@ -215,6 +217,8 @@ Details: [DOCKER.md → Backups](DOCKER.md#backups) and [→ Upgrading](DOCKER.m
 ## API at a glance
 
 Full reference: **[docs/api-reference.md](docs/api-reference.md)**.
+
+[Export your organization’s video library](docs/export.md) from Cloud or self-hosted Hovod with a read-only API key.
 
 ```bash
 # Authenticate once (or use an org API key: -H "X-Api-Key: mk_live_…")
@@ -381,17 +385,7 @@ S3_PUBLIC_BASE_URL=https://f004.backblazeb2.com/file/hovod
 S3_FORCE_PATH_STYLE=true
 ```
 
-**MinIO (self-hosted)**
-```env
-S3_ENDPOINT=http://minio:9000
-S3_REGION=us-east-1
-S3_BUCKET=hovod-vod
-S3_ACCESS_KEY_ID=minioadmin
-S3_SECRET_ACCESS_KEY=minioadmin
-S3_PUBLIC_BASE_URL=http://localhost:9000/hovod-vod
-S3_PUBLIC_ENDPOINT=http://localhost:9000
-S3_FORCE_PATH_STYLE=true
-```
+**Local RustFS** — [the development stack](#4-docker-compose-development-only) generates credentials and configures the bucket. Containers use `http://rustfs:9000`. Browser uploads and playback use `http://localhost:9000`.
 
 </details>
 
@@ -435,16 +429,19 @@ hovod/
 
 ```bash
 git clone https://github.com/Synapsr/Hovod.git && cd Hovod
-npm install
-cp .env.example .env
+npm ci
+node scripts/dev-env.mjs
+docker compose up -d --build mysql redis rustfs storage-init
+docker compose wait storage-init
+npm run build -w @hovod/db
+```
 
-# Infrastructure only (MySQL, Redis, MinIO)
-docker compose up -d mysql redis minio minio-init
+For host development with RustFS, keep `S3_PUBLIC_ACL=false` in the generated `.env`. Run each command below in its own terminal from the repository root.
 
-npm run build -w @hovod/db        # shared package first — api and worker depend on it
-npm run dev -w @hovod/api         # API on :3000
-npm run dev -w @hovod/worker      # Worker
-npm run dev -w @hovod/dashboard   # Dashboard on :3001
+```bash
+DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/api
+DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/worker
+npm run dev -w @hovod/dashboard -- --port 3001 --strictPort
 ```
 
 <details>
@@ -461,7 +458,7 @@ node scripts/check-env-docs.mjs   # Every env var in env.ts is documented
 
 </details>
 
-Requirements: Node.js ≥ 20 and FFmpeg (for the worker). More in [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md).
+Requirements: Node.js ≥ 22.23.4 and FFmpeg (for the worker). More in [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md).
 
 ---
 
@@ -474,37 +471,41 @@ Hovod can run **entirely on your infrastructure** with zero external API calls. 
 <details>
 <summary><b>Full sovereign stack with Docker Compose</b></summary>
 
+This example requires a source checkout. Set `HOVOD_PORT` and `S3_PORT` to unused host ports if needed. Save this file in the repository root and run `node scripts/dev-env.mjs` once for a fresh checkout. This local example builds the current Hovod image, including the bucket initializer. It keeps the database, Redis, model servers and storage console off the host network. Hovod generates its own persistent JWT and database secrets in `hovod-data`.
+
 ```yaml
 # docker-compose.sovereign.yml
-services:
+x-storage: &storage
+  S3_REGION: us-east-1
+  S3_BUCKET: hovod-vod
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Run node scripts/dev-env.mjs}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Run node scripts/dev-env.mjs}
 
-  # ── Video platform (API + worker + dashboard + DB + Redis) ──
+services:
   hovod:
-    image: synapsr/hovod
+    build: .
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${HOVOD_PORT:-3000}:3000"
     volumes:
       - hovod-data:/data
     environment:
-      # S3 → local MinIO
-      - S3_ENDPOINT=http://minio:9000
-      - S3_REGION=us-east-1
-      - S3_BUCKET=hovod-vod
-      - S3_ACCESS_KEY_ID=minioadmin
-      - S3_SECRET_ACCESS_KEY=minioadmin
-      - S3_PUBLIC_BASE_URL=http://localhost:9000/hovod-vod
-      - S3_PUBLIC_ENDPOINT=http://localhost:9000
-      - S3_FORCE_PATH_STYLE=true
-      # AI → local Whisper + Ollama
-      - WHISPER_API_URL=http://whisper:8000/v1/audio/transcriptions
-      - WHISPER_API_KEY=sk-local
-      - WHISPER_MODEL=Systran/faster-distil-whisper-large-v3
-      - LLM_PROVIDER=custom
-      - LLM_API_KEY=ollama
-      - LLM_MODEL=llama3.1
-      - LLM_API_URL=http://ollama:11434/v1
+      <<: *storage
+      APP_URL: http://localhost:${HOVOD_PORT:-3000}
+      CORS_ORIGIN: http://localhost:${HOVOD_PORT:-3000}
+      S3_ENDPOINT: http://rustfs:9000
+      S3_PUBLIC_BASE_URL: http://localhost:${S3_PORT:-9000}/hovod-vod
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-9000}
+      S3_FORCE_PATH_STYLE: "true"
+      S3_PUBLIC_ACL: "false"
+      WHISPER_API_URL: http://whisper:8000/v1/audio/transcriptions
+      WHISPER_API_KEY: sk-local
+      WHISPER_MODEL: Systran/faster-distil-whisper-large-v3
+      LLM_PROVIDER: custom
+      LLM_API_KEY: ollama
+      LLM_MODEL: llama3.1
+      LLM_API_URL: http://ollama:11434/v1
     depends_on:
-      minio-init:
+      storage-init:
         condition: service_completed_successfully
       whisper:
         condition: service_started
@@ -512,38 +513,32 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # ── S3 storage (MinIO) ─────────────────────────────────────
-  minio:
-    image: minio/minio
-    command: server /data --console-address ":9001"
+  rustfs:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     ports:
-      - "9000:9000"
-      - "9001:9001"    # MinIO console
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
     volumes:
-      - minio-data:/data
+      - rustfs-data:/data
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY}
+      RUSTFS_CONSOLE_ENABLE: "false"
     restart: unless-stopped
 
-  minio-init:
-    image: minio/mc
-    entrypoint: >
-      sh -c "
-        mc alias set local http://minio:9000 minioadmin minioadmin &&
-        mc mb --ignore-existing local/hovod-vod &&
-        mc anonymous set download local/hovod-vod
-      "
+  # Anonymous GetObject only under playback/* and settings/*.
+  storage-init:
+    build: .
+    entrypoint: ["node", "apps/api/dist/init-dev-storage.js"]
+    healthcheck:
+      disable: true
+    environment: *storage
     depends_on:
-      minio:
-        condition: service_started
+      - rustfs
 
   # ── Local Whisper (speech-to-text) ─────────────────────────
   whisper:
     image: fedirz/faster-whisper-server:latest-cpu
     # For GPU: image: fedirz/faster-whisper-server:latest-cuda
-    ports:
-      - "8000:8000"
     volumes:
       - whisper-models:/root/.cache/huggingface
     # Uncomment for NVIDIA GPU acceleration:
@@ -559,8 +554,6 @@ services:
   # ── Local LLM (chapter generation) ─────────────────────────
   ollama:
     image: ollama/ollama
-    ports:
-      - "11434:11434"
     volumes:
       - ollama-models:/root/.ollama
     restart: unless-stopped
@@ -581,13 +574,13 @@ services:
 
 volumes:
   hovod-data:
-  minio-data:
+  rustfs-data:
   whisper-models:
   ollama-models:
 ```
 
 ```bash
-docker compose -f docker-compose.sovereign.yml up -d
+docker compose -p hovod-sovereign -f docker-compose.sovereign.yml up -d --build
 ```
 
 Open **http://localhost:3000** — upload a video and watch it get transcoded, transcribed, subtitled and chaptered without a single byte leaving your network.
@@ -619,7 +612,7 @@ v1.0 ships what is in this README and nothing more — the list below is what we
 | **Yearly billing** (cloud) — two months free | v1.1 |
 | **AV1 rendition** (SVT-AV1) as an optional top rung | later |
 
-Playback ids are 16 random characters, so a video is unlisted-by-default today, but it is not access-controlled. Want to shape what comes next? [Open a discussion](https://github.com/Synapsr/Hovod/discussions).
+Playback ids are 16 random characters, so a video is unlisted-by-default today, but it is not access-controlled. Want to shape what comes next? [Open an issue](https://github.com/Synapsr/Hovod/issues).
 
 ---
 
@@ -628,7 +621,7 @@ Playback ids are 16 random characters, so a video is unlisted-by-default today, 
 Contributions are welcome — see **[CONTRIBUTING.md](CONTRIBUTING.md)** for the workflow, the coding conventions and how to add a database migration.
 
 - **Report bugs** — [open an issue](https://github.com/Synapsr/Hovod/issues)
-- **Suggest features** — start a [discussion](https://github.com/Synapsr/Hovod/discussions)
+- **Suggest features** — [open an issue](https://github.com/Synapsr/Hovod/issues)
 - **Improve docs** — the `docs/` folder is as reviewable as the code
 
 ```bash
@@ -659,6 +652,6 @@ Security issues: please follow [SECURITY.md](SECURITY.md) rather than opening a 
 
 Built with FFmpeg, Fastify, and open-source spirit by [Synapsr](https://github.com/synapsr)
 
-[Report Bug](https://github.com/Synapsr/Hovod/issues) &bull; [Request Feature](https://github.com/Synapsr/Hovod/discussions) &bull; [Docker Guide](DOCKER.md) &bull; [Hovod Cloud](https://hovod.dev/#pricing)
+[Report Bug](https://github.com/Synapsr/Hovod/issues) &bull; [Request Feature](https://github.com/Synapsr/Hovod/issues) &bull; [Docker Guide](DOCKER.md) &bull; [Hovod Cloud](https://hovod.dev/#pricing)
 
 </div>

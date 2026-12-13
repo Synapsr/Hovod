@@ -27,6 +27,11 @@ export default tseslint.config(
     },
   },
   {
+    // Classic script loaded before the first paint (see vite.config.ts).
+    files: ['src/theme-init.js'],
+    languageOptions: { sourceType: 'script', globals: globals.browser },
+  },
+  {
     // Player and the analytics charts still lean on `recharts`/`hls.js` untyped
     // callbacks. They belong to other work packages, so their remaining
     // violations are reported as warnings until those are cleaned up —

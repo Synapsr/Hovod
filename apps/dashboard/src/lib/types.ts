@@ -5,6 +5,10 @@ export interface Asset {
   status: string;
   playbackId: string;
   sourceType: string;
+  /** Storage key of the uploaded original, once the upload completed. */
+  sourceKey?: string | null;
+  /** Original address of an imported video. */
+  sourceUrl?: string | null;
   createdAt: string;
   durationSec: number | null;
   errorMessage: string | null;
@@ -187,6 +191,8 @@ export interface MeUser {
   id: string;
   email: string;
   name: string;
+  /** Interface language saved on the account (`null` until the user picks one). */
+  locale: string | null;
 }
 
 export interface MeOrg {

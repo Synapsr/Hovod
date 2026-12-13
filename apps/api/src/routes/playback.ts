@@ -8,7 +8,7 @@ import { env } from '../env.js';
 import { s3PublicClient } from '../s3.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { findAssetOrFail, getPlaybackUrls, getThumbnailUrl } from '../services/asset.js';
-import { verifyJwt } from '../services/cloud.js';
+import { verifySession } from '../middleware/auth.js';
 
 export async function playbackRoutes(app: FastifyInstance) {
   /* Get playback info for an asset */
@@ -35,16 +35,17 @@ export async function playbackRoutes(app: FastifyInstance) {
 
     const playbackUrls = getPlaybackUrls(asset.id, asset.playbackId);
 
-    // Determine if the viewer can edit this asset (requires valid JWT for the same org)
+    // Determine if the viewer can edit this asset: a session that still passes
+    // the auth checks (token_version, membership) for the owning org.
     let canEdit = false;
     const bearer = request.headers.authorization?.startsWith('Bearer ')
       ? request.headers.authorization.slice(7)
       : undefined;
     if (bearer) {
       try {
-        const payload = verifyJwt(bearer, env.JWT_SECRET);
-        canEdit = asset.orgId === payload.org;
-      } catch { /* invalid token — read-only */ }
+        const session = await verifySession(bearer);
+        canEdit = asset.orgId === session.orgId;
+      } catch { /* invalid, stale or revoked token — read-only */ }
     }
 
     // Attach AI data if available

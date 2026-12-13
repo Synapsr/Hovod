@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
@@ -7,24 +7,26 @@ import { Readable } from 'node:stream';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
 import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import {
-  assets, organizations, settings, aiJobs, usageMonthly, createDb, jobs, renditions,
+  assets, organizations, settings, aiJobs, usageMonthly, createDb, unwrapDbError, jobs, renditions,
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
-  PLAN_LIMITS, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
+  PLAN_LIMITS, deliverWebhook, type WebhookEvent, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
   usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
 } from '@hovod/db';
+import { initialArchiveMetadata, retryArchives } from './archive.js';
+import { localUploadPath } from './source-path.js';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
 import { detectHardware } from './hardware.js';
 import { ensureFreeSpace, sweepStaleJobDirs, JOB_DIR_PREFIX } from './scratch.js';
-import { s3, uploadDirectory, publicAcl } from './s3.js';
+import { s3, uploadDirectory, uploadFiles, publicAcl } from './s3.js';
 import { generateThumbnails } from './thumbnails.js';
 import {
   filterLadder,
@@ -59,7 +61,7 @@ const jobDataSchema = z.object({
 });
 
 function sanitizeErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : 'Unknown worker error';
+  const raw = error instanceof Error ? unwrapDbError(error).message : 'Unknown worker error';
   return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_MESSAGE_LENGTH) || 'Unknown worker error';
 }
 
@@ -130,7 +132,7 @@ async function recordUsage(orgId: string | null, delta: { encodingSec?: number; 
         },
       });
   } catch (err) {
-    console.warn(`[worker] Could not record usage for org ${orgId}: ${(err as Error).message}`);
+    console.warn(`[worker] Could not record usage for org ${orgId}: ${sanitizeErrorMessage(err)}`);
   }
 }
 
@@ -179,7 +181,7 @@ async function writeStorageBytes(assetId: string, bytes: number): Promise<void> 
   try {
     await db.update(assets).set({ storageBytes: Math.max(0, Math.round(bytes)) }).where(eq(assets.id, assetId));
   } catch (err) {
-    console.warn(`[worker] Could not write storage_bytes for asset ${assetId}: ${(err as Error).message}`);
+    console.warn(`[worker] Could not write storage_bytes for asset ${assetId}: ${sanitizeErrorMessage(err)}`);
   }
 }
 
@@ -197,33 +199,12 @@ async function resolveWebhookUrls(orgId: string | null): Promise<string[]> {
   return urls;
 }
 
-async function fireWebhook(event: string, data: Record<string, unknown>, orgId?: string | null): Promise<void> {
+async function fireWebhook(event: WebhookEvent, data: Record<string, unknown>, orgId?: string | null): Promise<void> {
   const urls = await resolveWebhookUrls(orgId ?? null);
   if (urls.length === 0) return;
 
   const payload = JSON.stringify({ type: event, data, timestamp: new Date().toISOString() });
-
-  await Promise.allSettled(urls.map(async (url) => {
-    // Same check as the API: a stored org URL may predate the guard, or its DNS
-    // record may since point at a private address.
-    try {
-      await assertPublicHttpUrl(url, { requireHttps: true });
-    } catch (err) {
-      console.warn(`[worker] Refusing to deliver webhook ${event} to ${url}: ${(err as Error).message}`);
-      return;
-    }
-    try {
-      await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err) {
-      console.warn(`[worker] Webhook ${event} to ${url} failed: ${(err as Error).message}`);
-    }
-  }));
+  await Promise.all(urls.map((url) => deliverWebhook(url, event, payload)));
 }
 
 /* ─── Terminal-state helpers ──────────────────────────────── */
@@ -244,7 +225,7 @@ async function markAssetFailed(assetId: string, jobId: string | null, message: s
       .set({ status: JOB_STATUS.FAILED, currentStep: null, errorMessage: message })
       .where(jobCondition);
   } catch (dbError) {
-    console.error(`[worker] Failed to write error state for asset ${assetId}: ${(dbError as Error).message}`);
+    console.error(`[worker] Failed to write error state for asset ${assetId}: ${sanitizeErrorMessage(dbError)}`);
   }
 }
 
@@ -256,7 +237,7 @@ async function markRetryPending(assetId: string, jobId: string, message: string,
       .set({ status: JOB_STATUS.QUEUED, currentStep: null, errorMessage: message, attempts: attempt })
       .where(and(eq(jobs.id, jobId), eq(jobs.assetId, assetId)));
   } catch (dbError) {
-    console.error(`[worker] Failed to write retry state for asset ${assetId}: ${(dbError as Error).message}`);
+    console.error(`[worker] Failed to write retry state for asset ${assetId}: ${sanitizeErrorMessage(dbError)}`);
   }
 }
 
@@ -346,8 +327,7 @@ async function reconcileInterruptedAiJobs(): Promise<void> {
 interface ResolvedSource {
   sourcePath: string;
   sizeBytes: number;
-  /** Directory on the shared upload volume to remove once processing succeeds */
-  cleanupSourceDir: string | null;
+  localUpload: boolean;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -414,15 +394,18 @@ async function fetchPublicUrl(rawUrl: string, signal: AbortSignal): Promise<Resp
 
 async function resolveSource(asset: typeof assets.$inferSelect, tmpDir: string): Promise<ResolvedSource> {
   /* Local shared volume → URL → S3 fallback */
-  const localSourcePath = path.join(env.UPLOAD_DIR, asset.id, 'input.mp4');
-  try {
-    const localStat = await stat(localSourcePath);
-    if (localStat.size === 0) throw new UnrecoverableError('Local source file is empty');
-    if (localStat.size > MAX_SOURCE_SIZE_BYTES) throw new UnrecoverableError('Source file exceeds size limit');
-    console.log(`[worker] Using local source (${(localStat.size / (1024 * 1024)).toFixed(1)} MB)`);
-    return { sourcePath: localSourcePath, sizeBytes: localStat.size, cleanupSourceDir: path.dirname(localSourcePath) };
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  // Reprocessing an unarchived original must prefer the local copy and restart archival on success.
+  const localSourcePath = localUploadPath(env.UPLOAD_DIR, asset.id, asset.sourceKey);
+  if (localSourcePath) {
+    try {
+      const localStat = await stat(localSourcePath);
+      if (localStat.size === 0) throw new UnrecoverableError('Local source file is empty');
+      if (localStat.size > MAX_SOURCE_SIZE_BYTES) throw new UnrecoverableError('Source file exceeds size limit');
+      console.log(`[worker] Using local source (${(localStat.size / (1024 * 1024)).toFixed(1)} MB)`);
+      return { sourcePath: localSourcePath, sizeBytes: localStat.size, localUpload: true };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
   }
 
   const sourcePath = path.join(tmpDir, 'source.mp4');
@@ -461,7 +444,7 @@ async function resolveSource(asset: typeof assets.$inferSelect, tmpDir: string):
   const fileStat = await stat(sourcePath);
   if (fileStat.size > MAX_SOURCE_SIZE_BYTES) throw new UnrecoverableError('Downloaded source file exceeds size limit');
   if (fileStat.size === 0) throw new Error('Downloaded source file is empty');
-  return { sourcePath, sizeBytes: fileStat.size, cleanupSourceDir: null };
+  return { sourcePath, sizeBytes: fileStat.size, localUpload: false };
 }
 
 function describeSource(probe: SourceProbe, toneMap: boolean): string {
@@ -477,7 +460,7 @@ function describeSource(probe: SourceProbe, toneMap: boolean): string {
   return parts.join(', ');
 }
 
-/* ─── Post-ready phase (AI, usage, webhooks, archival) ─── */
+/* ─── Post-ready phase (tracks, usage, webhooks) ─── */
 
 interface PostReadyContext {
   asset: typeof assets.$inferSelect;
@@ -485,7 +468,6 @@ interface PostReadyContext {
   sourcePath: string;
   tmpDir: string;
   probe: SourceProbe;
-  cleanupSourceDir: string | null;
   /** Source + playback output bytes already accounted for (AI outputs are added here). */
   storageBytes: number;
 }
@@ -494,7 +476,7 @@ interface PostReadyContext {
  * Everything that happens after the asset is READY. Nothing in here may flip
  * the asset back to error — every step is individually guarded.
  */
-async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cleanupSourceDir, storageBytes }: PostReadyContext): Promise<void> {
+async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, storageBytes }: PostReadyContext): Promise<void> {
   /* AI Processing — enrichment only */
   try {
     let meta: Record<string, unknown> = {};
@@ -529,15 +511,14 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
       } else {
         const aiJobId = nanoid(ID_LENGTH.AI_JOB);
         await db.insert(aiJobs).values({ id: aiJobId, assetId, status: AI_JOB_STATUS.QUEUED });
-        const ran = await processAi({
+        const tracks = await processAi({
           assetId, aiJobId, sourcePath, outputDir: tmpDir, durationSec: probe.duration,
           audioStreamIndex: probe.audioStreamIndex, db, aiOptions,
         });
-        if (ran) {
-          const aiDir = path.join(tmpDir, 'ai');
-          await uploadDirectory(aiDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/ai`);
+        if (tracks.length) {
+          const trackBytes = await uploadFiles(tmpDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`, tracks);
           console.log(`[worker] AI outputs uploaded for asset ${assetId}`);
-          await writeStorageBytes(assetId, storageBytes + await directorySize(aiDir));
+          await writeStorageBytes(assetId, storageBytes + trackBytes);
 
           // Transcription minutes count only when Whisper actually transcribed the source.
           const [aiJob] = await db.select({ transcriptionStatus: aiJobs.transcriptionStatus }).from(aiJobs).where(eq(aiJobs.id, aiJobId)).limit(1);
@@ -548,7 +529,7 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
       }
     }
   } catch (aiError) {
-    console.error('[worker] AI processing failed (non-fatal):', (aiError as Error).message);
+    console.error('[worker] AI processing failed (non-fatal):', sanitizeErrorMessage(aiError));
   }
 
   /* Fire webhook (fire-and-forget) */
@@ -557,26 +538,6 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
     playbackId: asset.playbackId,
     duration: Math.round(probe.duration),
   }, asset.orgId).catch(() => {});
-
-  /* Upload original source to S3 for download feature */
-  if (asset.sourceKey && cleanupSourceDir) {
-    try {
-      console.log('[worker] Uploading source to S3 for archival...');
-      await s3.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: asset.sourceKey,
-        Body: createReadStream(sourcePath),
-        ContentType: 'video/mp4',
-      }));
-    } catch (err) {
-      console.warn('[worker] Source upload to S3 failed (non-fatal):', (err as Error).message);
-    }
-  }
-
-  /* Clean up local source from shared volume */
-  if (cleanupSourceDir) {
-    try { await rm(cleanupSourceDir, { recursive: true, force: true }); } catch {}
-  }
 }
 
 /* ─── Transcode processor ─────────────────────────────────── */
@@ -611,12 +572,9 @@ async function processTranscodeJob(job: Job): Promise<void> {
   const outputDir = path.join(tmpDir, 'hls');
   await mkdir(outputDir, { recursive: true });
 
-  let cleanupSourceDir: string | null = null;
-
   try {
     const source = await resolveSource(asset, tmpDir);
     const sourcePath = source.sourcePath;
-    cleanupSourceDir = source.cleanupSourceDir;
 
     await ensureFreeSpace(workDir, source.sizeBytes * SCRATCH_MULTIPLIER, 'transcoding');
 
@@ -707,14 +665,20 @@ async function processTranscodeJob(job: Job): Promise<void> {
     const storageBytes = source.sizeBytes + await directorySize(outputDir);
 
     /* Mark as ready — the job is complete from here on */
-    await db.update(assets).set({ status: ASSET_STATUS.READY, durationSec: Math.round(probe.duration), storageBytes, errorMessage: null }).where(eq(assets.id, assetId));
+    await db.update(assets).set({
+      status: ASSET_STATUS.READY,
+      durationSec: Math.round(probe.duration),
+      storageBytes,
+      errorMessage: null,
+      metadata: initialArchiveMetadata(source.localUpload ? source.sizeBytes : null),
+    }).where(eq(assets.id, assetId));
     await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, errorMessage: null }).where(eq(jobs.id, jobId));
     console.log(`[worker] Asset ${assetId} is ready (${(storageBytes / (1024 * 1024)).toFixed(1)} MB stored)`);
 
     /* Monthly encoding usage — the probed duration, once per successful transcode */
     await recordUsage(asset.orgId, { encodingSec: probe.duration });
 
-    await runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cleanupSourceDir, storageBytes });
+    await runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, storageBytes });
 
     console.log(`[worker] Job ${jobId} completed successfully`);
   } catch (error) {
@@ -739,7 +703,14 @@ async function processTranscodeJob(job: Job): Promise<void> {
   }
 }
 
-const worker = new Worker(TRANSCODE_QUEUE, processTranscodeJob, {
+// BullMQ persists the thrown message and stack before emitting "failed".
+const worker = new Worker(TRANSCODE_QUEUE, async (job) => {
+  try {
+    await processTranscodeJob(job);
+  } catch (error) {
+    throw unwrapDbError(error);
+  }
+}, {
   connection: { url: env.REDIS_URL },
   concurrency: workerConfig.concurrency,
   // FFmpeg jobs are long: renew the lock less often and tolerate slow event loops
@@ -748,32 +719,43 @@ const worker = new Worker(TRANSCODE_QUEUE, processTranscodeJob, {
   autorun: false,
 });
 
+let archiving = false;
+function scheduleArchives() {
+  if (archiving || shuttingDown) return;
+  archiving = true;
+  retryArchives(db, s3, env.S3_BUCKET, env.UPLOAD_DIR, (id) => isJobLive(transcodeJobIdFor(id)))
+    .catch((err) => console.warn(`[worker] Archive sweep failed: ${err.message}`))
+    .finally(() => { archiving = false; });
+}
+
+worker.on('completed', scheduleArchives);
 worker.on('ready', () => {
   console.log('[worker] Worker ready, waiting for jobs...');
 });
 
 worker.on('failed', (job, err) => {
+  const message = sanitizeErrorMessage(err);
   if (!job) {
-    console.error(`[worker] A job failed without job data: ${err.message}`);
+    console.error(`[worker] A job failed without job data: ${message}`);
     return;
   }
   const parsed = jobDataSchema.safeParse(job.data);
   // Only write terminal state when BullMQ will not retry the job
   job.getState().then(async (state) => {
     if (state !== 'failed') {
-      console.warn(`[worker] Job ${job.id} failed, retry scheduled (${state}): ${err.message}`);
+      console.warn(`[worker] Job ${job.id} failed, retry scheduled (${state}): ${message}`);
       return;
     }
-    console.error(`[worker] Job ${job.id} failed permanently: ${err.message}`);
-    if (parsed.success) await markAssetFailed(parsed.data.assetId, parsed.data.jobId, sanitizeErrorMessage(err));
+    console.error(`[worker] Job ${job.id} failed permanently: ${message}`);
+    if (parsed.success) await markAssetFailed(parsed.data.assetId, parsed.data.jobId, message);
   }).catch((stateErr) => {
-    console.error(`[worker] Could not resolve state of failed job ${job.id}: ${(stateErr as Error).message}`);
+    console.error(`[worker] Could not resolve state of failed job ${job.id}: ${sanitizeErrorMessage(stateErr)}`);
   });
 });
 
 // BullMQ emits Redis connection errors here — without a listener they crash the process
 worker.on('error', (err) => {
-  console.error(`[worker] Worker error: ${err.message}`);
+  console.error(`[worker] Worker error: ${sanitizeErrorMessage(err)}`);
 });
 
 worker.on('stalled', (jobId) => {
@@ -818,11 +800,13 @@ async function shutdown(signal: string, exitCode = 0) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => {
+process.on('unhandledRejection', (error) => {
+  const reason = unwrapDbError(error);
   console.error('[worker] Unhandled promise rejection:', reason instanceof Error ? reason.stack ?? reason.message : reason);
   shutdown('unhandledRejection', 1);
 });
-process.on('uncaughtException', (err) => {
+process.on('uncaughtException', (error) => {
+  const err = unwrapDbError(error);
   console.error('[worker] Uncaught exception:', err.stack ?? err.message);
   shutdown('uncaughtException', 1);
 });
@@ -841,16 +825,19 @@ async function boot() {
   try {
     await reconcileInterruptedAssets();
   } catch (err) {
-    console.error(`[worker] Startup reconciliation failed: ${(err as Error).message}`);
+    console.error(`[worker] Startup reconciliation failed: ${sanitizeErrorMessage(err)}`);
   }
 
+  scheduleArchives();
+  setInterval(scheduleArchives, 60_000).unref();
+
   worker.run().catch((err) => {
-    console.error(`[worker] Worker loop crashed: ${(err as Error).message}`);
+    console.error(`[worker] Worker loop crashed: ${sanitizeErrorMessage(err)}`);
     shutdown('worker-crash', 1);
   });
 }
 
 boot().catch((err) => {
-  console.error(`[worker] Boot failed: ${(err as Error).message}`);
+  console.error(`[worker] Boot failed: ${sanitizeErrorMessage(err)}`);
   shutdown('boot-failure', 1);
 });

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, AssetAnalytics as AssetAnalyticsType } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { formatNumber, formatWatchTime } from '../lib/helpers.js';
 import { StatCard } from './analytics/StatCard.js';
 import { ViewsChart } from './analytics/ViewsChart.js';
 import { RetentionChart } from './analytics/RetentionChart.js';
@@ -80,9 +79,9 @@ export function PeriodSelector({
     ? 'px-2.5 py-1 text-[11px]'
     : 'px-3 py-1.5 text-xs';
   const wrap = size === 'sm'
-    ? 'bg-zinc-800/50'
-    : 'bg-zinc-900 border border-zinc-800';
-  const active = size === 'sm' ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-800 text-zinc-100';
+    ? 'bg-surface-raised/50'
+    : 'bg-surface border border-border';
+  const active = size === 'sm' ? 'bg-surface-hover text-fg' : 'bg-surface-raised text-fg';
   return (
     <div className={`flex items-center ${wrap} rounded-lg overflow-hidden`} role="tablist">
       {PERIODS.map((p) => (
@@ -92,7 +91,7 @@ export function PeriodSelector({
           aria-selected={value === p}
           onClick={() => onChange(p)}
           className={`${cls} font-medium transition-colors ${
-            value === p ? active : 'text-zinc-500 hover:text-zinc-300'
+            value === p ? active : 'text-fg-subtle hover:text-fg-secondary'
           }`}
         >
           {p === 'all' ? t.analytics.allTime : p}
@@ -103,7 +102,7 @@ export function PeriodSelector({
 }
 
 export function AssetAnalytics({ assetId }: { assetId: string }) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
 
   const { data, isPending, isError, refetch } = useQuery({
@@ -116,10 +115,10 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
   if (isPending) {
     return (
       <div className="mt-6">
-        <div className="h-8 w-32 bg-zinc-800 rounded animate-pulse mb-4" />
+        <div className="h-8 w-32 bg-surface-raised rounded animate-pulse mb-4" />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-20 bg-zinc-800/50 rounded-xl animate-pulse" />
+            <div key={i} className="h-20 bg-surface-raised/50 rounded-xl animate-pulse" />
           ))}
         </div>
       </div>
@@ -128,9 +127,9 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
 
   if (isError || !data) {
     return (
-      <div className="mt-6 p-4 bg-zinc-800/40 rounded-xl flex items-center justify-between gap-3">
-        <span className="text-sm text-zinc-400">{t.analytics.loadError}</span>
-        <button onClick={() => refetch()} className="text-xs text-zinc-300 hover:text-zinc-100 underline">
+      <div className="mt-6 p-4 bg-surface-raised/40 rounded-xl flex items-center justify-between gap-3">
+        <span className="text-sm text-fg-muted">{t.analytics.loadError}</span>
+        <button onClick={() => refetch()} className="text-xs text-fg-secondary hover:text-fg underline">
           {t.analytics.retry}
         </button>
       </div>
@@ -142,26 +141,26 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
   return (
     <div className="mt-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 className="text-sm font-semibold">{t.analytics.title}</h3>
         <PeriodSelector value={period} onChange={setPeriod} />
       </div>
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <StatCard label={t.analytics.totalViews} value={formatNumber(s.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
-        <StatCard label={t.analytics.uniqueViewers} value={formatNumber(s.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
-        <StatCard label={t.analytics.watchTime} value={formatWatchTime(s.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
+        <StatCard label={t.analytics.totalViews} value={fmt.compact(s.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
+        <StatCard label={t.analytics.uniqueViewers} value={fmt.compact(s.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
+        <StatCard label={t.analytics.watchTime} value={fmt.watchTime(s.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
         <StatCard label={t.analytics.avgWatched} value={`${s.avgWatchPercent}%`} icon={Icons.bars} />
         <StatCard label={t.analytics.completionRate} value={`${s.completionRate}%`} icon={Icons.check} hint={t.analytics.completionTooltip} />
         <StatCard label={t.analytics.engagement} value={`${s.engagementScore}`} subValue={t.analytics.outOf100} icon={Icons.pulse} hint={t.analytics.engagementTooltip} />
-        <StatCard label={t.analytics.buffering} value={`${s.bufferRatio}%`} subValue={`${formatNumber(s.bufferCount)}×`} icon={Icons.buffer} hint={t.analytics.bufferingTooltip} />
-        <StatCard label={t.analytics.errors} value={formatNumber(s.errorCount)} subValue={s.errorSessions > 0 ? `${formatNumber(s.errorSessions)} ${t.analytics.views}` : undefined} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
+        <StatCard label={t.analytics.buffering} value={`${s.bufferRatio}%`} subValue={`${fmt.compact(s.bufferCount)}×`} icon={Icons.buffer} hint={t.analytics.bufferingTooltip} />
+        <StatCard label={t.analytics.errors} value={fmt.compact(s.errorCount)} subValue={s.errorSessions > 0 ? `${fmt.compact(s.errorSessions)} ${t.analytics.views}` : undefined} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
       </div>
 
       {/* Views chart */}
-      <div className="mt-3 p-3.5 bg-zinc-800/40 rounded-xl">
-        <h4 className="text-[11px] font-medium text-zinc-500 mb-2">
+      <div className="mt-3 p-3.5 bg-surface-raised/40 rounded-xl">
+        <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
           {t.analytics.viewsOverTime}
         </h4>
         <ViewsChart data={data.timeSeries} granularity={data.granularity} />
@@ -169,14 +168,14 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
 
       {/* Retention + quality */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-        <div className="p-3.5 bg-zinc-800/40 rounded-xl">
-          <h4 className="text-[11px] font-medium text-zinc-500 mb-2">
+        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
             {t.analytics.viewerRetention}
           </h4>
           <RetentionChart data={data.retentionCurve} />
         </div>
-        <div className="p-3.5 bg-zinc-800/40 rounded-xl">
-          <h4 className="text-[11px] font-medium text-zinc-500 mb-2">
+        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
             {t.analytics.qualityDistribution}
           </h4>
           <QualityDonut data={data.qualityDistribution} />
@@ -185,32 +184,32 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
 
       {/* Devices + peak hours + referrers */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
-        <div className="p-3.5 bg-zinc-800/40 rounded-xl">
-          <h4 className="text-[11px] font-medium text-zinc-500 mb-2">{t.analytics.devices}</h4>
+        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">{t.analytics.devices}</h4>
           <DevicesChart data={data.devices} />
         </div>
-        <div className="p-3.5 bg-zinc-800/40 rounded-xl">
-          <h4 className="text-[11px] font-medium text-zinc-500 mb-2">
+        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
             {t.analytics.peakHoursUtc}
             {s.peakHour !== null && (
-              <span className="ml-2 text-zinc-400 tabular-nums">· {t.analytics.peakHour} {String(s.peakHour).padStart(2, '0')}:00</span>
+              <span className="ml-2 text-fg-muted tabular-nums">· {t.analytics.peakHour} {String(s.peakHour).padStart(2, '0')}:00</span>
             )}
           </h4>
           <PeakHoursChart data={data.peakHours} />
         </div>
-        <div className="p-3.5 bg-zinc-800/40 rounded-xl">
-          <h4 className="text-[11px] font-medium text-zinc-500 mb-2">{t.analytics.topReferrers}</h4>
+        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">{t.analytics.topReferrers}</h4>
           {data.topReferrers.length === 0 ? (
-            <div className="h-40 flex items-center justify-center text-zinc-600 text-sm">{t.analytics.noDataYet}</div>
+            <div className="h-40 flex items-center justify-center text-fg-faint text-sm">{t.analytics.noDataYet}</div>
           ) : (
             <ul className="space-y-1.5">
               {data.topReferrers.map((r) => (
                 <li key={r.referrer} className="flex items-center gap-2 text-xs">
-                  <span className="flex-1 min-w-0 truncate text-zinc-300" title={r.referrer}>
+                  <span className="flex-1 min-w-0 truncate text-fg-secondary" title={r.referrer}>
                     {r.referrer === '(direct)' ? t.analytics.direct : r.referrer}
                   </span>
-                  <span className="text-zinc-500 tabular-nums">
-                    {formatNumber(r.views)} {t.analytics.views}
+                  <span className="text-fg-subtle tabular-nums">
+                    {fmt.compact(r.views)} {t.analytics.views}
                   </span>
                 </li>
               ))}

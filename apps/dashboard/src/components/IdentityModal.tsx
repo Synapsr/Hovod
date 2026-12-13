@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Modal } from './Modal.js';
+import { Modal } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 export interface UserIdentity {
@@ -37,8 +37,6 @@ interface IdentityModalProps {
   open: boolean;
   onConfirm: (identity: UserIdentity) => void;
   onClose: () => void;
-  dark: boolean;
-  accentColor: string;
   labels: { name: string; email: string };
 }
 
@@ -48,7 +46,7 @@ export function IdentityModal({ open, ...props }: IdentityModalProps) {
   return <IdentityForm {...props} />;
 }
 
-function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<IdentityModalProps, 'open'>) {
+function IdentityForm({ onConfirm, onClose, labels }: Omit<IdentityModalProps, 'open'>) {
   const { t } = useT();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -76,10 +74,8 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
 
   const inputClass = (invalid: boolean) => `w-full h-11 px-4 text-sm rounded-xl outline-none transition-all border ${
     invalid
-      ? 'border-red-500/60 focus:border-red-500'
-      : dark
-        ? 'bg-zinc-800/80 border-zinc-700/60 text-zinc-100 placeholder-zinc-500 focus:border-zinc-500'
-        : 'bg-zinc-50 border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:border-zinc-400'
+      ? 'border-danger-solid focus:border-danger-solid'
+      : 'bg-surface-raised/80 border-border-strong text-fg placeholder-fg-subtle focus:border-focus-ring'
   }`;
 
   return (
@@ -89,13 +85,12 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
       align="center"
       size="sm"
       showHeader={false}
-      theme={dark ? 'dark' : 'light'}
     >
       <div className="p-6" onKeyDown={handleKeyDown}>
-        <h3 className={`text-base font-semibold mb-1 ${dark ? 'text-zinc-100' : 'text-zinc-900'}`}>
+        <h3 className="text-base font-semibold mb-1 text-fg">
           {t.identity.beforeContinue}
         </h3>
-        <p className={`text-xs mb-5 ${dark ? 'text-zinc-500' : 'text-zinc-400'}`}>
+        <p className="text-xs mb-5 text-fg-subtle">
           {t.identity.emailHint}
         </p>
 
@@ -125,17 +120,14 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
         <div className="flex gap-2 mt-5">
           <button
             onClick={onClose}
-            className={`flex-1 h-10 rounded-xl text-sm font-medium transition-colors ${
-              dark ? 'text-zinc-400 hover:bg-zinc-800' : 'text-zinc-500 hover:bg-zinc-100'
-            }`}
+            className="flex-1 h-10 rounded-md text-sm font-medium transition-colors text-fg-muted hover:bg-surface-raised"
           >
             {t.common.cancel}
           </button>
           <button
             onClick={handleSubmit}
             disabled={!name.trim() || !email.trim()}
-            className="flex-1 h-10 rounded-xl text-sm font-semibold text-white transition-all disabled:opacity-40 hover:brightness-110 active:scale-[0.98]"
-            style={{ backgroundColor: accentColor }}
+            className="flex-1 h-10 rounded-md text-sm font-semibold bg-accent text-accent-foreground hover:bg-accent-hover transition-all disabled:opacity-40 active:scale-[0.98]"
           >
             {t.identity.continue}
           </button>

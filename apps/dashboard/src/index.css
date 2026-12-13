@@ -1,21 +1,44 @@
 @import "tailwindcss";
 @import "./player.css";
+@import "./palette.css";
+@import "./theme.css";
 @plugin "@tailwindcss/typography";
 
-/* ─── Dynamic accent color (set via JS from platform settings) ── */
+/* ─── Keyboard focus ─────────────────────────────────────────
+   Several controls drop the browser outline (outline-none) without a
+   replacement. Show a ring on every clickable control reached from the
+   keyboard; mouse focus is unchanged. The player is left out: it has its
+   own. So is an element marked data-focus-ring="parent", whose bordered
+   container shows the focus instead (focus-within). */
 
-:root {
-  --color-accent-400: 239 84% 67%;
-  --color-accent-500: 239 84% 57%;
-  --color-accent-600: 239 84% 47%;
-  --color-accent-700: 239 84% 37%;
+:where(
+  a[href],
+  button,
+  summary,
+  select,
+  [role="button"],
+  [role="switch"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  input:is([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+  [tabindex]:not([tabindex="-1"])
+):focus-visible:not([data-focus-ring="parent"], .hovod-player, .hovod-player *) {
+  outline: 2px solid var(--hv-focus-ring);
+  outline-offset: 2px;
 }
 
-@theme inline {
-  --color-accent-400: hsl(var(--color-accent-400));
-  --color-accent-500: hsl(var(--color-accent-500));
-  --color-accent-600: hsl(var(--color-accent-600));
-  --color-accent-700: hsl(var(--color-accent-700));
+/* Text fields: a 2 px ring over the field's border on focus (browsers also
+   show it on a click, where it helps too). A field drawn inside a bordered
+   box that shows the focus itself (focus-within) opts out with
+   data-focus-ring="parent". */
+
+:where(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]),
+  textarea
+):focus-visible:not([data-focus-ring="parent"], .hovod-player *) {
+  outline: 2px solid var(--hv-focus-ring);
+  outline-offset: -1px;
 }
 
 @utility animate-fadeIn {
@@ -24,6 +47,10 @@
 
 @utility animate-slideUp {
   animation: slideUp 200ms ease;
+}
+
+@utility animate-fadeSlideIn {
+  animation: fadeSlideIn 0.3s ease-out;
 }
 
 @keyframes fadeIn {
@@ -36,6 +63,16 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes hv-drawer-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes hv-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
 @keyframes fadeSlideIn {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -46,7 +83,19 @@
 .tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
-  color: #71717a;
+  color: var(--hv-fg-subtle);
   pointer-events: none;
   height: 0;
+}
+
+/* ─── Reduced motion ─────────────────────────────────────────
+   Drop the custom entrance animations (fade, slide). Loaders keep their
+   pulse/spin so progress stays visible. */
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn,
+  .animate-slideUp,
+  .animate-fadeSlideIn {
+    animation: none;
+  }
 }

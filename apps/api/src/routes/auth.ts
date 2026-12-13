@@ -13,6 +13,7 @@ import { startCheckout } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
+import { appLocaleSchema, publicLocale, setUserLocale, updateMeBody } from '../services/user-locale.js';
 
 const signupBody = z.object({
   email: z.string().email().max(255),
@@ -21,6 +22,8 @@ const signupBody = z.object({
   orgName: z.string().min(1).max(255).optional(),
   /** Cloud only — which subscription the Checkout starts with. */
   plan: z.enum([PLAN.PRO, PLAN.BUSINESS]).optional(),
+  /** Interface language the visitor signed up in; saved on the account. */
+  locale: appLocaleSchema.optional(),
 });
 
 const loginBody = z.object({
@@ -165,6 +168,7 @@ export async function authRoutes(app: FastifyInstance) {
         email: body.email,
         passwordHash: hashPassword(body.password),
         name: body.name,
+        locale: body.locale ?? null,
       });
       await tx.insert(organizations).values({
         id: orgId,
@@ -181,7 +185,7 @@ export async function authRoutes(app: FastifyInstance) {
       });
     });
 
-    const token = signJwt({ sub: userId, org: orgId, tv: 0 }, env.JWT_SECRET);
+    const token = signJwt({ sub: userId, org: orgId, mid: memberId, tv: 0 }, env.JWT_SECRET);
     const base = { token, user: { id: userId, email: body.email, name: body.name }, org: { id: orgId, slug, name: orgName } };
 
     if (!isCloud) {
@@ -214,7 +218,7 @@ export async function authRoutes(app: FastifyInstance) {
     // tie-breaker — LIMIT 1 without an ORDER BY returned whatever InnoDB felt
     // like, so the same account could land in a different org between logins.
     const [membership] = await db
-      .select({ orgId: orgMembers.orgId })
+      .select({ id: orgMembers.id, orgId: orgMembers.orgId })
       .from(orgMembers)
       .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
       .where(eq(orgMembers.userId, user.id))
@@ -224,11 +228,11 @@ export async function authRoutes(app: FastifyInstance) {
     if (!membership) throw new AppError(500, 'No organization found for this account');
 
     const token = signJwt(
-      { sub: user.id, org: membership.orgId, tv: user.tokenVersion },
+      { sub: user.id, org: membership.orgId, mid: membership.id, tv: user.tokenVersion },
       env.JWT_SECRET,
     );
 
-    return { data: { token, user: { id: user.id, email: user.email, name: user.name } } };
+    return { data: { token, user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale) } } };
   });
 
   /* ─── Switch organization ────────────────────────────────── */
@@ -238,15 +242,16 @@ export async function authRoutes(app: FastifyInstance) {
     const { orgId } = z.object({ orgId: z.string().min(1).max(36) }).parse(request.body);
 
     const [membership] = await db
-      .select({ role: orgMembers.role })
+      .select({ id: orgMembers.id, orgId: orgMembers.orgId })
       .from(orgMembers)
       .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, request.userId)))
       .limit(1);
 
     if (!membership) throw new AppError(403, 'You are not a member of this organization');
 
+    // The org id as stored, whatever spelling of it the request used.
     const token = signJwt(
-      { sub: request.userId, org: orgId, tv: await tokenVersionOf(request.userId) },
+      { sub: request.userId, org: membership.orgId, mid: membership.id, tv: await tokenVersionOf(request.userId) },
       env.JWT_SECRET,
     );
 
@@ -257,7 +262,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get('/v1/auth/me', async (request) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
 
-    const [user] = await db.select({ id: users.id, email: users.email, name: users.name, emailVerifiedAt: users.emailVerifiedAt })
+    const [user] = await db.select({ id: users.id, email: users.email, name: users.name, locale: users.locale, emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
       .where(eq(users.id, request.userId))
       .limit(1);
@@ -276,13 +281,24 @@ export async function authRoutes(app: FastifyInstance) {
 
     return {
       data: {
-        user: { id: user.id, email: user.email, name: user.name, emailVerified: !!user.emailVerifiedAt },
+        user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale), emailVerified: !!user.emailVerifiedAt },
         org: described.org,
         cloud: isCloud,
         limits: described.entitlement.limits,
         usage,
       },
     };
+  });
+
+  /* ─── Update the current user (interface language) ──────── */
+  app.patch('/v1/auth/me', async (request) => {
+    if (!request.userId) throw new AppError(401, 'Authentication required');
+    const body = updateMeBody.parse(request.body ?? {});
+
+    const saved = await setUserLocale(db, request.userId, body.locale);
+    if (!saved.found) throw new AppError(404, 'User not found');
+
+    return { data: { user: { id: request.userId, locale: saved.locale } } };
   });
 
   /* ─── Change password ──────────────────────────────────── */
@@ -306,7 +322,7 @@ export async function authRoutes(app: FastifyInstance) {
     const nextVersion = await bumpTokenVersion(user.id, { passwordHash: hashPassword(body.newPassword) });
 
     const token = signJwt(
-      { sub: user.id, org: request.orgId!, tv: nextVersion },
+      { sub: user.id, org: request.orgId!, mid: request.memberId!, tv: nextVersion },
       env.JWT_SECRET,
     );
 
@@ -318,7 +334,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!request.userId) throw new AppError(401, 'Authentication required');
 
     const nextVersion = await bumpTokenVersion(request.userId);
-    const token = signJwt({ sub: request.userId, org: request.orgId!, tv: nextVersion }, env.JWT_SECRET);
+    const token = signJwt({ sub: request.userId, org: request.orgId!, mid: request.memberId!, tv: nextVersion }, env.JWT_SECRET);
 
     return { data: { success: true, token } };
   });
@@ -370,13 +386,13 @@ export async function authRoutes(app: FastifyInstance) {
     const nextVersion = await bumpTokenVersion(reset.userId, { passwordHash: hashPassword(body.password) });
 
     // Sign the user straight in on their most recent org.
-    const [membership] = await db.select({ orgId: orgMembers.orgId })
+    const [membership] = await db.select({ id: orgMembers.id, orgId: orgMembers.orgId })
       .from(orgMembers)
       .where(eq(orgMembers.userId, reset.userId))
       .orderBy(desc(orgMembers.createdAt), desc(orgMembers.id))
       .limit(1);
     const token = membership
-      ? signJwt({ sub: reset.userId, org: membership.orgId, tv: nextVersion }, env.JWT_SECRET)
+      ? signJwt({ sub: reset.userId, org: membership.orgId, mid: membership.id, tv: nextVersion }, env.JWT_SECRET)
       : null;
 
     return { data: { success: true, token } };

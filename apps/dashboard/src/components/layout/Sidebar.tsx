@@ -1,195 +1,300 @@
-import { useEffect, useRef } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { useId, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, NavLink } from 'react-router-dom';
 import { OrgSwitcher } from './OrgSwitcher.js';
-import { logout, scheduleExpiryLogout } from '../../lib/auth.js';
-import { useSubscription } from '../SubscriptionGate.js';
-import { useT, LOCALES } from '../../lib/i18n/index.js';
+import { logout } from '../../lib/auth.js';
+import { ME_QUERY_KEY, useSubscription } from '../SubscriptionGate.js';
+import { useT, LOCALE_INFO } from '../../lib/i18n/index.js';
+import { useLanguageChoice } from '../../lib/account-locale.js';
+import type { MeData } from '../../lib/types.js';
+import { LanguageDialog } from '../LanguagePicker.js';
+import { HovodLogo } from '../HovodLogo.js';
+import { THEME_PREFERENCES, setThemePreference, useThemePreference, type ThemePreference } from '../../lib/theme.js';
+import {
+  Avatar,
+  DropdownMenu,
+  IconArrowUpRight,
+  IconBookOpen,
+  IconButton,
+  IconChart,
+  IconEllipsis,
+  IconKey,
+  IconLogOut,
+  IconMonitor,
+  IconMoon,
+  IconPanelLeft,
+  IconSettings,
+  IconSun,
+  IconUsers,
+  IconVideo,
+  IconX,
+  IconLanguages,
+  MenuHeader,
+  MenuItem,
+  MenuRadioItem,
+  MenuSeparator,
+  Tooltip,
+  cn,
+} from '../ui/index.js';
 
-interface SidebarProps {
-  mobileOpen: boolean;
-  onClose: () => void;
+/** Project documentation (no hosted docs site yet: the docs folder of the repository). */
+export const DOCS_URL = 'https://github.com/Synapsr/Hovod/tree/main/docs';
+
+const THEME_ICON: Record<ThemePreference, ReactNode> = {
+  system: <IconMonitor size={18} />,
+  light: <IconSun size={18} />,
+  dark: <IconMoon size={18} />,
+};
+
+export interface SidebarProps {
+  /** `rail`: the desktop column (collapsible). `drawer`: inside the mobile dialog. */
+  variant: 'rail' | 'drawer';
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+  /** Closes the mobile drawer. */
+  onClose?: () => void;
 }
 
-function NavItem({ to, label, icon }: { to: string; label: string; icon: React.ReactNode }) {
+const rowBase = 'flex h-[41px] items-center rounded-md text-sm transition-colors duration-150 focus-visible:outline-offset-[-2px]!';
+
+function rowClasses(collapsed: boolean, extra?: string) {
+  return cn(rowBase, collapsed ? 'w-11 justify-center' : 'gap-3 px-[13px]', extra);
+}
+
+/** Puts a tooltip on a rail item when its label is hidden. */
+function RailTip({ collapsed, label, children }: { collapsed: boolean; label: string; children: React.ReactElement }) {
+  if (!collapsed) return children;
+  return <Tooltip content={label} side="right" labelOnly className="flex">{children}</Tooltip>;
+}
+
+function NavItem({ to, label, icon, collapsed }: { to: string; label: string; icon: ReactNode; collapsed: boolean }) {
   return (
-    <NavLink
-      to={to}
-      className={({ isActive }) =>
-        `flex items-center gap-3 px-3 py-2.5 mx-3 rounded-lg text-sm font-medium transition-colors ${
-          isActive
-            ? 'bg-zinc-800/80 text-zinc-100'
-            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40'
-        }`
-      }
-    >
-      <span className="shrink-0 w-5 h-5 flex items-center justify-center">{icon}</span>
-      {label}
-    </NavLink>
+    <li className="mb-[3px]">
+      <RailTip collapsed={collapsed} label={label}>
+        <NavLink
+          to={to}
+          aria-label={collapsed ? label : undefined}
+          className={({ isActive }) =>
+            rowClasses(
+              collapsed,
+              isActive
+                ? 'bg-accent-subtle font-[750] text-fg [&_svg]:text-accent-text'
+                : 'font-semibold text-fg-muted hover:bg-surface-raised hover:text-fg',
+            )
+          }
+        >
+          {icon}
+          {!collapsed && <span className="truncate">{label}</span>}
+        </NavLink>
+      </RailTip>
+    </li>
   );
 }
 
-export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
-  const { t, locale, setLocale } = useT();
-  const { pathname } = useLocation();
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+function AppearanceMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolean }) {
+  const { t } = useT();
+  const { preference } = useThemePreference();
+  const labels: Record<ThemePreference, string> = {
+    system: t.nav.themeSystem,
+    light: t.nav.themeLight,
+    dark: t.nav.themeDark,
+  };
+  return (
+    <DropdownMenu
+      label={t.nav.appearance}
+      side={drawer ? 'top' : 'right'}
+      align="end"
+      trigger={(props) => (
+        <RailTip collapsed={collapsed} label={`${t.nav.appearance}: ${labels[preference]}`}>
+          <button
+            {...props}
+            type="button"
+            aria-label={collapsed ? `${t.nav.appearance}: ${labels[preference]}` : undefined}
+            className={rowClasses(collapsed, 'w-full font-semibold text-fg-muted hover:bg-surface-raised hover:text-fg aria-expanded:bg-surface-raised aria-expanded:text-fg')}
+          >
+            {THEME_ICON[preference]}
+            {!collapsed && (
+              <>
+                <span className="truncate">{t.nav.appearance}</span>
+                <span className="ml-auto text-xs font-medium text-fg-subtle">{labels[preference]}</span>
+              </>
+            )}
+          </button>
+        </RailTip>
+      )}
+    >
+      {THEME_PREFERENCES.map((p) => (
+        <MenuRadioItem key={p} checked={preference === p} onSelect={() => setThemePreference(p)} icon={THEME_ICON[p]}>
+          {labels[p]}
+        </MenuRadioItem>
+      ))}
+    </DropdownMenu>
+  );
+}
 
-  // `SubscriptionGate` already holds `/v1/auth/me` — reuse it instead of a second request.
+function AccountMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolean }) {
+  const { t, locale } = useT();
+  const chooseLanguage = useLanguageChoice();
+  const queryClient = useQueryClient();
+  const [languageOpen, setLanguageOpen] = useState(false);
+  // `SubscriptionGate` already holds `/v1/auth/me`: reuse it instead of a second request.
   const { me } = useSubscription();
   const user = me?.user ?? null;
-
-  // Arm the JWT-expiry logout for the whole dashboard session.
-  useEffect(() => { scheduleExpiryLogout(); }, []);
-
-  // The mobile drawer must not stay open on top of the page you just opened.
-  useEffect(() => { onCloseRef.current(); }, [pathname]);
+  const name = user?.name || user?.email || t.nav.accountMenu;
 
   return (
     <>
-      {/* Mobile overlay */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
-          onClick={onClose}
-        />
-      )}
-
-      {/* Sidebar */}
-      <aside
-        className={`fixed top-0 left-0 z-50 h-full w-[260px] bg-zinc-950 border-r border-zinc-800/60 flex flex-col transition-transform lg:translate-x-0 lg:static lg:z-auto ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        {/* Logo — always Hovod branding, tinted with org primary color */}
-        <div className="flex items-center justify-between h-14 px-5 shrink-0">
-          <a href="/videos" className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-accent-600 flex items-center justify-center" aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 14 14" fill="white">
-                <path d="M3 1v12l9.5-6z" />
-              </svg>
-            </div>
-            <span className="text-[15px] font-semibold tracking-tight text-zinc-50">Hovod</span>
-          </a>
-          {/* Mobile close */}
+    <DropdownMenu
+      label={t.nav.accountMenu}
+      side={collapsed ? 'right' : 'top'}
+      align={collapsed ? 'end' : 'start'}
+      matchTriggerWidth={!collapsed && !drawer}
+      trigger={(props) => (
+        <RailTip collapsed={collapsed} label={name}>
           <button
-            onClick={onClose}
-            className="lg:hidden w-7 h-7 flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-            aria-label={t.nav.closeMenu}
+            {...props}
+            type="button"
+            className={cn(
+              'flex items-center rounded-md text-left transition-colors duration-150 hover:bg-surface-raised aria-expanded:bg-surface-raised',
+              collapsed ? 'h-11 w-11 justify-center' : 'w-full gap-3 px-1.5 py-2',
+            )}
           >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M1 1l12 12M13 1L1 13" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Org switcher */}
-        <div className="px-3 mb-1">
-          <OrgSwitcher />
-        </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 py-3 space-y-1 overflow-y-auto">
-          <NavItem
-            to="/videos"
-            label={t.nav.videos}
-            icon={
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <polygon points="23 7 16 12 23 17 23 7" />
-                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-              </svg>
-            }
-          />
-          <NavItem
-            to="/analytics"
-            label={t.nav.analytics}
-            icon={
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="20" x2="18" y2="10" />
-                <line x1="12" y1="20" x2="12" y2="4" />
-                <line x1="6" y1="20" x2="6" y2="14" />
-              </svg>
-            }
-          />
-          <NavItem
-            to="/api-keys"
-            label={t.nav.apiKeys}
-            icon={
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-              </svg>
-            }
-          />
-          <NavItem
-            to="/members"
-            label={t.nav.members}
-            icon={
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-            }
-          />
-          <NavItem
-            to="/settings"
-            label={t.nav.settings}
-            icon={
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
-            }
-          />
-        </nav>
-
-        {/* Footer — Language + User */}
-        <div className="shrink-0 border-t border-zinc-800/60">
-          {/* Language switcher */}
-          <div className="flex items-center justify-center gap-1 px-4 py-2">
-            {LOCALES.map((l) => (
-              <button
-                key={l}
-                onClick={() => setLocale(l)}
-                className={`px-2 py-1 text-xs rounded-md transition-colors ${
-                  locale === l
-                    ? 'bg-zinc-800 text-zinc-100 font-medium'
-                    : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/40'
-                }`}
-              >
-                {t.locales[l]}
-              </button>
-            ))}
-          </div>
-
-          {/* User info */}
-          {user ? (
-            <div className="flex items-center gap-3 px-4 py-3 border-t border-zinc-800/40">
-              <div className="w-8 h-8 rounded-full bg-accent-600/20 border border-accent-500/30 flex items-center justify-center shrink-0">
-                <span className="text-xs font-semibold text-accent-400 uppercase">
-                  {user.name.charAt(0)}
+            <Avatar name={name} />
+            {collapsed ? (
+              <span className="sr-only">{t.nav.accountMenu}: {name}</span>
+            ) : (
+              <>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold text-fg">{user?.name ?? t.nav.accountMenu}</span>
+                  {user?.email && <span className="block truncate text-xs text-fg-subtle">{user.email}</span>}
+                  <span className="sr-only">{t.nav.accountMenu}</span>
                 </span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-zinc-200 truncate">{user.name}</p>
-                <p className="text-xs text-zinc-500 truncate">{user.email}</p>
-              </div>
-              <button
-                onClick={logout}
-                className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/60 transition-colors"
-                aria-label={t.nav.signOut}
-                title={t.nav.signOut}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                  <polyline points="16 17 21 12 16 7" />
-                  <line x1="21" y1="12" x2="9" y2="12" />
-                </svg>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </aside>
+                <IconEllipsis size={18} className="text-fg-muted" />
+              </>
+            )}
+          </button>
+        </RailTip>
+      )}
+    >
+      {collapsed && user && (
+        <>
+          <MenuHeader>
+            <p className="truncate text-sm font-bold text-fg">{user.name}</p>
+            <p className="truncate text-xs text-fg-subtle">{user.email}</p>
+          </MenuHeader>
+          <MenuSeparator />
+        </>
+      )}
+      <MenuItem
+        icon={<IconLanguages size={16} />}
+        hint={<span lang={locale}>{LOCALE_INFO[locale].native}</span>}
+        onSelect={() => setLanguageOpen(true)}
+        aria-haspopup="dialog"
+      >
+        {t.nav.language}
+      </MenuItem>
+      <MenuSeparator />
+      <MenuItem icon={<IconLogOut size={16} />} onSelect={logout}>
+        {t.nav.signOut}
+      </MenuItem>
+    </DropdownMenu>
+    {languageOpen && (
+      <LanguageDialog
+        onClose={() => setLanguageOpen(false)}
+        onChange={(next) => {
+          // Saved on the account once it is on screen; writes are queued, the last choice wins.
+          void chooseLanguage(next, user ? {
+            userId: user.id,
+            saved: user.locale ?? null,
+            onSaved: (userId, saved) => {
+              queryClient.setQueryData<MeData>(ME_QUERY_KEY, (prev) => (
+                prev && prev.user.id === userId ? { ...prev, user: { ...prev.user, locale: saved } } : prev));
+            },
+          } : undefined);
+        }}
+      />
+    )}
     </>
+  );
+}
+
+/** Navigation column: logo, organization, pages, documentation, appearance, account. */
+export function Sidebar({ variant, collapsed: collapsedProp = false, onToggleCollapsed, onClose }: SidebarProps) {
+  const { t } = useT();
+  const drawer = variant === 'drawer';
+  const collapsed = !drawer && collapsedProp;
+  const workspaceId = useId();
+
+  return (
+    <div className={cn('flex h-full flex-col', collapsed ? 'px-[14px]' : 'px-3.5')}>
+      {/* Brand: Hovod's own mark, never the organization accent */}
+      <div className={cn('flex shrink-0', collapsed ? 'flex-col items-center gap-2 pb-5 pt-6' : 'h-[88px] items-center justify-between pl-2.5')}>
+        <Link to="/videos" className="flex items-center rounded-md text-fg" aria-label="Hovod">
+          {collapsed ? <HovodLogo variant="mark" className="h-8 w-8" title="" /> : <HovodLogo className="h-8 w-[109px]" title="" />}
+        </Link>
+        {drawer ? (
+          <IconButton label={t.nav.closeMenu} icon={<IconX size={18} />} onClick={onClose} tooltip={false} />
+        ) : (
+          <IconButton
+            label={collapsed ? t.nav.expandSidebar : t.nav.collapseSidebar}
+            icon={<IconPanelLeft size={18} />}
+            onClick={onToggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-controls="hv-sidebar"
+            tooltipSide="right"
+            className="text-fg-subtle"
+          />
+        )}
+      </div>
+
+      <div className={cn('shrink-0', collapsed ? 'mb-5 flex justify-center' : 'mb-6')}>
+        <OrgSwitcher collapsed={collapsed} />
+      </div>
+
+      <nav aria-label={t.nav.mainNavigation} className={cn('min-h-0 flex-1 overflow-y-auto', collapsed && 'flex flex-col items-center')}>
+        <ul>
+          <NavItem to="/videos" label={t.nav.videos} icon={<IconVideo size={19} />} collapsed={collapsed} />
+          <NavItem to="/analytics" label={t.nav.analytics} icon={<IconChart size={19} />} collapsed={collapsed} />
+        </ul>
+        {collapsed ? (
+          <div role="separator" className="mx-auto my-4 h-px w-6 bg-border" />
+        ) : (
+          <h2 id={workspaceId} className="mx-[13px] mb-2.5 mt-[29px] font-mono text-[11px] font-semibold uppercase tracking-[0.085em] text-fg-subtle">
+            {t.nav.workspace}
+          </h2>
+        )}
+        <ul aria-labelledby={collapsed ? undefined : workspaceId} aria-label={collapsed ? t.nav.workspace : undefined}>
+          <NavItem to="/api-keys" label={t.nav.apiKeys} icon={<IconKey size={19} />} collapsed={collapsed} />
+          <NavItem to="/members" label={t.nav.members} icon={<IconUsers size={19} />} collapsed={collapsed} />
+          <NavItem to="/settings" label={t.nav.settings} icon={<IconSettings size={19} />} collapsed={collapsed} />
+        </ul>
+      </nav>
+
+      <div className={cn('shrink-0 pt-3', collapsed && 'flex flex-col items-center')}>
+        <RailTip collapsed={collapsed} label={t.nav.documentation}>
+          <a
+            href={DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={collapsed ? `${t.nav.documentation} ${t.ui.opensInNewTab}` : undefined}
+            className={rowClasses(collapsed, 'mb-[3px] font-semibold text-fg-muted hover:bg-surface-raised hover:text-fg')}
+          >
+            <IconBookOpen size={18} />
+            {!collapsed && (
+              <>
+                <span className="truncate">{t.nav.documentation}</span>
+                <IconArrowUpRight size={15} className="ml-auto text-fg-subtle" />
+                <span className="sr-only">{t.ui.opensInNewTab}</span>
+              </>
+            )}
+          </a>
+        </RailTip>
+        <AppearanceMenu collapsed={collapsed} drawer={drawer} />
+      </div>
+
+      <div className={cn('mt-[11px] shrink-0 border-t border-border pb-5 pt-4', collapsed && 'flex justify-center')}>
+        <AccountMenu collapsed={collapsed} drawer={drawer} />
+      </div>
+    </div>
   );
 }

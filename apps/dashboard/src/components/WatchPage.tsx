@@ -12,9 +12,13 @@ import type { AssetDetail } from '../lib/types.js';
 import { ReactionBar } from './ReactionBar.js';
 import { IdentityModal, getSavedIdentity, clearIdentity } from './IdentityModal.js';
 import type { UserIdentity } from './IdentityModal.js';
-import { applyAccentColor } from '../lib/settings-context.js';
+import { applyAccentColor, playerAccent } from '../lib/accent.js';
+import { useForcedTheme } from '../lib/theme.js';
+import { HovodLogo } from './HovodLogo.js';
 import DOMPurify from 'dompurify';
-import { useT, LOCALES } from '../lib/i18n/index.js';
+import { useT } from '../lib/i18n/index.js';
+import { LanguagePopover } from './LanguagePicker.js';
+import { useLanguageChoice } from '../lib/account-locale.js';
 
 /* ─── Meta tags ───────────────────────────────────────────── */
 
@@ -61,7 +65,7 @@ export function WatchPage() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [error, setError] = useState('');
   const [dark, setDark] = useState<boolean | null>(null);
-  const [accentColor, setAccentColor] = useState('#6366f1');
+  const [accentColor, setAccentColor] = useState(() => playerAccent(null));
   const [vttVersion, setVttVersion] = useState(0);
   const [comments, setComments] = useState<Comment[]>([]);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
@@ -74,7 +78,8 @@ export function WatchPage() {
   const [showIdentityModal, setShowIdentityModal] = useState(false);
   const pendingActionRef = useRef<((id: UserIdentity) => void) | null>(null);
 
-  const { t, locale, setLocale } = useT();
+  const { t } = useT();
+  const chooseLanguage = useLanguageChoice();
 
   const commentMarkers = useMemo<CommentMarker[]>(() => {
     const timestamped = comments.filter((c) => c.timestampSec !== null);
@@ -160,7 +165,7 @@ export function WatchPage() {
         setData(d);
         if (d.settings) {
           setDark(d.settings.theme === 'dark');
-          setAccentColor(d.settings.primaryColor);
+          setAccentColor(playerAccent(d.settings.primaryColor));
           applyAccentColor(d.settings.primaryColor);
         } else {
           setDark(false);
@@ -212,18 +217,20 @@ export function WatchPage() {
   }, [data, transcript]);
 
   const isDark = dark ?? false;
+  // The watch page follows the organization's theme, not the visitor's dashboard preference.
+  useForcedTheme(dark === null ? null : isDark ? 'dark' : 'light');
 
   /* Error state */
   if (error) {
     return (
-      <div className={`min-h-screen flex items-center justify-center ${isDark ? 'bg-zinc-950' : 'bg-zinc-50'}`}>
+      <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
-          <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 ${isDark ? 'bg-zinc-900' : 'bg-zinc-100'}`}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={isDark ? 'text-zinc-600' : 'text-zinc-400'}>
+          <div className="w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 bg-surface">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-fg-faint">
               <circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" />
             </svg>
           </div>
-          <p className={`text-sm ${isDark ? 'text-zinc-400' : 'text-zinc-500'}`}>{t.watch.videoNotFound}</p>
+          <p className="text-sm text-fg-muted">{t.watch.videoNotFound}</p>
         </div>
       </div>
     );
@@ -232,9 +239,9 @@ export function WatchPage() {
   /* Loading state */
   if (!data || dark === null) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-950">
-        <div className="flex items-center gap-2.5 text-sm text-zinc-500">
-          <div className="w-4 h-4 rounded-full border-2 animate-spin border-zinc-700 border-t-zinc-400" />
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="flex items-center gap-2.5 text-sm text-fg-subtle">
+          <div className="w-4 h-4 rounded-full border-2 animate-spin border-border-strong border-t-fg-muted" />
           {t.watch.loading}
         </div>
       </div>
@@ -247,7 +254,7 @@ export function WatchPage() {
   const showComments = data.publicSettings?.showComments !== false;
 
   return (
-    <div className={`min-h-screen flex flex-col ${isDark ? 'bg-zinc-950 text-zinc-50' : 'bg-white text-zinc-900'}`}>
+    <div className="min-h-screen flex flex-col bg-background text-fg" data-theme={isDark ? 'dark' : 'light'}>
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8">
         {/* Logo + Title + Description */}
         <div className="mb-6">
@@ -260,18 +267,14 @@ export function WatchPage() {
               />
             )}
             {data.title && (
-              <h1 className={`text-2xl font-semibold tracking-tight ${isDark ? 'text-zinc-50' : 'text-zinc-900'}`}>
+              <h1 className="text-page-title text-fg">
                 {data.title}
               </h1>
             )}
             {canEdit && (
               <button
                 onClick={() => setShowSettingsModal(true)}
-                className={`ml-auto flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors shrink-0 ${
-                  isDark
-                    ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700'
-                    : 'bg-zinc-100 text-zinc-500 hover:text-zinc-700 hover:bg-zinc-200'
-                }`}
+                className="ml-auto flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors shrink-0 bg-surface-raised text-fg-muted hover:text-fg hover:bg-surface-hover"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
@@ -287,7 +290,7 @@ export function WatchPage() {
         <div className={hasChapters ? 'flex gap-8' : 'max-w-5xl mx-auto'}>
           {/* Main column */}
           <div className={hasChapters ? 'flex-1 min-w-0' : ''}>
-            <div className="bg-black rounded-xl overflow-hidden shadow-lg shadow-black/5">
+            <div className="bg-black rounded-xl overflow-hidden shadow-lg shadow-overlay/5">
               <Player
                 url={data.manifestUrl}
                 thumbnailVttUrl={data.thumbnailVttUrl}
@@ -307,7 +310,7 @@ export function WatchPage() {
 
             {/* Actions — below the player */}
             <div className="mt-3 flex items-center justify-between">
-              {showComments && <ReactionBar onReact={handleReact} dark={isDark} accentColor={accentColor} />}
+              {showComments && <ReactionBar onReact={handleReact} />}
               {allowDownload && (
                 <button
                   onClick={async () => {
@@ -316,11 +319,7 @@ export function WatchPage() {
                       window.open(downloadUrl, '_blank');
                     } catch { /* download not available */ }
                   }}
-                  className={`flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors ${
-                    isDark
-                      ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700'
-                      : 'bg-zinc-100 text-zinc-500 hover:text-zinc-700 hover:bg-zinc-200'
-                  }`}
+                  className="flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors bg-surface-raised text-fg-muted hover:text-fg hover:bg-surface-hover"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -337,25 +336,17 @@ export function WatchPage() {
               <button
                 type="button"
                 onClick={() => setDescExpanded(!descExpanded)}
-                className={`w-full mt-4 rounded-xl p-3 text-left transition-colors ${
-                  isDark
-                    ? 'bg-zinc-900 hover:bg-zinc-800/80'
-                    : 'bg-zinc-50 hover:bg-zinc-100'
-                }`}
+                className="w-full mt-4 rounded-xl p-3 text-left transition-colors bg-surface hover:bg-surface-raised/80"
               >
                 <div
-                  className={`text-sm prose prose-sm max-w-none ${
-                    isDark ? 'prose-invert' : ''
-                  } prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-500 prose-a:no-underline hover:prose-a:underline ${
+                  className={`text-sm prose prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-text prose-a:no-underline hover:prose-a:underline ${
                     !descExpanded ? 'line-clamp-3' : ''
                   }`}
                   dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(data.description) }}
                 />
                 {data.description.length > 100 && (
                   <span
-                    className={`inline-block mt-1.5 text-xs font-medium transition-colors ${
-                      isDark ? 'text-zinc-500' : 'text-zinc-400'
-                    }`}
+                    className="inline-block mt-1.5 text-xs font-medium transition-colors text-fg-subtle"
                   >
                     {descExpanded ? t.watch.showLess : t.watch.showMore}
                   </span>
@@ -366,7 +357,7 @@ export function WatchPage() {
             {/* Chapters (mobile) */}
             {hasChapters && (
               <div className="lg:hidden mt-6">
-                <ChapterList chapters={chapters} onSeek={seekTo} videoRef={videoRef} dark={isDark} label={t.watch.chapters} canEdit={canEdit} onChapterTitleChange={handleChapterTitleChange} />
+                <ChapterList chapters={chapters} onSeek={seekTo} videoRef={videoRef} label={t.watch.chapters} canEdit={canEdit} onChapterTitleChange={handleChapterTitleChange} />
               </div>
             )}
 
@@ -375,9 +366,7 @@ export function WatchPage() {
               <div className="mt-8">
                 <button
                   onClick={() => setTranscriptOpen(!transcriptOpen)}
-                  className={`flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest transition-colors ${
-                    isDark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-600'
-                  }`}
+                  className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest transition-colors text-fg-subtle hover:text-fg-secondary"
                 >
                   <svg
                     width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -393,7 +382,6 @@ export function WatchPage() {
                       transcript={transcript}
                       onSeek={seekTo}
                       videoRef={videoRef}
-                      dark={isDark}
                       searchPlaceholder={t.watch.search}
                       noResultsLabel={t.watch.noResults}
                       canEdit={canEdit}
@@ -410,8 +398,6 @@ export function WatchPage() {
               <CommentSection
                 playbackId={playbackId}
                 videoRef={videoRef}
-                dark={isDark}
-                accentColor={accentColor}
                 identity={identity}
                 onRequestIdentity={handleRequestIdentity}
                 onClearIdentity={handleClearIdentity}
@@ -434,7 +420,7 @@ export function WatchPage() {
           {hasChapters && (
             <aside className="hidden lg:block w-72 shrink-0">
               <div className="sticky top-6">
-                <ChapterList chapters={chapters} onSeek={seekTo} videoRef={videoRef} dark={isDark} label={t.watch.chapters} canEdit={canEdit} onChapterTitleChange={handleChapterTitleChange} />
+                <ChapterList chapters={chapters} onSeek={seekTo} videoRef={videoRef} label={t.watch.chapters} canEdit={canEdit} onChapterTitleChange={handleChapterTitleChange} />
               </div>
             </aside>
           )}
@@ -442,47 +428,28 @@ export function WatchPage() {
       </main>
 
       {/* Footer */}
-      <footer className={`py-5 px-6 border-t ${isDark ? 'border-zinc-800/60' : 'border-zinc-100'}`}>
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className={`flex items-center gap-1 text-xs ${isDark ? 'text-zinc-600' : 'text-zinc-400'}`}>
-            <span>{t.watch.poweredBy}</span>
-            <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-600 hover:text-zinc-900'}`}>
-              Hovod
+      <footer className="py-5 px-6 border-t border-border/60">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-subtle">
+            <span className="whitespace-nowrap">{t.watch.poweredBy}</span>
+            <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className="rounded-sm text-fg-muted transition-colors hover:text-fg" aria-label="Hovod">
+              <HovodLogo className="h-[18px] w-auto" title="" />
             </a>
             <span className="mx-1">·</span>
             <span>{t.watch.by}</span>
-            <a href="https://synapsr.io" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-600 hover:text-zinc-900'}`}>
+            <a href="https://synapsr.io" target="_blank" rel="noopener noreferrer" className="font-medium transition-colors text-fg-muted hover:text-fg">
               Synapsr
             </a>
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Language dropdown */}
-            <div className="relative">
-              <select
-                value={locale}
-                onChange={(e) => setLocale(e.target.value as typeof locale)}
-                className={`appearance-none h-8 pl-3 pr-7 text-xs font-medium rounded-lg outline-none cursor-pointer transition-colors border ${
-                  isDark
-                    ? 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
-                    : 'bg-zinc-50 border-zinc-200 text-zinc-600 hover:border-zinc-300'
-                }`}
-              >
-                {LOCALES.map((l) => (
-                  <option key={l} value={l}>{t.locales[l as keyof typeof t.locales]}</option>
-                ))}
-              </select>
-              <svg className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </div>
+            {/* The viewer's own language, remembered in this browser only (never saved on an account). */}
+            <LanguagePopover side="top" align="end" onChange={(next) => { void chooseLanguage(next); }} />
 
             {/* Theme toggle */}
             <button
               onClick={() => setDark(!isDark)}
-              className={`p-2 rounded-lg transition-colors ${
-                isDark ? 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800' : 'text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100'
-              }`}
+              className="p-2 rounded-lg transition-colors text-fg-subtle hover:text-fg-secondary hover:bg-surface-raised"
               aria-label={isDark ? t.watch.lightMode : t.watch.darkMode}
             >
               {isDark ? (
@@ -504,8 +471,6 @@ export function WatchPage() {
         open={showIdentityModal}
         onConfirm={handleIdentityConfirm}
         onClose={() => { setShowIdentityModal(false); pendingActionRef.current = null; }}
-        dark={isDark}
-        accentColor={accentColor}
         labels={{ name: t.watch.name, email: t.watch.email }}
       />
 

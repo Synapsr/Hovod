@@ -12,7 +12,7 @@ import type { InvitePreview } from '../lib/types.js';
  * creates the account (name + password) or simply joins with the existing one.
  */
 export function InvitePage() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const navigate = useNavigate();
   const { token = '' } = useParams();
 
@@ -37,6 +37,7 @@ export function InvitePage() {
       if (invite?.requiresSignup) {
         body.name = name;
         body.password = password;
+        body.locale = locale;
       }
       const data = await api<{ token: string }>(`/v1/invitations/${encodeURIComponent(token)}/accept`, {
         method: 'POST',
@@ -52,7 +53,7 @@ export function InvitePage() {
   };
 
   const footer = (
-    <Link to="/login" className="text-accent-400 hover:text-accent-500 transition-colors font-medium">
+    <Link to="/login" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
       {t.password.backToSignIn}
     </Link>
   );
@@ -60,7 +61,7 @@ export function InvitePage() {
   if (isLoading) {
     return (
       <AuthShell title={t.invite.title}>
-        <p className="text-sm text-zinc-500 text-center" aria-busy="true">{t.invite.loading}</p>
+        <p className="text-sm text-fg-subtle text-center" aria-busy="true">{t.invite.loading}</p>
       </AuthShell>
     );
   }
@@ -68,7 +69,7 @@ export function InvitePage() {
   if (isError || !invite) {
     return (
       <AuthShell title={t.invite.title} footer={footer}>
-        <p className="text-sm text-zinc-400 text-center" data-testid="invite-invalid">{t.invite.invalid}</p>
+        <p className="text-sm text-fg-muted text-center" data-testid="invite-invalid">{t.invite.invalid}</p>
       </AuthShell>
     );
   }
@@ -80,7 +81,7 @@ export function InvitePage() {
       footer={footer}
     >
       <form onSubmit={accept} className="space-y-3" data-testid="invite-form">
-        <p className="text-xs text-zinc-500 bg-zinc-800/40 border border-zinc-800/60 rounded-lg px-3 py-2">
+        <p className="text-xs text-fg-subtle bg-surface-raised/40 border border-border/60 rounded-lg px-3 py-2">
           {t.invite.invitedAs.replace('{email}', invite.email)}
         </p>
 

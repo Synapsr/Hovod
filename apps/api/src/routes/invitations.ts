@@ -2,13 +2,14 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { eq, and, isNull } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { users, organizations, orgMembers, orgInvitations, ID_LENGTH } from '@hovod/db';
+import { users, organizations, orgMembers, orgInvitations, apiKeys, ID_LENGTH } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
-import { hashPassword, verifyPassword, signJwt, verifyJwt } from '../services/cloud.js';
-import { extractCredential } from '../middleware/auth.js';
+import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
+import { extractCredential, verifySession } from '../middleware/auth.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { hashToken, tokenVersionOf, AUTH_RATE_LIMIT } from './auth.js';
+import { appLocaleSchema } from '../services/user-locale.js';
 
 /**
  * Public invitation endpoints (the token in the URL is the credential):
@@ -23,12 +24,15 @@ const tokenParam = z.object({ token: z.string().min(16).max(128) });
 const acceptBody = z.object({
   password: z.string().min(8).max(128).optional(),
   name: z.string().min(1).max(255).optional(),
+  /** Interface language of a new account (ignored for an existing one). */
+  locale: appLocaleSchema.optional(),
 }).default({});
 
 async function loadInvitation(rawToken: string) {
   const [invite] = await db.select({
     id: orgInvitations.id,
-    orgId: orgInvitations.orgId,
+    // The org id as stored, so the new membership and its token use that spelling.
+    orgId: organizations.id,
     email: orgInvitations.email,
     role: orgInvitations.role,
     expiresAt: orgInvitations.expiresAt,
@@ -49,16 +53,17 @@ async function loadInvitation(rawToken: string) {
 
 /**
  * The route is public (the auth hook skips it), but an already signed-in user
- * may accept with their session instead of retyping a password. Resolve the
- * bearer token by hand; anything invalid simply means "not signed in".
+ * may accept with their session instead of retyping a password. The session
+ * gets the same checks as on any authenticated route (current
+ * `token_version`, membership of the org the token was issued for — any org,
+ * not necessarily the invitation's), read fresh from the database; anything
+ * invalid simply means "not signed in".
  */
 async function optionalUserId(request: FastifyRequest): Promise<string | null> {
   const credential = extractCredential(request);
   if (!credential || credential.startsWith('mk_')) return null;
   try {
-    const payload = verifyJwt(credential, env.JWT_SECRET);
-    if ((await tokenVersionOf(payload.sub)) !== payload.tv) return null;
-    return payload.sub;
+    return (await verifySession(credential, { fresh: true })).userId;
   } catch {
     return null;
   }
@@ -113,20 +118,27 @@ export async function invitationRoutes(app: FastifyInstance) {
         email: invite.email,
         passwordHash: hashPassword(body.password),
         name: body.name?.trim() || invite.email.split('@')[0] || null,
+        locale: body.locale ?? null,
         // The invitation was delivered to this address.
         emailVerifiedAt: new Date(),
       });
     }
 
     // Join (idempotent when a membership already exists) and burn the invitation.
-    await db.transaction(async (tx) => {
+    const memberId = await db.transaction(async (tx) => {
       const [member] = await tx.select({ id: orgMembers.id })
         .from(orgMembers)
         .where(and(eq(orgMembers.orgId, invite.orgId), eq(orgMembers.userId, userId)))
         .limit(1);
-      if (!member) {
+      let id = member?.id;
+      if (!id) {
+        // Keys the user created during an earlier membership of this org stay
+        // revoked: a new membership must not bring them back.
+        await tx.delete(apiKeys)
+          .where(and(eq(apiKeys.orgId, invite.orgId), eq(apiKeys.createdBy, userId)));
+        id = nanoid(ID_LENGTH.MEMBER);
         await tx.insert(orgMembers).values({
-          id: nanoid(ID_LENGTH.MEMBER),
+          id,
           orgId: invite.orgId,
           userId,
           role: invite.role,
@@ -136,9 +148,10 @@ export async function invitationRoutes(app: FastifyInstance) {
         .set({ acceptedAt: new Date() })
         .where(and(eq(orgInvitations.id, invite.id), isNull(orgInvitations.acceptedAt)));
       if (claimed.affectedRows === 0) throw new AppError(410, 'This invitation has already been accepted');
+      return id;
     });
 
-    const jwt = signJwt({ sub: userId, org: invite.orgId, tv: await tokenVersionOf(userId) }, env.JWT_SECRET);
+    const jwt = signJwt({ sub: userId, org: invite.orgId, mid: memberId, tv: await tokenVersionOf(userId) }, env.JWT_SECRET);
 
     reply.code(existing ? 200 : 201);
     return {
