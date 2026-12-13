@@ -812,7 +812,7 @@ Set `WEBHOOK_URL` (instance-wide) and/or an organization's `webhookUrl` (`PATCH 
 | `ai.completed` | Transcription / subtitles / chapters finished |
 | `ai.failed` | The AI phase failed |
 
-Delivery is fire-and-forget with a 10 s timeout, and every target is re-validated against the SSRF guard (https required) immediately before delivery. **There are no retries yet** — durable delivery with backoff and a delivery log is on the roadmap.
+Delivery is asynchronous and never blocks the asset pipeline. Each request goes out over a fresh HTTPS connection (`User-Agent: Hovod-Webhook/1`): the target must use **https** and pass the SSRF guard, and the address is checked again when the connection opens, so a DNS change after validation cannot redirect it to a private network. The certificate is verified against the original hostname, redirects are not followed, the whole delivery (DNS, connection and response) must finish within **10 s**, and at most 16 KiB of the response is read. A non-2xx status, a timeout or a network error counts as a failure and is logged with the event type and the target's hostname only. **There are no retries yet**: durable delivery with backoff and a delivery log is on the roadmap.
 
 ---
 

@@ -16,7 +16,7 @@ import { nanoid } from 'nanoid';
 import {
   assets, organizations, settings, aiJobs, usageMonthly, createDb, unwrapDbError, jobs, renditions,
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
-  PLAN_LIMITS, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
+  PLAN_LIMITS, deliverWebhook, type WebhookEvent, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
   usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
 } from '@hovod/db';
 import { env } from './env.js';
@@ -197,33 +197,12 @@ async function resolveWebhookUrls(orgId: string | null): Promise<string[]> {
   return urls;
 }
 
-async function fireWebhook(event: string, data: Record<string, unknown>, orgId?: string | null): Promise<void> {
+async function fireWebhook(event: WebhookEvent, data: Record<string, unknown>, orgId?: string | null): Promise<void> {
   const urls = await resolveWebhookUrls(orgId ?? null);
   if (urls.length === 0) return;
 
   const payload = JSON.stringify({ type: event, data, timestamp: new Date().toISOString() });
-
-  await Promise.allSettled(urls.map(async (url) => {
-    // Same check as the API: a stored org URL may predate the guard, or its DNS
-    // record may since point at a private address.
-    try {
-      await assertPublicHttpUrl(url, { requireHttps: true });
-    } catch (err) {
-      console.warn(`[worker] Refusing to deliver webhook ${event} to ${url}: ${(err as Error).message}`);
-      return;
-    }
-    try {
-      await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err) {
-      console.warn(`[worker] Webhook ${event} to ${url} failed: ${(err as Error).message}`);
-    }
-  }));
+  await Promise.all(urls.map((url) => deliverWebhook(url, event, payload)));
 }
 
 /* ─── Terminal-state helpers ──────────────────────────────── */
