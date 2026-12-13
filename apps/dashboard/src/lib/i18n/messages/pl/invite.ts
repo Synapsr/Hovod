@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'To zaproszenie jest nieprawidłowe lub wygasło.',
   loading: 'Wczytywanie zaproszenia...',
   failedAccept: 'Nie udało się zaakceptować zaproszenia',
+  passwordHint: '{email} ma już konto Hovod. Wpisz hasło do tego konta, aby dołączyć.',
+  passwordOf: 'Hasło do konta {email}',
+  wrongPassword: 'Nieprawidłowe hasło do tego konta.',
+  otherAccount: 'Bieżące konto: {current}. Po akceptacji ta przeglądarka zostanie zalogowana jako {invited}.',
+  loadFailed: 'Nie udało się wczytać zaproszenia. Sprawdź połączenie i spróbuj ponownie.',
 };
 
 export default invite;

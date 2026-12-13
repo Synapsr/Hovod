@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Maksa ja alusta kohe',
   endTrialPaymentPending: 'Esimene makse nurjus. Ava arveldus, et uuendada kaarti või kinnitada makse.',
   trialUnavailable: 'Selle kontoga ei saa enam tasuta proovida. Tasulise tellimusega jätkamiseks vali pakett uuesti.',
+  paywallOrg: 'Organisatsioon: {org}',
+  goToDashboard: 'Mine juhtpaneelile',
+  cancelAccountKept: 'Sinu konto ja organisatsioon on salvestatud.',
+  signInToRestart: 'Logi sisse, et maksmist uuesti alustada',
+  pricesIn: 'Hinnad on valuutas {currency}, milles sulle arve esitatakse.',
 };
 
 export default billing;

@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Tá an cuireadh neamhbhailí nó imithe in éag.',
   loading: 'Cuireadh á lódáil...',
   failedAccept: 'Níorbh fhéidir glacadh leis an gcuireadh',
+  passwordHint: 'Tá cuntas Hovod ag {email} cheana. Cuir isteach pasfhocal an chuntais sin chun páirt a ghlacadh.',
+  passwordOf: 'Pasfhocal do {email}',
+  wrongPassword: 'Pasfhocal mícheart don chuntas seo.',
+  otherAccount: 'Tá tú sínithe isteach mar {current}. Má ghlacann tú leis, sínífear an brabhsálaí seo isteach mar {invited}.',
+  loadFailed: 'Níorbh fhéidir an cuireadh a lódáil. Seiceáil do cheangal agus bain triail eile as.',
 };
 
 export default invite;

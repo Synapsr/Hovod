@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Debitera och starta nu',
   endTrialPaymentPending: 'Den första betalningen gick inte igenom. Öppna faktureringen för att uppdatera kortet eller bekräfta betalningen.',
   trialUnavailable: 'Den gratis provperioden är inte längre tillgänglig för det här kontot. Välj en plan igen för att fortsätta med en betald prenumeration.',
+  paywallOrg: 'Organisation: {org}',
+  goToDashboard: 'Gå till instrumentpanelen',
+  cancelAccountKept: 'Ditt konto och din organisation finns kvar.',
+  signInToRestart: 'Logga in för att starta betalningen igen',
+  pricesIn: 'Priserna anges i {currency}, valutan du faktureras i.',
 };
 
 export default billing;

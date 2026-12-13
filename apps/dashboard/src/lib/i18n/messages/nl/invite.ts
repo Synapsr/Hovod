@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Deze uitnodiging is ongeldig of verlopen.',
   loading: 'Uitnodiging laden...',
   failedAccept: 'De uitnodiging kon niet worden geaccepteerd',
+  passwordHint: '{email} heeft al een Hovod-account. Voer het wachtwoord van dat account in om lid te worden.',
+  passwordOf: 'Wachtwoord voor {email}',
+  wrongPassword: 'Onjuist wachtwoord voor dit account.',
+  otherAccount: 'Je bent ingelogd als {current}. Als je accepteert, wordt deze browser ingelogd als {invited}.',
+  loadFailed: 'De uitnodiging kon niet worden geladen. Controleer je verbinding en probeer het opnieuw.',
 };
 
 export default invite;

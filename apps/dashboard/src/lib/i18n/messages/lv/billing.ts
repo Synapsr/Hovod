@@ -63,6 +63,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Maksāt un sākt tagad',
   endTrialPaymentPending: 'Pirmais maksājums neizdevās. Norēķinu sadaļā atjauniniet karti vai apstipriniet maksājumu.',
   trialUnavailable: 'Šim kontam bezmaksas izmēģinājums vairs nav pieejams. Izvēlieties plānu vēlreiz, lai turpinātu ar maksas abonementu.',
+  paywallOrg: 'Organizācija: {org}',
+  goToDashboard: 'Atvērt paneli',
+  cancelAccountKept: 'Jūsu konts un organizācija ir saglabāti.',
+  signInToRestart: 'Pierakstīties, lai atsāktu maksājumu',
+  pricesIn: 'Cenas norādītas valūtā {currency}, kurā jums tiks izrakstīti rēķini.',
 };
 
 export default billing;

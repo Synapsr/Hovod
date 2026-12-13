@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Ova pozivnica nije valjana ili je istekla.',
   loading: 'Učitavanje pozivnice...',
   failedAccept: 'Prihvaćanje pozivnice nije uspjelo',
+  passwordHint: '{email} već ima Hovod račun. Unesite lozinku tog računa da biste se pridružili.',
+  passwordOf: 'Lozinka za {email}',
+  wrongPassword: 'Netočna lozinka za ovaj račun.',
+  otherAccount: 'Prijavljeni ste kao {current}. Prihvaćanjem će se ovaj preglednik prijaviti kao {invited}.',
+  loadFailed: 'Pozivnicu nije moguće učitati. Provjerite vezu i pokušajte ponovno.',
 };
 
 export default invite;

@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Sjekk innboksen din',
   sentBody: 'Hvis det finnes en konto for {email}, er en tilbakestillingslenke på vei.',
   noEmailTitle: 'E-post er ikke konfigurert på denne serveren',
-  noEmailHint: 'En administrator kan lage en engangslenke for tilbakestilling på serveren med: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Kommandoen skriver ut en engangslenke som gjelder i én time. Kjører du Hovod fra kildekoden? Bruk node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Velg et nytt passord',
   newPassword: 'Nytt passord',
   confirmPassword: 'Bekreft passord',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Du kan nå logge inn med det nye passordet ditt.',
   invalidToken: 'Denne tilbakestillingslenken er ugyldig eller utløpt.',
   backToSignIn: 'Tilbake til innlogging',
+  noEmailBody: 'Denne serveren kan ikke sende e-post, så tilbakestillingslenken må komme fra serverens administrator, som kan lage den med denne kommandoen:',
+  noEmailYourEmail: 'E-postadressen din (fylles inn i kommandoen)',
+  noEmailCommand: 'Kommando for serveradministratoren',
+  sentHelp: 'Ingenting etter noen minutter? Sjekk søppelpostmappen eller prøv en annen adresse.',
+  tryAnotherEmail: 'Bruk en annen e-postadresse',
+  resetBody: 'Velg et nytt passord for Hovod-kontoen din.',
+  requestNewLink: 'Be om en ny lenke',
 };
 
 export default password;

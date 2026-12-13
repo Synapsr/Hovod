@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Verificați căsuța de e-mail',
   sentBody: 'Dacă există un cont pentru {email}, un link de resetare este pe drum.',
   noEmailTitle: 'E-mailul nu este configurat pe acest server',
-  noEmailHint: 'Un administrator poate genera un link unic de resetare de pe server cu: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Comanda afișează un link unic valabil o oră. Rulați Hovod din codul sursă? Folosiți node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Alegeți o parolă nouă',
   newPassword: 'Parolă nouă',
   confirmPassword: 'Confirmă parola',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Vă puteți autentifica acum cu noua parolă.',
   invalidToken: 'Acest link de resetare nu este valid sau a expirat.',
   backToSignIn: 'Înapoi la autentificare',
+  noEmailBody: 'Acest server nu poate trimite e-mailuri, așa că linkul de resetare trebuie să vină de la administratorul său, care îl poate crea cu această comandă:',
+  noEmailYourEmail: 'E-mailul dvs. (completează comanda)',
+  noEmailCommand: 'Comandă pentru administratorul serverului',
+  sentHelp: 'Nimic după câteva minute? Verificați dosarul de spam sau încercați altă adresă.',
+  tryAnotherEmail: 'Folosește alt e-mail',
+  resetBody: 'Alegeți o parolă nouă pentru contul dvs. Hovod.',
+  requestNewLink: 'Solicită un link nou',
 };
 
 export default password;

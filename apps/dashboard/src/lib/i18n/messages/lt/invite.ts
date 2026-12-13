@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Kvietimas netinkamas arba nebegalioja.',
   loading: 'Įkeliamas kvietimas...',
   failedAccept: 'Nepavyko priimti kvietimo',
+  passwordHint: '{email} jau turi Hovod paskyrą. Norėdami prisijungti, įveskite tos paskyros slaptažodį.',
+  passwordOf: '{email} slaptažodis',
+  wrongPassword: 'Neteisingas šios paskyros slaptažodis.',
+  otherAccount: 'Esate prisijungę kaip {current}. Priėmus kvietimą, ši naršyklė bus prijungta kaip {invited}.',
+  loadFailed: 'Nepavyko įkelti kvietimo. Patikrinkite ryšį ir bandykite dar kartą.',
 };
 
 export default invite;

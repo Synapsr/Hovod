@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Questo invito non è valido o è scaduto.',
   loading: "Caricamento dell'invito...",
   failedAccept: "Impossibile accettare l'invito",
+  passwordHint: "{email} ha già un account Hovod. Inserisci la password di quell'account per unirti.",
+  passwordOf: 'Password di {email}',
+  wrongPassword: 'Password errata per questo account.',
+  otherAccount: "Hai effettuato l'accesso come {current}. Accettando, questo browser accederà come {invited}.",
+  loadFailed: "Impossibile caricare l'invito. Controlla la connessione e riprova.",
 };
 
 export default invite;

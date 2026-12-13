@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Kutse on vigane või aegunud.',
   loading: 'Kutse laadimine...',
   failedAccept: 'Kutset ei saanud vastu võtta',
+  passwordHint: 'Aadressil {email} on juba Hovod konto. Liitumiseks sisesta selle konto parool.',
+  passwordOf: 'Konto {email} parool',
+  wrongPassword: 'Selle konto parool on vale.',
+  otherAccount: 'Oled sisse logitud kontoga {current}. Vastuvõtmisel logitakse see brauser sisse kontoga {invited}.',
+  loadFailed: 'Kutset ei õnnestunud laadida. Kontrolli ühendust ja proovi uuesti.',
 };
 
 export default invite;

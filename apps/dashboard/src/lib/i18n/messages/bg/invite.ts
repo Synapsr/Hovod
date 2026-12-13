@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Тази покана е невалидна или е изтекла.',
   loading: 'Зареждане на поканата...',
   failedAccept: 'Неуспешно приемане на поканата',
+  passwordHint: '{email} вече има профил в Hovod. Въведете паролата на този профил, за да се присъедините.',
+  passwordOf: 'Парола за {email}',
+  wrongPassword: 'Грешна парола за този профил.',
+  otherAccount: 'Влезли сте като {current}. При приемане този браузър ще влезе с профила {invited}.',
+  loadFailed: 'Поканата не можа да се зареди. Проверете връзката си и опитайте отново.',
 };
 
 export default invite;

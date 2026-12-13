@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Afrekenen en nu starten',
   endTrialPaymentPending: 'De eerste betaling is niet gelukt. Open de facturering om de kaart bij te werken of de betaling te bevestigen.',
   trialUnavailable: 'De gratis proefperiode is niet meer beschikbaar voor dit account. Kies opnieuw een abonnement om door te gaan met een betaald abonnement.',
+  paywallOrg: 'Organisatie: {org}',
+  goToDashboard: 'Naar het dashboard',
+  cancelAccountKept: 'Je account en organisatie blijven bewaard.',
+  signInToRestart: 'Inloggen om opnieuw af te rekenen',
+  pricesIn: 'Prijzen zijn in {currency}, de valuta waarin je wordt gefactureerd.',
 };
 
 export default billing;

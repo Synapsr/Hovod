@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Fizetés és indítás most',
   endTrialPaymentPending: 'Az első fizetés sikertelen volt. A számlázásnál frissítse a kártyát vagy erősítse meg a fizetést.',
   trialUnavailable: 'Ehhez a fiókhoz már nem érhető el ingyenes próba. A fizetős előfizetéshez válasszon újra csomagot.',
+  paywallOrg: 'Szervezet: {org}',
+  goToDashboard: 'Ugrás a vezérlőpultra',
+  cancelAccountKept: 'Fiókját és szervezetét megőriztük.',
+  signInToRestart: 'Bejelentkezés és a fizetés újrakezdése',
+  pricesIn: 'Az árak pénzneme {currency}, ebben a pénznemben számlázunk.',
 };
 
 export default billing;

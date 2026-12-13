@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Veloita ja aloita nyt',
   endTrialPaymentPending: 'Ensimmäinen maksu ei mennyt läpi. Avaa laskutus päivittääksesi kortin tai vahvistaaksesi maksun.',
   trialUnavailable: 'Ilmainen kokeilu ei ole enää saatavilla tälle tilille. Valitse paketti uudelleen jatkaaksesi maksullisella tilauksella.',
+  paywallOrg: 'Organisaatio: {org}',
+  goToDashboard: 'Siirry hallintapaneeliin',
+  cancelAccountKept: 'Tilisi ja organisaatiosi on tallennettu.',
+  signInToRestart: 'Kirjaudu sisään ja aloita maksu uudelleen',
+  pricesIn: 'Hinnat ovat valuutassa {currency}, jossa sinua laskutetaan.',
 };
 
 export default billing;

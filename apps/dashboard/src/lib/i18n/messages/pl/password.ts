@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Sprawdź skrzynkę odbiorczą',
   sentBody: 'Jeśli dla adresu {email} istnieje konto, link resetujący jest już w drodze.',
   noEmailTitle: 'Poczta e-mail nie jest skonfigurowana na tym serwerze',
-  noEmailHint: 'Administrator może wygenerować jednorazowy link resetujący na serwerze poleceniem: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Polecenie wyświetla jednorazowy link ważny przez godzinę. Uruchamiasz Hovod ze źródeł? Użyj node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Wybierz nowe hasło',
   newPassword: 'Nowe hasło',
   confirmPassword: 'Potwierdź hasło',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Możesz teraz zalogować się przy użyciu nowego hasła.',
   invalidToken: 'Ten link resetujący jest nieprawidłowy lub wygasł.',
   backToSignIn: 'Wróć do logowania',
+  noEmailBody: 'Ten serwer nie może wysyłać e-maili, więc link resetujący musi przekazać jego administrator. Może go utworzyć tym poleceniem:',
+  noEmailYourEmail: 'Twój e-mail (uzupełnia polecenie)',
+  noEmailCommand: 'Polecenie dla administratora serwera',
+  sentHelp: 'Nic nie dotarło po kilku minutach? Sprawdź folder spamu lub spróbuj innego adresu.',
+  tryAnotherEmail: 'Użyj innego adresu e-mail',
+  resetBody: 'Wybierz nowe hasło do konta Hovod.',
+  requestNewLink: 'Poproś o nowy link',
 };
 
 export default password;

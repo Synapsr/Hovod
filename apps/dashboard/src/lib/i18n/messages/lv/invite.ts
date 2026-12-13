@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Uzaicinājums nav derīgs vai ir beidzies tā termiņš.',
   loading: 'Ielādē uzaicinājumu...',
   failedAccept: 'Neizdevās pieņemt uzaicinājumu',
+  passwordHint: '{email} jau ir Hovod konts. Lai pievienotos, ievadiet šī konta paroli.',
+  passwordOf: 'Konta {email} parole',
+  wrongPassword: 'Nepareiza šī konta parole.',
+  otherAccount: 'Pašreizējais konts: {current}. Pieņemot uzaicinājumu, šajā pārlūkā tiks atvērts konts {invited}.',
+  loadFailed: 'Uzaicinājumu neizdevās ielādēt. Pārbaudiet savienojumu un mēģiniet vēlreiz.',
 };
 
 export default invite;
