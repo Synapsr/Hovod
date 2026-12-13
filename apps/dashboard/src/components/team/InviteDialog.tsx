@@ -63,7 +63,7 @@ export function InviteDialog({ action, url, actor, onCreated, onClose }: {
         ? <span className="[overflow-wrap:anywhere]">{m.replaceHint.replace('{email}', () => existing.email)}</span>
         : m.inviteMemberDesc}>
       <form onSubmit={submit}>
-        <ModalBody className="space-y-5">
+        {(!existing || error) && <ModalBody className="space-y-5">
           {!existing && <>
             <Input type="email" name="email" label={t.auth.email} placeholder={m.emailPlaceholder} maxLength={255} required data-autofocus />
             <RadioCards legend={m.role} name="role" choices={[
@@ -73,7 +73,7 @@ export function InviteDialog({ action, url, actor, onCreated, onClose }: {
             {actor !== 'owner' && <p className="text-xs text-fg-muted">{m.onlyOwners}</p>}
           </>}
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-        </ModalBody>
+        </ModalBody>}
         <ModalFooter>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t.common.cancel}</Button>
           <Button type="submit" variant="primary" loading={pending}>{submitLabel}</Button>

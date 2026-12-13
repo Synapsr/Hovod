@@ -38,14 +38,14 @@ export function MemberList({ members, actor, afterRemove }: {
 
   return (
     <>
-      <ul className="divide-y divide-border rounded-lg border border-border">
+      <ul className="divide-y divide-border rounded-lg border border-border lg:grid lg:grid-cols-[minmax(0,1fr)_10rem_auto] lg:gap-x-3">
         {members.map(member => {
           const self = member.userId === user?.sub;
           const editable = canEditMember(actor, member.role, self);
           const changeable = editable && canAssignRole(actor, member.role === 'admin' ? 'member' : 'admin');
           const roleLabel = member.role === 'admin' ? m.admin : m.member;
           return (
-            <li key={member.id} className="grid items-center gap-3 p-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_10rem_auto]">
+            <li key={member.id} className="grid items-center gap-3 p-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto] lg:col-span-full lg:grid-cols-subgrid">
               <div className="flex items-center gap-3">
                 <Avatar name={member.name || member.email} />
                 <div className="min-w-0 [overflow-wrap:anywhere]">

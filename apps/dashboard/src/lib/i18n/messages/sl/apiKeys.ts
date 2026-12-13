@@ -26,6 +26,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Prekliči ključ API',
   revokeConfirm: 'Ali res želite preklicati „{name}“?',
   revokeWarning: 'Vse aplikacije, ki uporabljajo ta ključ, bodo takoj izgubile dostop.',
+  failedPermissions: 'Vaših dovoljenj za ključe API ni bilo mogoče naložiti.',
   failedLoad: 'Ključev API ni bilo mogoče naložiti',
   failedCreate: 'Ključa ni bilo mogoče ustvariti',
   failedRevoke: 'Ključa ni bilo mogoče preklicati',
@@ -38,6 +39,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Pregled seznama videoposnetkov, podrobnosti predvajanja in analitike.',
   writeHint: 'Tudi nalaganje, urejanje in brisanje videoposnetkov ter spreminjanje nastavitev.',
   expires: 'Poteče',
+  expiresSoon: 'Kmalu poteče',
   expired: 'Potekel',
   days: {
     one: '{count} dan',

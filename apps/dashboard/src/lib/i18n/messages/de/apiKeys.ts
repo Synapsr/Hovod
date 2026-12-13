@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'API-Schlüssel widerrufen',
   revokeConfirm: 'Möchten Sie „{name}" wirklich widerrufen?',
   revokeWarning: 'Alle Anwendungen, die diesen Schlüssel verwenden, verlieren sofort den Zugriff.',
+  failedPermissions: 'Ihre Berechtigungen für API-Schlüssel konnten nicht geladen werden.',
   failedLoad: 'API-Schlüssel konnten nicht geladen werden',
   failedCreate: 'Schlüssel konnte nicht erstellt werden',
   failedRevoke: 'Schlüssel konnte nicht widerrufen werden',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Videos auflisten und Wiedergabedaten und Statistiken abrufen.',
   writeHint: 'Zusätzlich Videos hochladen, bearbeiten und löschen sowie Einstellungen ändern.',
   expires: 'Ablauf',
+  expiresSoon: 'Läuft bald ab',
   expired: 'Abgelaufen',
   days: {
     one: '{count} Tag',

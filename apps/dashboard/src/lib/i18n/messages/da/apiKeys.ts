@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Tilbagekald API-nøgle',
   revokeConfirm: 'Er du sikker på, at du vil tilbagekalde »{name}«?',
   revokeWarning: 'Applikationer, der bruger nøglen, mister straks adgangen.',
+  failedPermissions: 'Dine tilladelser til API-nøgler kunne ikke indlæses.',
   failedLoad: 'API-nøglerne kunne ikke indlæses',
   failedCreate: 'Nøglen kunne ikke oprettes',
   failedRevoke: 'Nøglen kunne ikke tilbagekaldes',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Vise videoer og se afspilningsoplysninger og statistik.',
   writeHint: 'Også uploade, redigere og slette videoer og ændre indstillinger.',
   expires: 'Udløber',
+  expiresSoon: 'Udløber snart',
   expired: 'Udløbet',
   days: {
     one: '{count} dag',

@@ -12,11 +12,22 @@ import { MemberList, RoleBadge } from '../components/team/MemberList.js';
 import { canAssignRole } from '../components/team/permissions.js';
 import { Badge, Button, ConfirmDialog, EmptyState, IconPlus, IconUsers } from '../components/ui/index.js';
 
+// The API replaces all open invitations for the address, even on a fresh invite.
+export function updateLinks(links: Record<string, CreatedInvite>, email: string, created?: CreatedInvite) {
+  const next = Object.fromEntries(Object.entries(links).filter(([, link]) => link.email !== email));
+  if (created) next[created.id] = created;
+  return next;
+}
+
 export function MembersPage() {
+  const user = getUser();
+  return <OrganizationMembers key={user?.org} user={user} />;
+}
+
+function OrganizationMembers({ user }: { user: ReturnType<typeof getUser> }) {
   const { t, fmt } = useT();
   const m = t.members;
   const client = useQueryClient();
-  const user = getUser();
   const orgId = user?.org;
   const { me, cloud, entitlement } = useSubscription();
   const { emailEnabled } = useServerConfig();
@@ -122,7 +133,7 @@ export function MembersPage() {
           setAction(null);
         }}
         onCreated={invite => {
-          setLinks(previous => ({ ...previous, [invite.id]: invite }));
+          setLinks(previous => updateLinks(previous, invite.email, invite));
           setAction({ type: 'link', invite });
           void refresh();
         }} />}
@@ -134,6 +145,7 @@ export function MembersPage() {
           } catch {
             throw new Error(m.failedRevokeInvite);
           }
+          setLinks(previous => updateLinks(previous, revoke.email));
           await refresh();
           setRevoke(null);
           heading.current?.focus();

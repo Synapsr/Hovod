@@ -22,6 +22,7 @@ export default {
   revokeApiKey: 'Revoke API Key',
   revokeConfirm: 'Are you sure you want to revoke "{name}"?',
   revokeWarning: 'Any applications using this key will immediately lose access.',
+  failedPermissions: 'Couldn’t load your API key permissions.',
   failedLoad: 'Failed to load API keys',
   failedCreate: 'Failed to create key',
   failedRevoke: 'Failed to revoke key',
@@ -34,6 +35,7 @@ export default {
   readHint: 'List videos and view playback details and analytics.',
   writeHint: 'Also upload, edit and delete videos and change settings.',
   expires: 'Expires',
+  expiresSoon: 'Expires soon',
   expired: 'Expired',
   days: {
     one: '{count} day',

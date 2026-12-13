@@ -35,7 +35,10 @@ const createKeyBody = z.object({
   /** `['read']` = GET only. Omitted or `['read','write']` = full access. */
   scopes: z.array(z.enum([API_KEY_SCOPES.READ, API_KEY_SCOPES.WRITE])).min(1).max(2).optional(),
   /** ISO timestamp; must be in the future. */
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.string().datetime().pipe(z.coerce.date()
+      .refine(date => date.getTime() > Date.now(), 'expiresAt must be in the future')
+      .refine(date => date.getTime() <= 2_147_483_647_000, 'expiresAt must be on or before 2038-01-19 03:14:07 UTC'))
+    .optional(),
 });
 const createOrgBody = z.object({
   name: z.string().min(1).max(255),
@@ -344,7 +347,13 @@ export async function orgRoutes(app: FastifyInstance) {
   app.post<{ Params: { orgId: string } }>('/v1/orgs/:orgId/api-keys', async (request, reply) => {
     // An API key is a bearer credential for the whole org — members cannot mint one.
     await assertRole(request.userId, request.params.orgId, ADMINS);
-    const body = createKeyBody.parse(request.body);
+    const parsed = createKeyBody.safeParse(request.body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues.find(issue => issue.path[0] === 'expiresAt' && issue.code === 'custom');
+      if (issue) throw new AppError(400, issue.message);
+      throw parsed.error;
+    }
+    const body = parsed.data;
 
     const entitlement = await getOrgEntitlement(request.params.orgId);
     // A session can target another organization where the user is an admin.
@@ -352,11 +361,7 @@ export async function orgRoutes(app: FastifyInstance) {
       throw new LimitError('subscription_required', 'subscription_required');
     }
 
-    let expiresAt: Date | null = null;
-    if (body.expiresAt) {
-      expiresAt = new Date(body.expiresAt);
-      if (expiresAt.getTime() <= Date.now()) throw new AppError(400, 'expiresAt must be in the future');
-    }
+    const expiresAt = body.expiresAt ?? null;
 
     // Stored scopes are normalised: a key that can write can always read.
     const scopes = body.scopes

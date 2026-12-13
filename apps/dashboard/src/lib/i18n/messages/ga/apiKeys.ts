@@ -27,6 +27,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Cúlghair eochair API',
   revokeConfirm: 'An bhfuil tú cinnte gur mian leat “{name}” a chúlghairm?',
   revokeWarning: 'Caillfidh gach feidhmchlár a úsáideann an eochair seo rochtain láithreach.',
+  failedPermissions: 'Níorbh fhéidir do cheadanna le haghaidh eochracha API a lódáil.',
   failedLoad: 'Níorbh fhéidir na heochracha API a lódáil',
   failedCreate: 'Níorbh fhéidir an eochair a chruthú',
   failedRevoke: 'Níorbh fhéidir an eochair a chúlghairm',
@@ -39,6 +40,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Liostaigh físeáin agus féach ar shonraí athsheinm agus anailísíochta.',
   writeHint: 'Uaslódáil, cuir in eagar agus scrios físeáin agus athraigh socruithe freisin.',
   expires: 'Dul in éag',
+  expiresSoon: 'Rachaidh sé in éag go luath',
   expired: 'Imithe in éag',
   days: {
     one: '{count} lá',

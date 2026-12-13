@@ -25,6 +25,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Opozovi API ključ',
   revokeConfirm: 'Jeste li sigurni da želite opozvati „{name}“?',
   revokeWarning: 'Sve aplikacije koje koriste ovaj ključ odmah će izgubiti pristup.',
+  failedPermissions: 'Nije moguće učitati vaše dozvole za API ključeve.',
   failedLoad: 'Nije uspjelo učitavanje API ključeva',
   failedCreate: 'Nije uspjelo stvaranje ključa',
   failedRevoke: 'Nije uspio opoziv ključa',
@@ -37,6 +38,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Pregled popisa videozapisa, pojedinosti reprodukcije i analitike.',
   writeHint: 'Također prijenos, uređivanje i brisanje videozapisa te promjena postavki.',
   expires: 'Istječe',
+  expiresSoon: 'Uskoro istječe',
   expired: 'Istekao',
   days: {
     one: '{count} dan',

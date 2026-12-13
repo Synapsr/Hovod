@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Återkalla API-nyckel',
   revokeConfirm: 'Vill du verkligen återkalla ”{name}”?',
   revokeWarning: 'Appar som använder nyckeln förlorar åtkomsten direkt.',
+  failedPermissions: 'Det gick inte att läsa in dina behörigheter för API-nycklar.',
   failedLoad: 'Det gick inte att läsa in API-nycklarna',
   failedCreate: 'Det gick inte att skapa nyckeln',
   failedRevoke: 'Det gick inte att återkalla nyckeln',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Lista videor och se uppspelningsinformation och statistik.',
   writeHint: 'Även ladda upp, redigera och radera videor och ändra inställningar.',
   expires: 'Upphör',
+  expiresSoon: 'Upphör snart att gälla',
   expired: 'Har upphört',
   days: {
     one: '{count} dag',

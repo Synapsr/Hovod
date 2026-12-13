@@ -45,6 +45,7 @@ export function registerErrorHandler(app: FastifyInstance) {
     if (status === 413) reply.header('connection', 'close');
 
     if (error instanceof AppError) {
+      if (error.code === 'queue_unavailable') reply.header('Retry-After', '5');
       return reply.code(error.statusCode).send(
         error.code ? { error: error.message, code: error.code } : { error: error.message },
       );

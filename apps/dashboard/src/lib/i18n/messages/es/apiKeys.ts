@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Revocar clave API',
   revokeConfirm: '¿Estás seguro de que quieres revocar "{name}"?',
   revokeWarning: 'Cualquier aplicación que use esta clave perderá acceso inmediatamente.',
+  failedPermissions: 'No se pudieron cargar tus permisos para las claves API.',
   failedLoad: 'Error al cargar las claves API',
   failedCreate: 'Error al crear la clave',
   failedRevoke: 'Error al revocar la clave',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Listar vídeos y consultar datos de reproducción y estadísticas.',
   writeHint: 'También permite subir, editar y eliminar vídeos y cambiar ajustes.',
   expires: 'Caducidad',
+  expiresSoon: 'Caduca pronto',
   expired: 'Caducada',
   days: {
     one: '{count} día',

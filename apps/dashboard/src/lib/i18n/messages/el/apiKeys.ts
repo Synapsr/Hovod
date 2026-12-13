@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Ανάκληση κλειδιού API',
   revokeConfirm: 'Να ανακληθεί το κλειδί «{name}»;',
   revokeWarning: 'Οι εφαρμογές που χρησιμοποιούν το κλειδί θα χάσουν αμέσως την πρόσβαση.',
+  failedPermissions: 'Δεν ήταν δυνατή η φόρτωση των δικαιωμάτων σας για τα κλειδιά API.',
   failedLoad: 'Αδυναμία φόρτωσης κλειδιών API',
   failedCreate: 'Αδυναμία δημιουργίας κλειδιού',
   failedRevoke: 'Αδυναμία ανάκλησης κλειδιού',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Λίστα βίντεο, στοιχεία αναπαραγωγής και αναλυτικά στοιχεία.',
   writeHint: 'Επίσης μεταφόρτωση, επεξεργασία και διαγραφή βίντεο και αλλαγή ρυθμίσεων.',
   expires: 'Λήξη',
+  expiresSoon: 'Λήγει σύντομα',
   expired: 'Έληξε',
   days: {
     one: '{count} ημέρα',

@@ -2,6 +2,7 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { aiJobs, AI_JOB_STATUS, AI_STEP_STATUS, ID_LENGTH } from '@hovod/db';
+import type { AssetWriteConnection } from './asset.js';
 
 /** The pool, or the connection an asset write holds. */
 type Database = Pick<MySql2Database, 'select' | 'update' | 'insert'>;
@@ -76,7 +77,7 @@ export class TextTrackLockError extends Error {
  * save never waits for a second pool connection.
  */
 export async function withTextTrackLock<T>(
-  connection: Pick<MySql2Database, 'execute'>,
+  connection: Pick<AssetWriteConnection, 'execute' | 'discard'>,
   assetId: string,
   fn: () => Promise<T>,
   timeoutSec = 10,
@@ -87,6 +88,11 @@ export async function withTextTrackLock<T>(
   try {
     return await fn();
   } finally {
-    await connection.execute(sql`SELECT RELEASE_LOCK(${name})`).catch(() => {});
+    try {
+      const [result] = await connection.execute(sql`SELECT RELEASE_LOCK(${name}) AS released`);
+      if (Number((result as unknown as { released: number | null }[])[0]?.released) !== 1) connection.discard();
+    } catch {
+      connection.discard();
+    }
   }
 }

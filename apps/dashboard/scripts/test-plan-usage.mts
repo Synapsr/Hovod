@@ -20,9 +20,22 @@ const DEPS = 'virtual:plan-usage-test-deps';
 const deps: Plugin = {
   name: 'plan-usage-test-deps',
   resolveId: (id) => (id === DEPS ? `\0${DEPS}` : undefined),
-  load: (id) => (id === `\0${DEPS}`
-    ? ["export { createElement } from 'react';", "export { renderToString } from 'react-dom/server';"].join('\n')
-    : undefined),
+  load(id) {
+    // Render dialog contents inline without a browser portal.
+    if (id.endsWith('/components/ui/Modal.tsx')) return `
+      import { createElement } from 'react';
+      export const Modal = ({children}) => children;
+      export const ModalBody = ({children}) => createElement('section', {'data-modal-body': true}, children);
+      export const ModalFooter = () => null;
+    `;
+    if (id === `\0${DEPS}`) return `
+      export { createElement } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { flushSync } from 'react-dom';
+      export { renderToString } from 'react-dom/server';
+      export { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+    `;
+  },
 };
 
 let vite: ViteDevServer;
@@ -77,4 +90,79 @@ test('a language with more forms gets the one its rules pick for the limit', () 
   assert.equal(usage('pl', pl, 1, 1), '1 z 1 klucza');
   assert.equal(usage('pl', pl, 1, 2), '1 z 2 kluczy (few)');
   assert.equal(usage('pl', pl, 1, 5), '1 z 5 kluczy (many)');
+});
+
+async function renderTeam(path: string, name: string, props: object) {
+  const { QueryClient, QueryClientProvider } = await vite.ssrLoadModule(DEPS);
+  const { ToastProvider } = await vite.ssrLoadModule('/src/components/ui/Toast.tsx');
+  const component = (await vite.ssrLoadModule('/src/' + path + '.tsx'))[name];
+  const client = new QueryClient();
+  const date = new Date().toISOString();
+  client.setQueryData(['api-keys', undefined], [{
+    id: 'key', name: 'Test', createdAt: date, expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  }]);
+  const value = { t: en, locale: 'en', fmt: createFormatters('en') };
+  return renderToString(createElement(I18nContext.Provider, { value },
+    createElement(QueryClientProvider, { client }, createElement(ToastProvider, null, createElement(component, props)))));
+}
+
+test('disabled write access is dimmed and explained', async () => {
+  const html = await renderTeam('components/api-keys/CreateKeyDialog', 'CreateKeyDialog', { readOnly: true });
+  assert.match(html, /has-disabled:opacity-50/);
+  assert.match(html, /subscription is inactive/);
+});
+
+test('replacement confirmation has no empty body', async () => {
+  const action = { type: 'resend', invite: { email: 'a@example.test' } };
+  const html = await renderTeam('components/team/InviteDialog', 'InviteDialog', { action, actor: 'owner' });
+  assert.match(html, /<form/);
+  assert.doesNotMatch(html, /data-modal-body/);
+});
+
+test('member rows share the desktop columns', async () => {
+  const members = ['owner', 'member'].map(role => ({ id: role, email: role + '@example.test', role, joinedAt: new Date().toISOString() }));
+  const html = await renderTeam('components/team/MemberList', 'MemberList', { actor: 'owner', members });
+  assert.equal(html.match(/lg:grid-cols-subgrid/g)?.length, 2);
+});
+
+test('the approaching expiry is announced with the date', async () => {
+  const html = await renderTeam('pages/ApiKeysPage', 'ApiKeysPage', {});
+  assert.match(html, /class="sr-only">Expires soon/);
+});
+
+test('only current invitation links survive replacement and cancellation', async () => {
+  const { updateLinks } = await vite.ssrLoadModule('/src/pages/MembersPage.tsx');
+  const a = { id: 'a', email: 'a@example.test', inviteUrl: 'first' };
+  const b = { id: 'b', email: 'b@example.test', inviteUrl: 'second' };
+  const c = { ...a, id: 'c', inviteUrl: 'replacement' };
+  const replaced = updateLinks({ a, b }, c.email, c);
+  assert.deepEqual(replaced, { b, c });
+  assert.deepEqual(updateLinks(replaced, b.email), { c });
+});
+
+test('missing session data explains why key permissions are unavailable', async () => {
+  const html = await renderTeam('pages/ApiKeysPage', 'ApiKeysPage', {});
+  assert.match(html, /role="alert"[^>]*>Couldn’t load your API key permissions/);
+});
+
+test('unrelated renders keep the expiry timer when its deadline has not changed', async t => {
+  const { useExpiryClock } = await vite.ssrLoadModule('/src/components/team/Controls.tsx');
+  const { createRoot, flushSync } = await vite.ssrLoadModule(DEPS);
+  const timers = t.mock.fn(() => 1);
+  const events = { addEventListener() {}, removeEventListener() {} };
+  const globals = globalThis as Record<string, unknown>;
+  globals.window = { ...events, HTMLIFrameElement: class {}, setTimeout: timers, clearTimeout() {} };
+  const app = createRoot({ nodeType: 1, nodeName: 'DIV', tagName: 'DIV', ownerDocument: events, ...events });
+  t.after(() => { app.unmount(); delete globals.window; });
+  const now = Date.now();
+  const items = [{ expiresAt: new Date(now + 90_000).toISOString() }];
+  function Clock() {
+    useExpiryClock(items);
+    return null;
+  }
+  flushSync(() => app.render(createElement(Clock)));
+  assert.equal(timers.mock.callCount(), 1);
+  t.mock.method(Date, 'now', () => now + 1000);
+  flushSync(() => app.render(createElement(Clock)));
+  assert.equal(timers.mock.callCount(), 1);
 });
