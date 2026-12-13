@@ -8,7 +8,7 @@ import Fastify from 'fastify';
 import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { DeleteObjectsCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
-import { aiJobs, AI_JOB_STATUS, assets, ASSET_STATUS, ID_LENGTH, jobs, JOB_STATUS, JOB_TYPE } from '@hovod/db';
+import { aiJobs, AI_JOB_STATUS, apiKeys, assets, ASSET_STATUS, ID_LENGTH, jobs, JOB_STATUS, JOB_TYPE, organizations, users } from '@hovod/db';
 
 // Requires a migrated test database, an idle Redis queue and a test bucket.
 test('DELETE protects busy assets, keeps failed deletions retryable and aborts multipart uploads', {
@@ -31,9 +31,15 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   const { s3Client } = await import('../dist/s3.js');
   const { assetRoutes } = await import('../dist/routes/assets.js');
   const { registerErrorHandler } = await import('../dist/middleware/error-handler.js');
+  const { generateApiKey } = await import('../dist/services/cloud.js');
   const app = Fastify();
   const id = nanoid(ID_LENGTH.ASSET);
   const orgId = nanoid(ID_LENGTH.ORG);
+  // The direct upload checks its credential again once the body is in, so the
+  // requests carry a real API key of this organization.
+  const userId = nanoid(ID_LENGTH.USER);
+  const keyId = nanoid(ID_LENGTH.API_KEY);
+  const key = generateApiKey(process.env.JWT_SECRET);
   const url = '/v1/assets/' + id;
   const remove = () => app.inject({ method: 'DELETE', url });
   const Bucket = process.env.S3_BUCKET;
@@ -43,10 +49,15 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
     await transcodeQueue.remove(transcodeJobId(id));
     await Promise.all([analyticsQueue.close(), transcodeQueue.close()]);
     await db.delete(assets).where(eq(assets.id, id));
+    await db.delete(organizations).where(eq(organizations.id, orgId));
+    await db.delete(users).where(eq(users.id, userId));
     await pool.end();
     s3Client.destroy();
   });
-  app.addHook('onRequest', async request => { request.orgId = orgId; });
+  await db.insert(users).values({ id: userId, email: userId + '@example.test', passwordHash: 'x', name: 'Delete test' });
+  await db.insert(organizations).values({ id: orgId, name: 'Delete test', slug: 'delete-' + orgId.toLowerCase(), ownerId: userId });
+  await db.insert(apiKeys).values({ id: keyId, orgId, name: 'Delete test', keyHash: key.hash, keyPrefix: key.prefix });
+  app.addHook('onRequest', async request => { request.orgId = orgId; request.apiKeyId = keyId; });
   registerErrorHandler(app);
   await app.register(assetRoutes);
   await db.insert(assets).values({ id, orgId, title: 'Delete test', playbackId: nanoid(ID_LENGTH.PLAYBACK), status: ASSET_STATUS.PROCESSING });
@@ -85,7 +96,7 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   await writeFile(source, 'partial upload');
   assert.equal((await remove()).statusCode, 409);
   await rm(source);
-  const direct = await app.inject({ method: 'PUT', url: url + '/upload', headers: { 'content-type': 'video/mp4' }, payload: 'video' });
+  const direct = await app.inject({ method: 'PUT', url: url + '/upload', headers: { 'content-type': 'video/mp4', 'x-api-key': key.raw }, payload: 'video' });
   assert.equal(direct.statusCode, 200, direct.body);
 
   const signed = await app.inject({ method: 'POST', url: url + '/upload-url' });

@@ -18,7 +18,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -669,7 +669,9 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     await removeMember('org_h', memberIds.get('org_h/u_hu')!);
     assert.equal((await upload.finish()).status, 401);
     assert.equal((await one("SELECT status FROM assets WHERE id = 'asset_hu'"))?.status, 'created');
-    assert.equal(existsSync(path.join(uploadDir, 'asset_hu')), false, 'the uploaded file is removed');
+    // Each attempt stages its own file in the asset's upload directory
+    const left = existsSync(path.join(uploadDir, 'asset_hu')) ? readdirSync(path.join(uploadDir, 'asset_hu')) : [];
+    assert.deepEqual(left, [], 'the uploaded file is removed');
   });
 
   await t.test('key and invitation writes check, as they write, the membership the session was issued for', async () => {
