@@ -11,7 +11,7 @@ import {
 } from '@hovod/db';
 import { db } from '../db.js';
 import { isCloud } from '../env.js';
-import { isOrgMember, isPublicRoute } from '../middleware/auth.js';
+import { memberOrgId, isPublicRoute } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 
 /**
@@ -201,7 +201,7 @@ export class LimitError extends AppError {
 async function mutationTargetOrg(request: FastifyRequest, sessionOrgId: string): Promise<string> {
   const pathOrgId = (request.params as { orgId?: unknown } | undefined)?.orgId;
   if (typeof pathOrgId !== 'string' || pathOrgId === sessionOrgId || !request.userId) return sessionOrgId;
-  return (await isOrgMember(request.userId, pathOrgId)) ? pathOrgId : sessionOrgId;
+  return (await memberOrgId(request.userId, pathOrgId)) ?? sessionOrgId;
 }
 
 /**

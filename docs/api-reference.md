@@ -69,11 +69,11 @@ Every `/v1/` endpoint requires a credential except the public ones listed below.
 | `Authorization: Bearer <jwt>` | Access token from `POST /v1/auth/login`, `/v1/auth/signup`, `/v1/auth/switch-org` or an invitation acceptance. Valid **24 hours**. |
 | `X-Api-Key: mk_live_…` | Organization API key (`POST /v1/orgs/:orgId/api-keys`). |
 
-The JWT payload is `{ sub, org, tv }` (user id, current organization id, `users.token_version`), signed HS256 with `JWT_SECRET`. It carries no plan or tier — entitlements are read from the database on every request (30 s cache), so a plan change takes effect immediately.
+The JWT payload is `{ sub, org, mid, tv }` (user id, current organization id, the `org_members.id` of the membership the token was issued for, `users.token_version`), signed HS256 with `JWT_SECRET`. It carries no plan or tier — entitlements are read from the database on every request (30 s cache), so a plan change takes effect immediately.
 
 Changing the password (`POST /v1/auth/change-password`), resetting it, or calling `POST /v1/auth/logout-all` increments `token_version` and invalidates every token issued earlier; the first two return a fresh token so the current device stays signed in.
 
-Every request made with a token also checks that the user is still a member of the token's organization. A removed member's sessions for that organization answer `401` from their next request (within 5 seconds on the other replicas of a multi-replica deployment); their other organizations are unaffected.
+Every request made with a token also checks that the membership it was issued for still exists. A removed member's sessions for that organization answer `401` from their next request (within 5 seconds on the other replicas of a multi-replica deployment); their other organizations are unaffected, and joining the organization again does not revive them. A token issued before tokens carried `mid` is accepted only if it was issued after the user joined that organization.
 
 ### API key scopes
 
@@ -84,7 +84,7 @@ Every request made with a token also checks that the user is still a member of t
 
 Only a key stored without scopes (created before scopes existed, or with `scopes` omitted) has full access; a stored value without `write` — an empty or unreadable list included — is read-only.
 
-A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the same transaction, when the member who created them is removed from the organization; a key whose creator is no longer a member answers `401`.
+A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the same transaction, when the member who created them is removed from the organization (a key being created at that moment is either revoked with them or refused); a key whose creator is no longer a member answers `401`, and is deleted — not restored — if they join the organization again.
 
 ### Public endpoints (no credential)
 
@@ -274,7 +274,7 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
 | `/v1/orgs/:orgId/members` | `GET` | any member | `id`, `userId`, `role`, `email`, `name`, `joinedAt` |
-| `/v1/orgs/:orgId/members/:memberId` | `PATCH` | owner, admin | `{ role: "admin" \| "member" }` — only an owner may grant `admin` (same rule as invitations); the owner's role cannot change |
+| `/v1/orgs/:orgId/members/:memberId` | `PATCH` | owner, admin | `{ role: "admin" \| "member" }` — only an owner may grant `admin` (same rule as invitations), even to a member who already holds it; the owner's role cannot change. `409` when the member's role changed in the meantime |
 | `/v1/orgs/:orgId/members/:memberId` | `DELETE` | owner, admin | Removes the member **and revokes the API keys they created** in one transaction (`revokedApiKeys` in the response); their sessions for the organization stop working at once. The owner cannot be removed |
 
 ### Invitations (organization side)
@@ -313,7 +313,7 @@ The invitation lasts 7 days and replaces any open invitation for the same addres
 `{ password?, name? }`.
 
 - **New account** (`requiresSignup: true`): `password` is required; the account is created with the invited address, already marked verified. → `201`
-- **Existing account**: possessing the link is not enough — send either that account's `Authorization: Bearer` token or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
+- **Existing account**: possessing the link is not enough — send either a valid `Authorization: Bearer` token of that account (on any of its organizations; checked like any authenticated request, so a token revoked by a removal or a sign-out does not count) or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
 
 ```json
 { "data": { "token": "eyJ…", "created": true,

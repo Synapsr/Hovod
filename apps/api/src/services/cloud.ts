@@ -53,11 +53,20 @@ export interface JwtPayload {
   sub: string;
   /** Organization the token is scoped to. */
   org: string;
+  /**
+   * `org_members.id` of the membership the token was issued for, so a later
+   * membership of the same user in the same org (removed, then invited again)
+   * does not revive it. Absent from tokens minted before the claim existed.
+   */
+  mid?: string;
   /** `users.token_version` at signing time — a bump invalidates the token. */
   tv: number;
   iat: number;
   exp: number;
 }
+
+/** What a caller provides to {@link signJwt}: every new token names its membership. */
+export type JwtClaims = Pick<JwtPayload, 'sub' | 'org' | 'tv'> & { mid: string };
 
 function base64url(data: string | Buffer): string {
   const buf = typeof data === 'string' ? Buffer.from(data) : data;
@@ -74,7 +83,7 @@ const JWT_HEADER = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
 export const JWT_EXPIRY_SECONDS = 24 * 60 * 60; // 24 hours
 
 /** Sign a JWT with HS256. */
-export function signJwt(payload: Omit<JwtPayload, 'iat' | 'exp'>, secret: string): string {
+export function signJwt(payload: JwtClaims, secret: string): string {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: JwtPayload = { ...payload, iat: now, exp: now + JWT_EXPIRY_SECONDS };
   const body = base64url(JSON.stringify(fullPayload));
@@ -102,6 +111,9 @@ export function verifyJwt(token: string, secret: string): JwtPayload {
     throw new Error('Invalid token payload');
   }
   if (!payload || typeof payload.sub !== 'string' || typeof payload.org !== 'string') {
+    throw new Error('Invalid token payload');
+  }
+  if (payload.mid !== undefined && typeof payload.mid !== 'string') {
     throw new Error('Invalid token payload');
   }
   if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
