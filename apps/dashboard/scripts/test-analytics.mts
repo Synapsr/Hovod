@@ -10,6 +10,7 @@ import {
   formatPeakHoursTimeZoneLabel,
   formatPeakHourTooltipLabel,
   resolveDatedPeakHourBuckets,
+  localPeakHours,
 } from '../src/components/analytics/time.ts';
 import { toDailyExportSeries, buildDailySeriesCsv } from '../src/components/analytics/csv.ts';
 import { formatStatDelta } from '../src/components/analytics/delta.ts';
@@ -318,6 +319,37 @@ test('resolveDatedPeakHourBuckets uses peakHourBuckets first, then 7d hourly tim
   );
   assert.deepEqual(fromHourly, [{ bucket: '2026-10-24T13:00:00Z', views: 4 }]);
   assert.equal(resolveDatedPeakHourBuckets(undefined, [], 'day'), undefined);
+});
+
+test('localPeakHours: the organization page and a video tab project the same buckets with the same label', () => {
+  // Late October in Paris: summer time (GMT+2) until the 25th, winter time (GMT+1) after.
+  const source = {
+    peakHours: [{ hour: 12, views: 3 }, { hour: 13, views: 1 }],
+    peakHourBuckets: [
+      { bucket: '2026-10-24T12:00:00Z', views: 3 },
+      { bucket: '2026-10-26T13:00:00Z', views: 1 },
+    ],
+    timeSeries: [],
+    granularity: 'day' as const,
+  };
+  const local = localPeakHours(source, 'fr', 'heure locale', { ianaTimeZone: 'Europe/Paris' });
+  const direct = computePeakHours({
+    data: source.peakHours, datedBuckets: source.peakHourBuckets, timeZone: 'local', locale: 'fr', ianaTimeZone: 'Europe/Paris',
+  });
+  assert.deepEqual(local.peak, direct);
+  assert.equal(local.datedBuckets, source.peakHourBuckets);
+  assert.equal(local.peak.peakStartMin, 14 * 60, '12:00 UTC on a summer-time day is 14:00 in Paris');
+  assert.equal(local.peak.usesFixedOffset, false);
+  assert.equal(local.timeZoneLabel, 'heure locale (UTC+1/UTC+2)', 'both offsets named, as on the organization page');
+
+  // No dated buckets (an older server): the current offset, flagged as such.
+  const fallback = localPeakHours({ peakHours: source.peakHours }, 'en', 'local time', {
+    ianaTimeZone: 'Asia/Kolkata', now: new Date('2026-12-13T10:00:00Z'),
+  });
+  assert.equal(fallback.datedBuckets, undefined);
+  assert.equal(fallback.peak.usesFixedOffset, true);
+  assert.equal(fallback.peak.peakStartMin, 17 * 60 + 30, '12:00 UTC is 17:30 in India');
+  assert.equal(fallback.timeZoneLabel, 'GMT+5:30');
 });
 
 test('toDailyExportSeries rejects hourly input and buildDailySeriesCsv emits RFC 4180 CRLF', () => {

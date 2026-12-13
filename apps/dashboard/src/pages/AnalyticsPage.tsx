@@ -16,16 +16,12 @@ import {
 } from '../components/ui/index.js';
 import { StatCard, type StatDelta } from '../components/analytics/StatCard.js';
 import { ViewsChart } from '../components/analytics/ViewsChart.js';
-import { PeakHoursChart } from '../components/analytics/PeakHoursChart.js';
+import { PeakHoursChart, PeakHoursMeta } from '../components/analytics/PeakHoursChart.js';
 import { DevicesChart } from '../components/analytics/DevicesChart.js';
 import { PeriodSelector } from '../components/analytics/PeriodSelector.js';
 import { AnalyticsPanel } from '../components/analytics/AnalyticsPanel.js';
 import { toDailyExportSeries, buildDailySeriesCsv, downloadCsv } from '../components/analytics/csv.js';
-import {
-  computePeakHours,
-  formatPeakHoursTimeZoneLabel,
-  resolveDatedPeakHourBuckets,
-} from '../components/analytics/time.js';
+import { localPeakHours } from '../components/analytics/time.js';
 import {
   formatCountLabel,
   referrerSharePercent,
@@ -156,34 +152,13 @@ export function AnalyticsPage() {
       : t.analytics.videoCountMany.replace('{count}', fmt.integer(s.totalAssets))
     : null;
 
-  const datedPeakBuckets = useMemo(
-    () =>
-      matchedData
-        ? resolveDatedPeakHourBuckets(
-            matchedData.peakHourBuckets,
-            matchedData.timeSeries,
-            matchedData.granularity,
-          )
-        : undefined,
-    [matchedData],
+  // Local time, DST-accurate when dated UTC buckets are present (shared with a video's Analytics tab).
+  const local = useMemo(
+    () => (matchedData ? localPeakHours(matchedData, locale, t.analytics.localTime) : null),
+    [matchedData, locale, t.analytics.localTime],
   );
-
-  const peak = useMemo(
-    () =>
-      matchedData
-        ? computePeakHours({
-            data: matchedData.peakHours,
-            datedBuckets: datedPeakBuckets,
-            timeZone: 'local',
-            locale,
-          })
-        : null,
-    [matchedData, datedPeakBuckets, locale],
-  );
-
-  const peakTzLabel = peak
-    ? formatPeakHoursTimeZoneLabel(peak, t.analytics.localTime)
-    : t.analytics.localTime;
+  const peak = local?.peak ?? null;
+  const peakTzLabel = local?.timeZoneLabel ?? t.analytics.localTime;
 
   const formatViews = (count: number) =>
     formatCountLabel(count, fmt.compact(count), t.analytics.viewCountOne, t.analytics.viewCountMany, locale);
@@ -510,17 +485,7 @@ export function AnalyticsPage() {
             {/* Peak hours (local time zone, DST-accurate when dated UTC buckets are present) */}
             <AnalyticsPanel
               title={t.analytics.peakHours}
-              meta={
-                <>
-                  <span>{peakTzLabel}</span>
-                  {peak?.usesFixedOffset && (
-                    <span> ({t.analytics.currentOffsetNote})</span>
-                  )}
-                  {peak?.peakLabel && (
-                    <span> · {t.analytics.peakHour} {peak.peakLabel}</span>
-                  )}
-                </>
-              }
+              meta={<PeakHoursMeta peak={peak} timeZoneLabel={peakTzLabel} />}
               loading={view.loading}
               error={isError || !matchedData}
               onRetry={() => refetch()}
@@ -528,7 +493,7 @@ export function AnalyticsPage() {
               {matchedData && (
                 <PeakHoursChart
                   data={matchedData.peakHours}
-                  datedBuckets={datedPeakBuckets}
+                  datedBuckets={local?.datedBuckets}
                   timeZone="local"
                   buckets={peak?.buckets}
                   timeZoneLabel={peakTzLabel}

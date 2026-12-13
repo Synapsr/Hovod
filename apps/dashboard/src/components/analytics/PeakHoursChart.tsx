@@ -16,6 +16,7 @@ import {
   formatPeakHourTooltipLabel,
   getLocalTimeZoneLabel,
   type PeakHourBucket,
+  type PeakHoursResult,
 } from './time.js';
 
 export interface PeakHoursChartProps {
@@ -29,6 +30,22 @@ export interface PeakHoursChartProps {
   buckets?: PeakHourBucket[];
   /** Optional time zone label shown in tooltips (defaults to `'UTC'` or the viewer's local zone). */
   timeZoneLabel?: string;
+}
+
+/**
+ * The peak-hours heading details shared by the organization and video
+ * analytics: the zone / offset(s) used, a note when only the current offset
+ * could be applied, and the peak hour.
+ */
+export function PeakHoursMeta({ peak, timeZoneLabel }: { peak: PeakHoursResult | null; timeZoneLabel: string }) {
+  const { t } = useT();
+  return (
+    <>
+      <span>{timeZoneLabel}</span>
+      {peak?.usesFixedOffset && <span> ({t.analytics.currentOffsetNote})</span>}
+      {peak?.peakLabel && <span> · {t.analytics.peakHour} {peak.peakLabel}</span>}
+    </>
+  );
 }
 
 /**

@@ -348,3 +348,34 @@ export function getLocalTimeZoneLabel(locale: string, date: Date = new Date(), i
     return '';
   }
 }
+
+/** Peak hours as every analytics view shows them: in the viewer's local time. */
+export interface LocalPeakHours {
+  /** Dated UTC buckets the hours were projected from, when the data has them. */
+  datedBuckets: AnalyticsUtcHourBucket[] | undefined;
+  peak: PeakHoursResult;
+  /** Heading and tooltip label: the zone / offset(s) actually used. */
+  timeZoneLabel: string;
+}
+
+/**
+ * The organization Analytics page and a video's Analytics tab share this: the
+ * API's dated UTC buckets (or a 7-day hourly series) are projected with the
+ * offset of their own date, a fixed current offset is used otherwise
+ * (`peak.usesFixedOffset`), and the label names the offset(s) actually used.
+ */
+export function localPeakHours(
+  source: {
+    peakHours: AnalyticsHourly[];
+    peakHourBuckets?: AnalyticsUtcHourBucket[];
+    timeSeries?: AnalyticsTimeSeries[];
+    granularity?: 'hour' | 'day';
+  },
+  locale: string,
+  localTimeLabel: string,
+  opts: Pick<PeakHoursOptions, 'ianaTimeZone' | 'now'> = {},
+): LocalPeakHours {
+  const datedBuckets = resolveDatedPeakHourBuckets(source.peakHourBuckets, source.timeSeries, source.granularity);
+  const peak = computePeakHours({ data: source.peakHours, datedBuckets, timeZone: 'local', locale, ...opts });
+  return { datedBuckets, peak, timeZoneLabel: formatPeakHoursTimeZoneLabel(peak, localTimeLabel) };
+}

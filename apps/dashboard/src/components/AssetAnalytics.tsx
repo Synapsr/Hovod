@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, AssetAnalytics as AssetAnalyticsType } from '../lib/types.js';
 import { api } from '../lib/api.js';
@@ -6,7 +6,8 @@ import { StatCard } from './analytics/StatCard.js';
 import { ViewsChart } from './analytics/ViewsChart.js';
 import { RetentionChart } from './analytics/RetentionChart.js';
 import { QualityDonut } from './analytics/QualityDonut.js';
-import { PeakHoursChart } from './analytics/PeakHoursChart.js';
+import { PeakHoursChart, PeakHoursMeta } from './analytics/PeakHoursChart.js';
+import { localPeakHours } from './analytics/time.js';
 import { DevicesChart } from './analytics/DevicesChart.js';
 import { useT } from '../lib/i18n/index.js';
 import { Button, EmptyState, Skeleton } from './ui/index.js';
@@ -103,7 +104,7 @@ export function PeriodSelector({
 }
 
 export function AssetAnalytics({ assetId }: { assetId: string }) {
-  const { t, fmt } = useT();
+  const { t, fmt, locale } = useT();
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
 
   const { data, isPending, isError, refetch } = useQuery({
@@ -112,6 +113,11 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
     refetchInterval: 60_000,
     placeholderData: (prev) => prev,
   });
+  // Local time, computed as on the organization Analytics page.
+  const local = useMemo(
+    () => (data ? localPeakHours(data, locale, t.analytics.localTime) : null),
+    [data, locale, t.analytics.localTime],
+  );
 
   if (isPending) {
     return (
@@ -197,13 +203,21 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
           <DevicesChart data={data.devices} />
         </div>
         <div className="p-3.5 bg-surface border border-border rounded-lg">
-          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
-            {t.analytics.peakHoursUtc}
-            {s.peakHour !== null && (
-              <span className="ml-2 text-fg-muted tabular-nums">· {t.analytics.peakHour} {String(s.peakHour).padStart(2, '0')}:00</span>
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2" data-testid="asset-peak-hours">
+            {t.analytics.peakHours}
+            {local && (
+              <span className="ml-2 text-fg-muted tabular-nums">
+                <PeakHoursMeta peak={local.peak} timeZoneLabel={local.timeZoneLabel} />
+              </span>
             )}
           </h4>
-          <PeakHoursChart data={data.peakHours} />
+          <PeakHoursChart
+            data={data.peakHours}
+            datedBuckets={local?.datedBuckets}
+            timeZone="local"
+            buckets={local?.peak.buckets}
+            timeZoneLabel={local?.timeZoneLabel}
+          />
         </div>
         <div className="p-3.5 bg-surface border border-border rounded-lg">
           <h4 className="text-[11px] font-medium text-fg-subtle mb-2">{t.analytics.topReferrers}</h4>
