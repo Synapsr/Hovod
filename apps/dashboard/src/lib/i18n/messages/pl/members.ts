@@ -2,7 +2,12 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Członkowie',
-  subtitle: '{count} członków w tej organizacji',
+  subtitle: {
+    one: '{count} członek w tej organizacji',
+    few: '{count} członków w tej organizacji',
+    many: '{count} członków w tej organizacji',
+    other: '{count} członka w tej organizacji',
+  },
   member: 'Członek',
   role: 'Rola',
   joined: 'Dołączył(a)',
@@ -32,10 +37,13 @@ const members: Messages<'members'> = {
   failedInvite: 'Nie udało się utworzyć zaproszenia.',
   failedRevokeInvite: 'Nie udało się anulować zaproszenia',
   failedLoadInvitations: 'Nie udało się wczytać zaproszeń',
-  oneMember: '{count} członek w tej organizacji',
   noMembers: 'Brak członków',
-  seats: 'Wykorzystano {count} z {limit} miejsc, w tym oczekujące zaproszenia',
-  oneSeat: 'Wykorzystano {count} z {limit} miejsca',
+  seats: {
+    one: 'Wykorzystano {used} z {count} miejsca',
+    few: 'Wykorzystano {used} z {count} miejsc, w tym oczekujące zaproszenia',
+    many: 'Wykorzystano {used} z {count} miejsc, w tym oczekujące zaproszenia',
+    other: 'Wykorzystano {used} z {count} miejsca, w tym oczekujące zaproszenia',
+  },
   memberHint: 'Przesyłanie i zarządzanie filmami, przeglądanie statystyk i podgląd szczegółów kluczy API.',
   adminHint: 'Dodatkowo zapraszanie i usuwanie członków oraz zarządzanie kluczami API.',
   linkCreated: 'Utworzono link zaproszenia',

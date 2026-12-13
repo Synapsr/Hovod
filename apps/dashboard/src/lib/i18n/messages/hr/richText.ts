@@ -12,7 +12,11 @@ const richText: Messages<'richText'> = {
   applyLink: 'Primijeni',
   removeLink: 'Ukloni poveznicu',
   invalidLink: 'Unesite web adresu (https://…) ili poveznicu e-pošte (mailto:…).',
-  charactersLeft: 'Preostalo znakova: {count}',
+  charactersLeft: {
+    one: 'Preostao je {count} znak',
+    few: 'Preostala su {count} znaka',
+    other: 'Preostalo je {count} znakova',
+  },
 };
 
 export default richText;

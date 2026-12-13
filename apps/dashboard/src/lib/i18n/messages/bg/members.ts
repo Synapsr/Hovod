@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Членове',
-  subtitle: '{count} членове в тази организация',
+  subtitle: {
+    one: '{count} член в тази организация',
+    other: '{count} членове в тази организация',
+  },
   member: 'Член',
   role: 'Роля',
   joined: 'Присъединен',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Поканата не можа да бъде създадена.',
   failedRevokeInvite: 'Неуспешна отмяна на поканата',
   failedLoadInvitations: 'Неуспешно зареждане на поканите',
-  oneMember: '{count} член в тази организация',
   noMembers: 'Все още няма членове',
-  seats: 'Използвани {count} от {limit} места, включително чакащите покани',
-  oneSeat: 'Използвано {count} от {limit} място',
+  seats: {
+    one: 'Използвано {used} от {count} място',
+    other: 'Използвани {used} от {count} места, включително чакащите покани',
+  },
   memberHint: 'Качване и управление на видеоклипове, преглед на анализи и подробности за API ключове.',
   adminHint: 'Също така канене и премахване на членове и управление на API ключове.',
   linkCreated: 'Връзката за покана е създадена',

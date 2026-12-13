@@ -2,8 +2,11 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Komentáře',
-  count_one: '{count} komentář',
-  count_other: '{count} komentářů',
+  count: {
+    one: '{count} komentář',
+    few: '{count} komentáře',
+    other: '{count} komentářů',
+  },
   sort: 'Seřadit komentáře',
   sortNewest: 'Nejnovější',
   sortOldest: 'Nejstarší',
@@ -24,9 +27,16 @@ const comments: Messages<'comments'> = {
   name: 'Jméno',
   email: 'E-mail',
   invalidEmail: 'Zadejte platnou e-mailovou adresu.',
-  markers_one: '{count} komentář v tomto místě',
-  markers_other: '{count} komentářů v tomto místě',
-  subset: 'Zobrazuje se {shown} nejnovějších z {total} komentářů. Řazení platí pro tento výběr.',
+  markers: {
+    one: '{count} komentář v tomto místě',
+    few: '{count} komentáře v tomto místě',
+    other: '{count} komentářů v tomto místě',
+  },
+  subset: {
+    one: 'Zobrazuje se {shown} nejnovějších z {count} komentáře. Řazení platí pro tento výběr.',
+    few: 'Zobrazuje se {shown} nejnovějších z {count} komentářů. Řazení platí pro tento výběr.',
+    other: 'Zobrazuje se {shown} nejnovějších z {count} komentářů. Řazení platí pro tento výběr.',
+  },
 };
 
 export default comments;

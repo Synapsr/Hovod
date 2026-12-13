@@ -50,8 +50,11 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Dokumentacija za vlastiti hosting',
   trialEndsOn: 'Besplatno probno razdoblje završava {date}, a zatim počinje vaš paket',
   trialUsage: 'Kvote probnog razdoblja vrijede za cijelo probno razdoblje. Kvote vašeg paketa primjenjuju se nakon njegova početka.',
-  trialLeft: 'Probno razdoblje · još {n} dana',
-  trialLeftOne: 'Probno razdoblje · još 1 dan',
+  trialLeft: {
+    one: 'Probno razdoblje · još {count} dan',
+    few: 'Probno razdoblje · još {count} dana',
+    other: 'Probno razdoblje · još {count} dana',
+  },
   trialLeftToday: 'Probno razdoblje · završava danas',
   trialLeftTitle: 'Vaše besplatno probno razdoblje završava {date}. Do tada vrijede smanjene kvote.',
   endTrialNow: 'Pokreni pretplatu odmah',

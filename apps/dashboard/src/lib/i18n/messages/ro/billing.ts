@@ -50,8 +50,11 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Documentație pentru găzduire proprie',
   trialEndsOn: 'Perioada de probă gratuită se încheie pe {date}, apoi începe planul dvs.',
   trialUsage: 'Cotele perioadei de probă se aplică pe toată durata acesteia. Cotele planului dvs. intră în vigoare odată cu începerea lui.',
-  trialLeft: 'Perioadă de probă · {n} zile rămase',
-  trialLeftOne: 'Perioadă de probă · 1 zi rămasă',
+  trialLeft: {
+    one: 'Perioadă de probă · {count} zi rămasă',
+    few: 'Perioadă de probă · {count} zile rămase',
+    other: 'Perioadă de probă · {count} de zile rămase',
+  },
   trialLeftToday: 'Perioadă de probă · se încheie azi',
   trialLeftTitle: 'Perioada de probă gratuită se încheie pe {date}. Până atunci se aplică cote reduse.',
   endTrialNow: 'Începe abonamentul acum',

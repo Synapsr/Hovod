@@ -2,7 +2,11 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Členové',
-  subtitle: '{count} členů v této organizaci',
+  subtitle: {
+    one: '{count} člen v této organizaci',
+    few: '{count} členové v této organizaci',
+    other: '{count} členů v této organizaci',
+  },
   member: 'Člen',
   role: 'Role',
   joined: 'Připojeno',
@@ -32,10 +36,12 @@ const members: Messages<'members'> = {
   failedInvite: 'Nepodařilo se vytvořit pozvánku.',
   failedRevokeInvite: 'Nepodařilo se zrušit pozvánku',
   failedLoadInvitations: 'Nepodařilo se načíst pozvánky',
-  oneMember: '{count} člen v této organizaci',
   noMembers: 'Zatím žádní členové',
-  seats: 'Využito {count} z {limit} míst, včetně čekajících pozvánek',
-  oneSeat: 'Využito {count} z {limit} místa',
+  seats: {
+    one: 'Využito {used} z {count} místa',
+    few: 'Využito {used} z {count} míst, včetně čekajících pozvánek',
+    other: 'Využito {used} z {count} míst, včetně čekajících pozvánek',
+  },
   memberHint: 'Nahrávání a správa videí, zobrazení analytiky a detailů API klíčů.',
   adminHint: 'Navíc zvaní a odebírání členů a správa API klíčů.',
   linkCreated: 'Odkaz pozvánky vytvořen',

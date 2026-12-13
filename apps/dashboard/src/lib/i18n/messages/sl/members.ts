@@ -2,7 +2,12 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Člani',
-  subtitle: '{count} članov v tej organizaciji',
+  subtitle: {
+    one: '{count} član v tej organizaciji',
+    two: '{count} člana v tej organizaciji',
+    few: '{count} člani v tej organizaciji',
+    other: '{count} članov v tej organizaciji',
+  },
   member: 'Član',
   role: 'Vloga',
   joined: 'Pridružen',
@@ -32,10 +37,13 @@ const members: Messages<'members'> = {
   failedInvite: 'Povabila ni bilo mogoče ustvariti.',
   failedRevokeInvite: 'Povabila ni bilo mogoče preklicati',
   failedLoadInvitations: 'Povabil ni bilo mogoče naložiti',
-  oneMember: '{count} član v tej organizaciji',
   noMembers: 'Še ni članov',
-  seats: 'Porabljenih {count} od {limit} mest, vključno s čakajočimi povabili',
-  oneSeat: 'Porabljeno {count} od {limit} mesta',
+  seats: {
+    one: 'Porabljeno {used} od {count} mesta',
+    two: 'Porabljenih {used} od {count} mest, vključno s čakajočimi povabili',
+    few: 'Porabljenih {used} od {count} mest, vključno s čakajočimi povabili',
+    other: 'Porabljenih {used} od {count} mest, vključno s čakajočimi povabili',
+  },
   memberHint: 'Nalaganje in upravljanje videoposnetkov, ogled analitike in podrobnosti ključev API.',
   adminHint: 'Tudi vabljenje in odstranjevanje članov ter upravljanje ključev API.',
   linkCreated: 'Povezava za povabilo ustvarjena',

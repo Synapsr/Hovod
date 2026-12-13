@@ -100,7 +100,10 @@ const videoDetail: Messages<'videoDetail'> = {
   loadTheirs: 'Зареждане на тяхната версия',
   keepMine: 'Запазване на моята',
   transcriptConflictOne: 'Този ред също беше променен на друго място. Изберете кой текст да запазите преди съхраняване.',
-  transcriptConflictOther: '{count} реда също бяха променени на друго място. Изберете за всеки кой текст да запазите преди съхраняване.',
+  transcriptConflict: {
+    one: '{count} ред също беше променен на друго място. Изберете кой текст да запазите преди съхраняване.',
+    other: '{count} реда също бяха променени на друго място. Изберете за всеки кой текст да запазите преди съхраняване.',
+  },
   changedElsewhere: 'Променено на друго място на:',
   useTheirText: 'Използване на този текст',
 
@@ -133,8 +136,10 @@ const videoDetail: Messages<'videoDetail'> = {
   noTranscript: 'Няма транскрипция за този видеоклип.',
   searchTranscript: 'Търсене в транскрипцията',
   noTranscriptMatch: 'Няма ред, съответстващ на търсенето.',
-  segmentsOne: '{count} ред',
-  segmentsOther: '{count} реда',
+  segments: {
+    one: '{count} ред',
+    other: '{count} реда',
+  },
   playFrom: 'Възпроизвеждане от {time}',
   segmentAt: 'Ред в {time}',
   saveTranscript: 'Запазване на транскрипцията',
@@ -159,8 +164,10 @@ const videoDetail: Messages<'videoDetail'> = {
   noViewsHint: 'Тук се отчитат пусканията от публичната страница и вгражданията. Вашите собствени прегледи не се броят.',
 
   commentsTitle: 'Коментари',
-  commentsCountOne: '{count} коментар',
-  commentsCountOther: '{count} коментара',
+  commentsCount: {
+    one: '{count} коментар',
+    other: '{count} коментара',
+  },
   commentsWhenReady: 'Коментарите се отварят, щом видеоклипът е готов',
   commentsReadOnly: 'Само собственици и администратори могат да изтриват коментари.',
   commentsToggleHint: 'Изключете коментарите, за да ги скриете и да спрете новите на публичната страница.',
@@ -186,8 +193,10 @@ const videoDetail: Messages<'videoDetail'> = {
   codec: 'Кодек',
   size: 'Размер',
   estimated: 'приблизително',
-  qualitiesOne: '{count} качество, стриймвано през HLS',
-  qualitiesOther: '{count} качества, стриймвани през HLS',
+  qualities: {
+    one: '{count} качество, стриймвано през HLS',
+    other: '{count} качества, стриймвани през HLS',
+  },
   metadata: 'Потребителски метаданни',
   metadataHint: 'Двойки ключ–стойност за вашата интеграция, връщани от API и достъпни за филтриране в списъци.',
   metadataEmpty: 'Няма метаданни',

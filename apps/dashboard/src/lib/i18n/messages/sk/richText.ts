@@ -12,7 +12,11 @@ const richText: Messages<'richText'> = {
   applyLink: 'Použiť',
   removeLink: 'Odobrať odkaz',
   invalidLink: 'Zadajte webovú adresu (https://…) alebo e-mailový odkaz (mailto:…).',
-  charactersLeft: 'Zostáva znakov: {count}',
+  charactersLeft: {
+    one: 'Zostáva {count} znak',
+    few: 'Zostávajú {count} znaky',
+    other: 'Zostáva {count} znakov',
+  },
 };
 
 export default richText;

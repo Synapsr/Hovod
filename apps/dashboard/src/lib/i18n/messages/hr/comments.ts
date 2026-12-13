@@ -2,8 +2,11 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Komentari',
-  count_one: '{count} komentar',
-  count_other: '{count} komentara',
+  count: {
+    one: '{count} komentar',
+    few: '{count} komentara',
+    other: '{count} komentara',
+  },
   sort: 'Sortiraj komentare',
   sortNewest: 'Najnoviji',
   sortOldest: 'Najstariji',
@@ -24,9 +27,16 @@ const comments: Messages<'comments'> = {
   name: 'Ime',
   email: 'E-pošta',
   invalidEmail: 'Unesite valjanu adresu e-pošte.',
-  markers_one: '{count} komentar ovdje',
-  markers_other: '{count} komentara ovdje',
-  subset: 'Prikazano je {shown} najnovijih od ukupno {total} komentara. Sortiranje se odnosi na njih.',
+  markers: {
+    one: '{count} komentar ovdje',
+    few: '{count} komentara ovdje',
+    other: '{count} komentara ovdje',
+  },
+  subset: {
+    one: 'Prikazano je {shown} najnovijih od ukupno {count} komentara. Sortiranje se odnosi na njih.',
+    few: 'Prikazano je {shown} najnovijih od ukupno {count} komentara. Sortiranje se odnosi na njih.',
+    other: 'Prikazano je {shown} najnovijih od ukupno {count} komentara. Sortiranje se odnosi na njih.',
+  },
 };
 
 export default comments;

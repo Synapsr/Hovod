@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Прилагане',
   removeLink: 'Премахване на връзката',
   invalidLink: 'Въведете уеб адрес (https://…) или имейл връзка (mailto:…).',
-  charactersLeft: 'Оставащи знаци: {count}',
+  charactersLeft: {
+    one: 'Остава {count} знак',
+    other: 'Остават {count} знака',
+  },
 };
 
 export default richText;

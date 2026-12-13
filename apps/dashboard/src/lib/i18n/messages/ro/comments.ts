@@ -2,8 +2,11 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Comentarii',
-  count_one: '{count} comentariu',
-  count_other: '{count} comentarii',
+  count: {
+    one: '{count} comentariu',
+    few: '{count} comentarii',
+    other: '{count} de comentarii',
+  },
   sort: 'Sortează comentariile',
   sortNewest: 'Cele mai noi',
   sortOldest: 'Cele mai vechi',
@@ -24,9 +27,16 @@ const comments: Messages<'comments'> = {
   name: 'Nume',
   email: 'E-mail',
   invalidEmail: 'Introduceți o adresă de e-mail validă.',
-  markers_one: '{count} comentariu aici',
-  markers_other: '{count} comentarii aici',
-  subset: 'Se afișează ultimele {shown} din {total} comentarii. Sortarea se aplică acestora.',
+  markers: {
+    one: '{count} comentariu aici',
+    few: '{count} comentarii aici',
+    other: '{count} de comentarii aici',
+  },
+  subset: {
+    one: 'Se afișează ultimele {shown} din {count} comentariu. Sortarea se aplică acestora.',
+    few: 'Se afișează ultimele {shown} din {count} comentarii. Sortarea se aplică acestora.',
+    other: 'Se afișează ultimele {shown} din {count} de comentarii. Sortarea se aplică acestora.',
+  },
 };
 
 export default comments;

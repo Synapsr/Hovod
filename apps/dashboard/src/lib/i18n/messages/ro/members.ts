@@ -2,7 +2,11 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Membri',
-  subtitle: '{count} membri în această organizație',
+  subtitle: {
+    one: '{count} membru în această organizație',
+    few: '{count} membri în această organizație',
+    other: '{count} de membri în această organizație',
+  },
   member: 'Membru',
   role: 'Rol',
   joined: 'Alăturat',
@@ -32,10 +36,12 @@ const members: Messages<'members'> = {
   failedInvite: 'Invitația nu a putut fi creată.',
   failedRevokeInvite: 'Invitația nu a putut fi anulată',
   failedLoadInvitations: 'Invitațiile nu au putut fi încărcate',
-  oneMember: '{count} membru în această organizație',
   noMembers: 'Nu există încă membri',
-  seats: '{count} din {limit} locuri utilizate, inclusiv invitațiile în așteptare',
-  oneSeat: '{count} din {limit} loc utilizat',
+  seats: {
+    one: '{used} din {count} loc utilizat',
+    few: '{used} din {count} locuri utilizate, inclusiv invitațiile în așteptare',
+    other: '{used} din {count} de locuri utilizate, inclusiv invitațiile în așteptare',
+  },
   memberHint: 'Încărcare și gestionare videoclipuri, vizualizare statistici și detalii despre cheile API.',
   adminHint: 'Include și invitarea și eliminarea membrilor, precum și gestionarea cheilor API.',
   linkCreated: 'Link de invitație creat',

@@ -109,10 +109,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Текуща парола',
   currentPasswordRequired: 'Въведете текущата си парола',
   newPassword: 'Нова парола',
-  newPasswordHint: 'Поне {count} знака.',
+  newPasswordHint: {
+    one: 'Поне {count} знак.',
+    other: 'Поне {count} знака.',
+  },
   confirmPassword: 'Потвърждаване на новата парола',
-  passwordTooShort: 'Използвайте поне {count} знака.',
-  passwordTooLong: 'Използвайте най-много {count} знака.',
+  passwordTooShort: {
+    one: 'Използвайте поне {count} знак.',
+    other: 'Използвайте поне {count} знака.',
+  },
+  passwordTooLong: {
+    one: 'Използвайте най-много {count} знак.',
+    other: 'Използвайте най-много {count} знака.',
+  },
   passwordMismatch: 'Двете пароли не съвпадат.',
   wrongCurrentPassword: 'Текущата парола е неправилна.',
   tooManyAttempts: 'Твърде много опити. Изчакайте минута и опитайте отново.',

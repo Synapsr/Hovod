@@ -50,8 +50,11 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Dokumentácia vlastného hostingu',
   trialEndsOn: 'Bezplatné skúšobné obdobie končí {date}, potom začne váš plán',
   trialUsage: 'Kvóty skúšobného obdobia platia pre celé skúšobné obdobie. Kvóty vášho plánu začnú platiť po jeho spustení.',
-  trialLeft: 'Skúšobné obdobie · zostáva {n} dní',
-  trialLeftOne: 'Skúšobné obdobie · zostáva 1 deň',
+  trialLeft: {
+    one: 'Skúšobné obdobie · zostáva {count} deň',
+    few: 'Skúšobné obdobie · zostávajú {count} dni',
+    other: 'Skúšobné obdobie · zostáva {count} dní',
+  },
   trialLeftToday: 'Skúšobné obdobie · končí dnes',
   trialLeftTitle: 'Bezplatné skúšobné obdobie končí {date}. Dovtedy platia znížené kvóty.',
   endTrialNow: 'Spustiť predplatné teraz',
