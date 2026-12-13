@@ -733,11 +733,10 @@ export async function assetRoutes(app: FastifyInstance) {
       try {
         // An unfinished multipart upload holds parts that no listing shows, and
         // the sweep only knows assets that still exist: abort it now (the key
-        // the asset records, and the legacy fixed key).
+        // the asset records, whatever its status since an import can move the
+        // asset on while that upload is unfinished, and the legacy fixed key).
         const multipartKeys = new Set([getSourceKey(asset.id)]);
-        if (asset.status === ASSET_STATUS.CREATED && sourceKeyAsset(asset.sourceKey) === asset.id) {
-          multipartKeys.add(asset.sourceKey!);
-        }
+        if (sourceKeyAsset(asset.sourceKey) === asset.id) multipartKeys.add(asset.sourceKey!);
         for (const key of multipartKeys) {
           await abortSourceUploads(s3Client, env.S3_BUCKET, key, (err) => {
             request.log.warn({ err, assetId: asset.id }, 'Cannot list multipart uploads. Skipping unfinished parts.');
