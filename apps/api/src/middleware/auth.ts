@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { eq } from 'drizzle-orm';
-import { apiKeys, users } from '@hovod/db';
+import { and, eq, sql } from 'drizzle-orm';
+import { apiKeys, orgMembers, users } from '@hovod/db';
 import { env, apiKeySecret } from '../env.js';
 import { db } from '../db.js';
 import { verifyJwt, hashApiKey, scopesAllowWrite } from '../services/cloud.js';
@@ -58,33 +58,84 @@ export function extractCredential(request: FastifyRequest): string | undefined {
   return apiKey || bearer || undefined;
 }
 
-/* ─── token_version cache ────────────────────────────────── */
+/* ─── Session state cache (token_version + membership) ───── */
 
-const TOKEN_VERSION_TTL_MS = 60_000;
-const tokenVersionCache = new Map<string, { value: number; expiresAt: number }>();
+/**
+ * How long a successful session check is reused by this process. Removing a
+ * member or bumping `token_version` clears the entry here at once; other
+ * replicas see the change within this window.
+ */
+export const SESSION_CACHE_TTL_MS = 5_000;
+/** Users kept in the cache before expired entries are swept. */
+const SESSION_CACHE_MAX_USERS = 10_000;
 
-/** Drop a user's cached token_version so a bump takes effect immediately in this process. */
-export function invalidateTokenVersion(userId: string): void {
-  tokenVersionCache.delete(userId);
+interface SessionState {
+  tokenVersion: number;
+  /** Whether the user is a member of the org the entry is keyed by. */
+  member: boolean;
 }
 
-/** Current `users.token_version`, cached for 60 s. Returns null when the user is gone. */
-async function currentTokenVersion(userId: string): Promise<number | null> {
-  const cached = tokenVersionCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
+/** userId → orgId → state. Only positive answers (user exists and is a member) are cached. */
+const sessionCache = new Map<string, Map<string, { value: SessionState; expiresAt: number }>>();
+
+/** Forget every cached session check of a user (token_version bump, account change). */
+export function invalidateTokenVersion(userId: string): void {
+  sessionCache.delete(userId);
+}
+
+/** Forget the cached membership of a user in one org, so its removal takes effect immediately. */
+export function invalidateMembership(userId: string, orgId: string): void {
+  sessionCache.get(userId)?.delete(orgId);
+}
+
+function sweepSessionCache(now: number): void {
+  for (const [userId, orgs] of sessionCache) {
+    for (const [orgId, entry] of orgs) {
+      if (entry.expiresAt <= now) orgs.delete(orgId);
+    }
+    if (orgs.size === 0) sessionCache.delete(userId);
+  }
+  if (sessionCache.size >= SESSION_CACHE_MAX_USERS) sessionCache.clear();
+}
+
+/**
+ * `users.token_version` and the user's membership in `orgId`, read together in
+ * one indexed lookup. Returns null when the user is gone.
+ */
+async function sessionState(userId: string, orgId: string): Promise<SessionState | null> {
+  const now = Date.now();
+  const cached = sessionCache.get(userId)?.get(orgId);
+  if (cached && cached.expiresAt > now) return cached.value;
 
   const [row] = await db
-    .select({ tokenVersion: users.tokenVersion })
+    .select({ tokenVersion: users.tokenVersion, memberId: orgMembers.id })
     .from(users)
+    .leftJoin(orgMembers, and(eq(orgMembers.userId, users.id), eq(orgMembers.orgId, orgId)))
     .where(eq(users.id, userId))
     .limit(1);
 
   if (!row) {
-    tokenVersionCache.delete(userId);
+    sessionCache.delete(userId);
     return null;
   }
-  tokenVersionCache.set(userId, { value: row.tokenVersion, expiresAt: Date.now() + TOKEN_VERSION_TTL_MS });
-  return row.tokenVersion;
+  const value: SessionState = { tokenVersion: row.tokenVersion, member: row.memberId !== null };
+  if (value.member) {
+    if (sessionCache.size >= SESSION_CACHE_MAX_USERS) sweepSessionCache(now);
+    let orgs = sessionCache.get(userId);
+    if (!orgs) {
+      orgs = new Map();
+      sessionCache.set(userId, orgs);
+    }
+    orgs.set(orgId, { value, expiresAt: now + SESSION_CACHE_TTL_MS });
+  } else {
+    invalidateMembership(userId, orgId);
+  }
+  return value;
+}
+
+/** Whether the user is currently a member of the org (same short cache as session checks). */
+export async function isOrgMember(userId: string, orgId: string): Promise<boolean> {
+  return (await sessionState(userId, orgId))?.member ?? false;
 }
 
 /* ─── Rate limiters injected from the app ────────────────── */
@@ -158,17 +209,33 @@ export function registerAuth(app: FastifyInstance, limiters: AuthLimiters = {}) 
 
 /* ─── Auth resolvers ─────────────────────────────────────── */
 
-async function resolveJwt(request: FastifyRequest, token: string): Promise<void> {
+/**
+ * Verify a dashboard session token: signature and expiry, the account's current
+ * `token_version`, and that the user is still a member of the org the token is
+ * scoped to. Throws an {@link AuthError} (401) otherwise.
+ *
+ * Also used outside the auth hook (public playback's `canEdit`), so every
+ * place that trusts a JWT applies the same checks.
+ */
+export async function verifySession(token: string): Promise<{ userId: string; orgId: string }> {
   const payload = verifyJwt(token, env.JWT_SECRET);
 
-  const tokenVersion = await currentTokenVersion(payload.sub);
-  if (tokenVersion === null) throw new AuthError('Account no longer exists');
-  if (tokenVersion !== payload.tv) {
+  const state = await sessionState(payload.sub, payload.org);
+  if (!state) throw new AuthError('Account no longer exists');
+  if (state.tokenVersion !== payload.tv) {
     throw new AuthError('Session expired — please sign in again');
   }
+  if (!state.member) {
+    throw new AuthError('You are no longer a member of this organization — please sign in again');
+  }
 
-  request.userId = payload.sub;
-  request.orgId = payload.org;
+  return { userId: payload.sub, orgId: payload.org };
+}
+
+async function resolveJwt(request: FastifyRequest, token: string): Promise<void> {
+  const session = await verifySession(token);
+  request.userId = session.userId;
+  request.orgId = session.orgId;
 }
 
 async function resolveApiKey(request: FastifyRequest, rawKey: string): Promise<void> {
@@ -178,13 +245,22 @@ async function resolveApiKey(request: FastifyRequest, rawKey: string): Promise<v
       orgId: apiKeys.orgId,
       keyId: apiKeys.id,
       expiresAt: apiKeys.expiresAt,
-      scopes: apiKeys.scopes,
+      // As text on both MySQL and MariaDB, so only a SQL NULL reads as a legacy key.
+      scopes: sql<string | null>`CAST(${apiKeys.scopes} AS CHAR)`,
+      createdBy: apiKeys.createdBy,
+      creatorMemberId: orgMembers.id,
     })
     .from(apiKeys)
+    .leftJoin(orgMembers, and(eq(orgMembers.orgId, apiKeys.orgId), eq(orgMembers.userId, apiKeys.createdBy)))
     .where(eq(apiKeys.keyHash, hash))
     .limit(1);
 
   if (!row) throw new AuthError('Invalid API key');
+  // Removing a member deletes their keys; refuse any key whose creator is no
+  // longer a member anyway (a key minted while the removal was in flight).
+  if (row.createdBy !== null && row.creatorMemberId === null) {
+    throw new AuthError('API key has been revoked');
+  }
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
     throw new AuthError('API key has expired');
   }

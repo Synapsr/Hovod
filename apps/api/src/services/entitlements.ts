@@ -11,7 +11,7 @@ import {
 } from '@hovod/db';
 import { db } from '../db.js';
 import { isCloud } from '../env.js';
-import { isPublicRoute } from '../middleware/auth.js';
+import { isOrgMember, isPublicRoute } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 
 /**
@@ -192,6 +192,19 @@ export class LimitError extends AppError {
 }
 
 /**
+ * The org a mutation acts on. Org-scoped routes (`/v1/orgs/:orgId/…`) name it in
+ * the path, and for a member of several orgs it can differ from the org of the
+ * session. The path org is used once the caller's membership in it is
+ * confirmed; otherwise (API keys, non-members — the route answers 404 for them,
+ * and they must not learn that org's subscription state) the session org is.
+ */
+async function mutationTargetOrg(request: FastifyRequest, sessionOrgId: string): Promise<string> {
+  const pathOrgId = (request.params as { orgId?: unknown } | undefined)?.orgId;
+  if (typeof pathOrgId !== 'string' || pathOrgId === sessionOrgId || !request.userId) return sessionOrgId;
+  return (await isOrgMember(request.userId, pathOrgId)) ? pathOrgId : sessionOrgId;
+}
+
+/**
  * `requireActiveSubscription` — global preHandler (registered after auth).
  *
  * Read-only and pending orgs may still GET (their videos keep playing and the
@@ -204,7 +217,7 @@ export async function requireActiveSubscription(request: FastifyRequest, reply: 
   if (READ_METHODS.has(request.method)) return;
   if (!request.orgId) return; // auth already rejected it (or a public route slipped through)
 
-  const entitlement = await getOrgEntitlement(request.orgId);
+  const entitlement = await getOrgEntitlement(await mutationTargetOrg(request, request.orgId));
   if (canMutate(entitlement)) return;
 
   await reply.code(402).send({

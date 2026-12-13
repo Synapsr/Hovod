@@ -73,14 +73,18 @@ The JWT payload is `{ sub, org, tv }` (user id, current organization id, `users.
 
 Changing the password (`POST /v1/auth/change-password`), resetting it, or calling `POST /v1/auth/logout-all` increments `token_version` and invalidates every token issued earlier; the first two return a fresh token so the current device stays signed in.
 
+Every request made with a token also checks that the user is still a member of the token's organization. A removed member's sessions for that organization answer `401` from their next request (within 5 seconds on the other replicas of a multi-replica deployment); their other organizations are unaffected.
+
 ### API key scopes
 
 | `scopes` | Effect |
 |----------|--------|
-| omitted, or `["read","write"]` | Full access |
+| omitted at creation, or `["read","write"]` | Full access |
 | `["read"]` | `GET`/`HEAD` only — any other method answers `403` |
 
-A key past its `expiresAt` answers `401`. Keys are revoked automatically when the member who created them is removed from the organization.
+Only a key stored without scopes (created before scopes existed, or with `scopes` omitted) has full access; a stored value without `write` — an empty or unreadable list included — is read-only.
+
+A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the same transaction, when the member who created them is removed from the organization; a key whose creator is no longer a member answers `401`.
 
 ### Public endpoints (no credential)
 
@@ -270,8 +274,8 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
 | `/v1/orgs/:orgId/members` | `GET` | any member | `id`, `userId`, `role`, `email`, `name`, `joinedAt` |
-| `/v1/orgs/:orgId/members/:memberId` | `PATCH` | owner, admin | `{ role: "admin" \| "member" }` — the owner's role cannot change |
-| `/v1/orgs/:orgId/members/:memberId` | `DELETE` | owner, admin | Removes the member **and revokes the API keys they created** (`revokedApiKeys` in the response). The owner cannot be removed |
+| `/v1/orgs/:orgId/members/:memberId` | `PATCH` | owner, admin | `{ role: "admin" \| "member" }` — only an owner may grant `admin` (same rule as invitations); the owner's role cannot change |
+| `/v1/orgs/:orgId/members/:memberId` | `DELETE` | owner, admin | Removes the member **and revokes the API keys they created** in one transaction (`revokedApiKeys` in the response); their sessions for the organization stop working at once. The owner cannot be removed |
 
 ### Invitations (organization side)
 
@@ -554,7 +558,7 @@ Authenticated and **org-scoped**: an asset id belonging to another organization 
 }
 ```
 
-`canEdit` is `true` when the request carries a bearer token for the owning organization — the dashboard preview uses it, and the player then suppresses its own analytics so owner previews are never counted as views. `ai` is `null` when there is no AI output.
+`canEdit` is `true` when the request carries a valid bearer token for the owning organization (current `token_version`, user still a member) — the dashboard preview uses it, and the player then suppresses its own analytics so owner previews are never counted as views. `ai` is `null` when there is no AI output.
 
 This endpoint does **not** count a view. Views come exclusively from the player's `view_start` event.
 

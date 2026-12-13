@@ -121,11 +121,32 @@ const API_KEY_PREFIX = 'mk_live_';
 /** Scopes an API key can carry. `null` in the DB means full access. */
 export const API_KEY_SCOPES = { READ: 'read', WRITE: 'write' } as const;
 
-/** True when the key may perform mutating requests. */
+/**
+ * Decode a stored `api_keys.scopes` value.
+ *
+ * MySQL hands JSON columns back parsed, MariaDB as text (its JSON type is a
+ * LONGTEXT alias), so both forms are accepted. Returns `null` only for a SQL
+ * NULL — keys created before scopes existed — and `[]` for anything that is
+ * not a JSON array of strings, so a damaged value never widens access.
+ */
+export function decodeScopes(raw: unknown): string[] | null {
+  if (raw === null || raw === undefined) return null;
+  let value: unknown = raw;
+  if (typeof value === 'string' || Buffer.isBuffer(value)) {
+    try {
+      value = JSON.parse(value.toString());
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(value) || !value.every((scope) => typeof scope === 'string')) return [];
+  return value as string[];
+}
+
+/** True when the key may perform mutating requests: legacy (NULL) keys, or an explicit `write` scope. */
 export function scopesAllowWrite(scopes: unknown): boolean {
-  if (scopes === null || scopes === undefined) return true; // legacy key → full access
-  const list = Array.isArray(scopes) ? scopes : [];
-  if (list.length === 0) return true;
+  const list = decodeScopes(scopes);
+  if (list === null) return true; // legacy key → full access
   return list.includes(API_KEY_SCOPES.WRITE);
 }
 

@@ -17,7 +17,8 @@ import {
   type Plan,
 } from '@hovod/db';
 import { db } from '../db.js';
-import { generateApiKey, signJwt, API_KEY_SCOPES } from '../services/cloud.js';
+import { generateApiKey, signJwt, decodeScopes, API_KEY_SCOPES } from '../services/cloud.js';
+import { invalidateMembership } from '../middleware/auth.js';
 import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
@@ -67,6 +68,26 @@ async function assertRole(userId: string | undefined, orgId: string, allowedRole
     throw new AppError(403, 'Insufficient permissions');
   }
   return member.role;
+}
+
+/**
+ * End a user's membership of an org: the membership row(s) and every API key
+ * they created for that org go in one transaction, so a failure part-way can
+ * never leave their keys working. Their sessions for the org stop at once in
+ * this process (other replicas within the short session cache window).
+ * Returns the number of revoked API keys, or null when they were not a member.
+ */
+async function endMembership(orgId: string, userId: string): Promise<number | null> {
+  const revokedApiKeys = await db.transaction(async (tx) => {
+    const [removed] = await tx.delete(orgMembers)
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+    if (removed.affectedRows === 0) return null;
+    const [revoked] = await tx.delete(apiKeys)
+      .where(and(eq(apiKeys.orgId, orgId), eq(apiKeys.createdBy, userId)));
+    return revoked.affectedRows;
+  });
+  invalidateMembership(userId, orgId);
+  return revokedApiKeys;
 }
 
 async function countRows(table: typeof apiKeys | typeof orgMembers, orgId: string): Promise<number> {
@@ -316,7 +337,7 @@ export async function orgRoutes(app: FastifyInstance) {
       .from(apiKeys)
       .where(eq(apiKeys.orgId, request.params.orgId));
 
-    return { data: keys };
+    return { data: keys.map((key) => ({ ...key, scopes: decodeScopes(key.scopes) })) };
   });
 
   /* ─── Revoke API key ─────────────────────────────────────── */
@@ -456,7 +477,7 @@ export async function orgRoutes(app: FastifyInstance) {
 
   /* ─── Change member role ─────────────────────────────────── */
   app.patch<{ Params: { orgId: string; memberId: string } }>('/v1/orgs/:orgId/members/:memberId', async (request) => {
-    await assertRole(request.userId, request.params.orgId, ADMINS);
+    const callerRole = await assertRole(request.userId, request.params.orgId, ADMINS);
     const body = updateRoleBody.parse(request.body);
 
     const [target] = await db.select({ role: orgMembers.role })
@@ -465,6 +486,10 @@ export async function orgRoutes(app: FastifyInstance) {
       .limit(1);
     if (!target) throw new NotFoundError('Member not found');
     if (target.role === ORG_ROLE.OWNER) throw new AppError(403, 'Cannot change the owner role');
+    // Same rule as invitations: only the owner can grant the admin role.
+    if (body.role === ORG_ROLE.ADMIN && target.role !== ORG_ROLE.ADMIN && callerRole !== ORG_ROLE.OWNER) {
+      throw new AppError(403, 'Only org owners can assign admin roles');
+    }
 
     await db.update(orgMembers).set({ role: body.role })
       .where(eq(orgMembers.id, request.params.memberId));
@@ -483,14 +508,11 @@ export async function orgRoutes(app: FastifyInstance) {
     if (!target) throw new NotFoundError('Member not found');
     if (target.role === ORG_ROLE.OWNER) throw new AppError(403, 'Cannot remove the org owner');
 
-    await db.delete(orgMembers).where(eq(orgMembers.id, request.params.memberId));
-
     // Their API keys outlive the membership otherwise — a removed member would
     // keep full org access through a key they created before leaving.
-    const revoked = await db.delete(apiKeys).where(
-      and(eq(apiKeys.orgId, request.params.orgId), eq(apiKeys.createdBy, target.userId)),
-    );
+    const revokedApiKeys = await endMembership(request.params.orgId, target.userId);
+    if (revokedApiKeys === null) throw new NotFoundError('Member not found');
 
-    return { data: { id: request.params.memberId, removed: true, revokedApiKeys: revoked[0].affectedRows } };
+    return { data: { id: request.params.memberId, removed: true, revokedApiKeys } };
   });
 }
