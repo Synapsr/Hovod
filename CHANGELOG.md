@@ -6,16 +6,104 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-14
+
+### Highlights
+
+Hovod 2.0 is a new dashboard and a safer server. Every page has been rebuilt on the new Ultramarine theme, with a light mode, and the whole interface is now available in 25 languages. You can connect Claude, ChatGPT and other AI assistants to your videos through MCP, with OAuth sign-in and an "AI assistants" page to control what they may do. Hovod Cloud gains a 14-day free trial, any organization can export its library, and the documentation is split into topic guides. Many security and reliability fixes come with it. Read the upgrade notes below before upgrading: thirteen database migrations run at first boot and a few defaults changed.
+
 ### Added
 
-- Asset lists accept multiple statuses (`status=ready,error`) and exact custom metadata filters (`metadata.genre=documentary`), retaining cursor pagination and organization isolation. Adapted from @leuwenn's PR #3.
-- `EMBED_FRAME_ANCESTORS` configures which sites may iframe `/embed` and `/watch`, with `*` retaining the default behavior. Contributed by @rafgirao in PR #4.
+- **AI assistants (MCP).** An MCP endpoint at `/mcp` lets Claude, ChatGPT, Claude Code, VS Code, Codex, Grok Build and other assistants work with your videos: 30 tools covering videos, captions, chapters, comments, analytics, settings, members and API keys, plus three prompts. Assistants get the same permissions and plan limits as the dashboard, irreversible actions need a single-use confirmation, and content written by other people is labelled as data. `GET /v1/config` reports `mcp: { enabled, url, privateStorage }`.
+- **OAuth 2.1 sign-in for assistants**, on self-host and Cloud: discovery documents, authorization code with PKCE, Client ID Metadata Documents, optional dynamic client registration, refresh-token rotation with reuse detection and revocation. Signing out everywhere, changing or resetting the password, and removing a member disconnect assistants at once.
+- **AI assistants page**: connect an assistant, choose its organizations and access level, review its recent changes and disconnect it at any time. Setup guides for each supported client in the documentation.
+- **25 interface languages**, all complete, with every plural form each language needs: Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Irish, Italian, Latvian, Lithuanian, Maltese, Norwegian Bokmål, Polish, Portuguese, Romanian, Slovak, Slovenian, Spanish and Swedish. They cover the dashboard, the sign-in screens and the public watch and embed pages. A searchable language picker follows the browser at first visit, and the chosen language is saved on the account (`PATCH /v1/auth/me`) so it follows you to every device.
+- **New dashboard on the Ultramarine theme**: new Hovod identity, light and dark themes with a System / Light / Dark setting, collapsible sidebar, organization switcher, account menu, and keyboard-accessible menus, dialogs, tabs and notifications.
+- **Video library**: status tabs with counts, sort, grid and list views kept in the URL, quick actions, inline processing progress, retry when the original can be reused, a 30-day analytics strip and a first-run checklist. Uploads take several files at once, show speed and time left, and keep running while you move around the dashboard.
+- **Video page** with Overview, Analytics, Captions & chapters, Comments and Developer tabs. Edit the transcript, subtitles and chapters from the dashboard (chapters on any video), with versioned saves. One Share & embed dialog with an optional start time, "Start processing" for uploaded videos, and technical details for failed ones.
+- **Comment moderation**: owners and admins can delete comments.
+- **Organization analytics**: period-over-period deltas, top referrers, peak hours in local time, and a daily CSV export.
+- **Settings** in tabs (Branding & Player, Organization, Billing & Usage, Account) with a save bar. Account settings change the display name, password and language, and sign out of all other devices.
+- **API keys and team**: choose key permissions and expiry, copy a ready-to-use curl example, and manage roles and pending invitations on desktop or mobile.
+- **Organization export**: export a video library and its daily analytics with a read-only API key, with optional HLS and MP4 copies and resumable downloads.
+- **Hovod Cloud free trial**: 14 days with a card required (`STRIPE_TRIAL_DAYS`, `0` disables it), one per owner, with reduced quotas while trialing and a button to start the paid plan early.
+- **Cloud sign-up** reads the site's signup link: plan preselected, interface language, and prices and Checkout in the requested currency when every plan's price supports it.
+- **Redesigned sign-in, sign-up, recovery, invitation and paywall screens**, with show/hide password.
+- **Watch page** redesigned with a publisher bar, Download and Share, chapter-segmented seek bar, one-click reactions with live counts and a timestamped comments panel. `/watch/:playbackId?t=<seconds>` starts at a given time.
+- **Player**: volume slider, speed, quality and picture-in-picture controls, chapter marks with previews, larger touch targets, and a starting quality suited to the connection and player size. Vertical videos are no longer cropped.
+- **API**: asset lists accept several statuses (`status=ready,error`), exact custom metadata filters (`metadata.genre=documentary`), sorting by date, title or duration, and optional status counts and 30-day views; `GET /v1/assets/:id/transcript` and `GET /v1/assets/:id/chapters`; `DELETE /v1/assets/:id/comments/:commentId`; `GET /v1/analytics/overview/export`; `POST /v1/billing/orgs/:orgId/end-trial`. Asset filters adapted from @leuwenn's PR #3.
+- `EMBED_FRAME_ANCESTORS` sets which sites may embed `/embed` and `/watch` (default `*`). Contributed by @rafgirao in PR #4.
+- `PUBLIC_PAGES_INDEXABLE` lets search engines index the public `/watch/*` pages (off by default).
+- A "Page not found" page, and an error page with Back and Try again instead of a blank screen when a page fails.
+
+### Changed
+
+- **Search engines are kept out by default**: `/robots.txt` disallows everything and every response sends `X-Robots-Tag: noindex, nofollow`. Set `PUBLIC_PAGES_INDEXABLE=true` to let watch pages be indexed.
+- **Roles**: only owners and admins can change the branding, the logo and the AI defaults, and only the owner can make a member an admin. API keys act with the role of the user who created them.
+- **Removing a member ends their access immediately**, including their sessions and the API keys they created. Access tokens now record the membership they were issued for.
+- Dates, numbers, file sizes and durations use the selected language's formats, and only that language's translations are downloaded.
+- The embed bundle is about 27 % smaller and no longer loads dashboard code.
+- Leaving a page with unsaved edits asks first, and edits changed in another tab are shown so you choose which to keep.
+- Embed previews in the dashboard no longer count as views.
+- Single-file upload URLs expire after 15 minutes.
+- `DELETE /v1/settings/logo` returns `{ deleted }`.
+- Plan cards say streaming goes up to 8K.
+- The documentation is split into topic guides (deployment, storage providers, configuration, scaling, backups, upgrading, API, MCP…).
+- The local development stack uses RustFS instead of MinIO, and `docker-compose.override.yml` is gone.
+- Node.js 22.23.4 or later is required. MCP SDK v2 added to the API, and zod upgraded to 4.6.7.
 
 ### Fixed
 
-- Migration `0006_repair_asset_json.sql` repairs legacy double-encoded asset JSON objects without changing healthy documents or video edit timestamps. The dashboard also normalizes custom metadata returned as JSON text by MariaDB or older installs. Reported by @leuwenn in PR #3.
-- The embed configuration example quotes the entire value so Docker Compose preserves CSP keywords such as `'self'`.
-- CI's MinIO smoke fixture uses pinned, checksum-verified official binaries after the community container tags became unavailable.
+- Deleting a video cancels queued encoding, cannot race with a file being published, aborts an unfinished upload and reports incomplete storage cleanup so it can be retried.
+- A direct upload becomes `uploaded` only once its file is in place, a failed or concurrent upload can no longer replace the bytes of the one that succeeded, and abandoned uploads are cleaned up hourly (only Hovod's own upload objects).
+- The worker keeps direct uploads until verified, limits archive retries, bounds media probes and keeps temporary audio out of public storage. Original downloads report a pending archive instead of a broken link.
+- Public video settings (comments, transcript, chapters, downloads) are honoured on MariaDB and for settings stored by older releases. Asset JSON fields and API key scopes are always returned as JSON, whatever the database engine. Migration 0006 repairs legacy double-encoded asset JSON without changing edit timestamps (reported by @leuwenn in PR #3).
+- Comments can no longer be posted or read by viewers while a video's comments are turned off; reactions follow the same switch and can no longer be counted twice.
+- Opening a timestamped link no longer counts a view before the video plays.
+- Asset requests fail promptly when the processing queue is unavailable, and a failed lock release no longer blocks later saves.
+- API keys reject expiry dates the database cannot store.
+- Concurrent logo replacements no longer delete the logo that ends up saved; unused logo files are reclaimed after a day.
+- Subtitles regenerated from an edited transcript are no longer broken by blank lines or `-->`, and chapters saved on a video without an AI run survive a reload.
+- Settings: an accent colour no longer changes the app before it is saved, AI defaults show when AI is not configured, the logo picker no longer offers SVG, and a wrong current password no longer signs you out.
+- Signing up with an address that already has an account offers to sign in and finish checkout; accepting an invitation for an existing account asks for its password; signing in from a protected page returns to it.
+- Hovod Cloud: an organization can no longer hold two subscriptions, plan limits hold under parallel requests and jobs, uploads are counted once at their real size, expired invitations cannot be accepted, and Checkout uses the currency Stripe locked the customer to.
+- Self-host: plan limits never apply, even to organizations that still carry a plan from an older version.
+- The local Compose stack starts again, with working browser multipart uploads, and keeps database credentials across upgrades.
+- The embed configuration example quotes the whole value so Docker Compose keeps CSP keywords such as `'self'`.
+
+### Security
+
+- Outgoing webhooks check the resolved address when connecting (no DNS rebinding), never follow redirects, stop after 10 seconds and read at most 16 KiB of the answer. The worker checks webhook URLs too, and URL imports connect to the address that was checked.
+- Request bodies are limited while they are read, even without `Content-Length`: direct upload 5 GiB, thumbnail 10 MiB, logo 5 MiB, Stripe webhook 2 MiB (`413 payload_too_large`). Thumbnails and logos are identified from their content (PNG, JPEG or WebP only, at most 16,384 px per side and 50 MP); SVG and other types answer `415 unsupported_image_type`.
+- A request whose sender is removed or signed out while its body is still arriving is refused, and accepting an invitation with a revoked session requires the password.
+- API keys with an empty, `null` or unreadable scope list are read-only, and read-only keys can no longer write on MariaDB.
+- Request URLs with secrets, webhook targets, signup tokens and database query values are kept out of logs and job errors.
+- The bootstrap password that older versions printed for `admin@localhost` is disabled and its sessions are signed out (migration 0007).
+- The example `JWT_SECRET` is refused at boot, development ports bind to loopback, and the development bucket allows anonymous reads of playback and branding files only.
+- Node.js 22.23.4 (October 2026 security release) in the image and CI. Dependency updates for S3, HTTP, database, queue, static files (`glob`, `minimatch`) and dashboard packages, including critical XML parser issues and zod GHSA-mrhx-c7xc-m3w5.
+
+### Upgrade notes
+
+Back up first, and read [Upgrading from 1.x to 2.0](docs/upgrading.md#upgrading-from-1x-to-20).
+
+- **Migrations 0005 to 0013 run at first boot**, before the API answers: asset list indexes (0005, 0010), a repair of legacy asset JSON (0006), the `admin@localhost` password reset (0007), `users.locale` (0008), billing guards (0009), unique reactions with duplicates folded (0011), OAuth tables (0012) and MCP confirmations (0013). A migration that fails stops the boot and is not recorded, so the next start tries it again. There is no down migration: to roll back, restore the backup.
+- **Node.js 22.23.4 or later** is required to build or run outside the image (was 20).
+- **`JWT_SECRET`**: the API refuses to start with the old example value `change-me-generate-with-openssl-rand-hex-32`. Generate one with `openssl rand -hex 32`; users sign in again, and API keys that used it as their pepper (no `API_KEY_SECRET`) must be reissued.
+- **`admin@localhost`**: installs upgraded from versions without accounts must set its password again with `hovod-cli reset-password admin@localhost`.
+- **New variables**, all optional: `MCP_ENABLED` (default `true`; `false` turns off `/mcp`, the OAuth server and the consent page together), `MCP_ALLOWED_ORIGINS` (extra browser origins for `/mcp`), `MCP_OAUTH_DCR` (default `true`, dynamic client registration), `EMBED_FRAME_ANCESTORS` (default `*`), `PUBLIC_PAGES_INDEXABLE` (default `false`) and, in Cloud mode, `STRIPE_TRIAL_DAYS` (default 14).
+- **`APP_URL` must be the public address of the deployment** (`https://`, no path, at the root of its host) for AI assistants to connect: the OAuth issuer and the MCP address are built from it. Behind a reverse proxy, forward `/mcp`, `/oauth/` and `/.well-known/` too. See [Self-hosting MCP](docs/mcp.md#self-hosting).
+- **MCP is on by default.** Any member can connect an assistant with their own permissions. Set `MCP_ENABLED=false` if you do not want it.
+- **Search engines**: every page now sends `noindex`. Set `PUBLIC_PAGES_INDEXABLE=true` if your watch pages should be indexed.
+- **Development Compose stack**: MinIO was replaced by RustFS and `docker-compose.override.yml` was removed. Follow [Upgrading a local stack](docs/upgrading.md#upgrading-a-local-stack) to copy your objects. The production image and `docker-compose.prod.yml` are not affected.
+- **API changes** for integrations:
+  - New error answers: `413 payload_too_large`, `415 unsupported_image_type`, `400 invalid_image`, `422 image_too_large` (uploads and images); `403 interactions_disabled` (comments and reactions turned off); `409 version_conflict` and `409 save_in_progress` (transcript and chapters); `409 archive_pending` and `503 archive_attention` (original download not archived yet); `503 queue_unavailable` with `Retry-After` (processing queue down).
+  - `GET /v1/assets`: `status` accepts several comma-separated values, plus `sort`, `include=counts,views`, `fields=full` and `metadata.*` filters. A cursor is tied to its sort, and repeating a parameter answers `400`.
+  - Limits: single-file upload URLs expire after 15 minutes; API key expiry must be before 2038-01-19.
+  - Members removed from an organization lose their sessions and API keys at once. Tokens issued by 1.x within a minute of joining an organization ask their user to sign in again.
+  - API keys with empty or invalid scopes are read-only, and settings writes need a key whose creator is an owner or admin.
+  - Webhook receivers must answer directly over HTTPS: redirects are no longer followed and the delivery stops after 10 seconds.
+  - `DELETE /v1/settings/logo` returns `{ deleted }`, and asset JSON fields are always objects or `null`.
+- **Removed**: `docker-compose.override.yml`. Nothing else was removed from the API or the image.
 
 ## [1.0.4] - 2026-09-16
 
@@ -156,7 +244,7 @@ Documented in full in [docs/cloud.md](docs/cloud.md). None of it runs in self-ho
 - `POST /v1/assets/:id/process` is accepted only from `uploaded` or `error` (409 otherwise) and uses the deterministic BullMQ job id `transcode-<assetId>`; the transcode queue gets `attempts: 2` with exponential backoff and retention limits.
 - `renditions` gains `UNIQUE (asset_id, quality)` (duplicates removed by migration `0003`), and `file_size_bytes` is `BIGINT`.
 - `docker-compose.override.yml` no longer overwrites `DATABASE_URL` / `S3_ENDPOINT`, binds infrastructure ports to `127.0.0.1` and is marked development-only.
-- Documentation restructured: README rewritten for v1, `DOCKER.md` rewritten around the supervised image, `CLAUDE.md` matches the real architecture.
+- Documentation restructured: README rewritten for v1 and `DOCKER.md` rewritten around the supervised image.
 
 ### Fixed
 

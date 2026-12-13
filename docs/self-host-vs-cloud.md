@@ -9,7 +9,8 @@ So the question is not *which product* but *who runs the servers*.
 Everything a viewer or an editor touches:
 
 - The full HLS ladder — 360p through 4320p (8K), HDR tone-mapping, aligned keyframes, thumbnail sprites, MP4 download.
-- The dashboard, in all four languages, with every page and every setting.
+- The dashboard, in all 25 languages, with every page and every setting.
+- AI assistants (Claude, ChatGPT and other MCP clients), with the same permissions as the dashboard.
 - The embeddable player and the `/watch` page, with all embed parameters, captions, chapters and branding.
 - Session-based analytics — the same tables, the same metrics, the same retention window.
 - AI transcription, subtitles and chapters (bring your own Whisper/LLM endpoint in both cases; the cloud simply has one configured for you).
@@ -27,7 +28,7 @@ Everything a viewer or an editor touches:
 | **Backups & recovery** | Daily database backups with off-site copies and a tested restore path, plus object versioning on the bucket |
 | **Monitoring & upgrades** | Uptime and error monitoring, and upgrades applied for you — you never read a migration note again |
 | **Email out of the box** | Invitations, password resets and account emails already configured and deliverable |
-| **Support** | Email support, with an SLA on the Business plan. Self-host support is GitHub issues, best effort |
+| **Support** | Email support and 99.99% availability on Hovod Cloud. Self-host support is GitHub issues, best effort |
 
 ## What the cloud takes away
 
@@ -44,7 +45,7 @@ Honest accounting — these are real trade-offs, not fine print:
 
 **Self-host** if you already run servers, care about data sovereignty, have unusual volume, or simply prefer owning the stack. It is free and it stays free — this is not a trial.
 
-**Hovod Cloud** if you would rather not think about FFmpeg capacity, database backups or CDN cache headers, and you want someone to call when playback breaks. [See the plans](https://hovod.dev/#pricing).
+**Hovod Cloud** if you would rather not think about FFmpeg capacity, database backups or CDN cache headers, and you want someone to call when playback breaks. [See the plans](https://hovod.dev/pricing/).
 
 **Both** is fine too: a self-hosted staging instance and a cloud production one run the same image and the same API, so a client written against one works against the other unchanged.
 

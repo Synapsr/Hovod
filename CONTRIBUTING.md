@@ -5,7 +5,7 @@ Thanks for your interest in contributing to Hovod! This document provides guidel
 ## Getting Started
 
 1. **Fork the repository** and clone your fork locally
-2. Install Node.js 20+, FFmpeg (including ffprobe) and Docker Compose.
+2. Install Node.js 22.23.4+, FFmpeg (including ffprobe) and Docker Compose.
 3. From the repository root, start the infrastructure and build the shared package.
 
 ```bash
