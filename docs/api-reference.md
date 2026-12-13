@@ -146,6 +146,7 @@ Creates a user, an organization and the owner membership in one transaction.
 | `name` | string | yes | 1–255 characters |
 | `orgName` | string | no | Defaults to `name` |
 | `plan` | `pro` \| `business` | cloud only | **Required in cloud mode**, ignored in self-host |
+| `locale` | string | no | Interface language saved on the account (see `PATCH /v1/auth/me`) |
 
 **Response** `201`
 
@@ -160,7 +161,7 @@ In cloud mode the response also carries `checkoutUrl`: the organization stays `p
 
 ### `POST /v1/auth/login`
 
-`{ email, password }` → `{ data: { token, user } }`. The token targets the most recently joined organization. `401` on bad credentials.
+`{ email, password }` → `{ data: { token, user: { id, email, name, locale } } }`. The token targets the most recently joined organization; `locale` is the language saved on the account, so the dashboard switches to it on a new device. `401` on bad credentials.
 
 ### `GET /v1/auth/me`
 
@@ -169,7 +170,7 @@ The signed-in user, their current organization, and the server's mode.
 ```json
 {
   "data": {
-    "user": { "id": "u1…", "email": "me@example.com", "name": "Me", "emailVerified": false },
+    "user": { "id": "u1…", "email": "me@example.com", "name": "Me", "locale": "fr", "emailVerified": false },
     "org": {
       "id": "o1…", "name": "Acme", "slug": "acme", "role": "owner",
       "plan": null, "subscriptionStatus": null, "currentPeriodEnd": null,
@@ -182,7 +183,17 @@ The signed-in user, their current organization, and the server's mode.
 }
 ```
 
-`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud.
+`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud. `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
+
+### `PATCH /v1/auth/me`
+
+Updates the signed-in user's preferences. Today only the interface language:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `locale` | string \| null | yes | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
+
+**Response** `200`: `{ "data": { "user": { "id": "u1…", "locale": "pl" } } }`. The dashboard calls it when the language is changed from the account menu, and applies the saved value at sign-in on any device. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (unknown language or field), `401`.
 
 ### `POST /v1/auth/switch-org`
 
@@ -306,9 +317,9 @@ The invitation lasts 7 days and replaces any open invitation for the same addres
 
 ### `POST /v1/invitations/:token/accept`
 
-`{ password?, name? }`.
+`{ password?, name?, locale? }`.
 
-- **New account** (`requiresSignup: true`): `password` is required; the account is created with the invited address, already marked verified. → `201`
+- **New account** (`requiresSignup: true`): `password` is required; the account is created with the invited address, already marked verified, and with `locale` as its interface language when given. → `201`
 - **Existing account**: possessing the link is not enough — send either that account's `Authorization: Bearer` token or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
 
 ```json

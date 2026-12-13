@@ -122,6 +122,28 @@ await resetDb('hovod_it_selfhost');
     ok('/v1/auth/me → { user, org{…entitlement:selfhost}, cloud:false, limits:null, usage }');
     const orgId = r.json.data.org.id;
 
+    // Interface language saved on the account
+    assert.equal(r.json.data.user.locale, null); ok('/v1/auth/me → user.locale null before any choice');
+    r = await api(port, 'PATCH', '/v1/auth/me', { locale: 'pl' }, token);
+    assert.equal(r.status, 200); assert.equal(r.json.data.user.locale, 'pl'); ok('PATCH /v1/auth/me { locale: pl } → 200');
+    r = await api(port, 'GET', '/v1/auth/me', undefined, token);
+    assert.equal(r.json.data.user.locale, 'pl'); ok('/v1/auth/me returns the saved locale');
+    r = await api(port, 'POST', '/v1/auth/login', { email: 'owner@example.test', password: 'password123' });
+    assert.equal(r.json.data.user.locale, 'pl'); ok('login (another device) returns the saved locale');
+    for (const body of [{ locale: 'xx' }, { locale: 'en-US' }, { locale: 'fr', name: 'x' }, {}]) {
+      r = await api(port, 'PATCH', '/v1/auth/me', body, token);
+      assert.equal(r.status, 400, JSON.stringify(body));
+    }
+    ok('PATCH /v1/auth/me rejects unknown languages and fields → 400');
+    r = await api(port, 'PATCH', '/v1/auth/me', { locale: 'fr' });
+    assert.equal(r.status, 401); ok('PATCH /v1/auth/me without a session → 401');
+    r = await api(port, 'PATCH', '/v1/auth/me', { locale: null }, token);
+    assert.equal(r.status, 200); assert.equal(r.json.data.user.locale, null); ok('PATCH /v1/auth/me { locale: null } clears it');
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'greek@example.test', password: 'password123', name: 'Greek', locale: 'el' });
+    assert.equal(r.status, 201);
+    r = await api(port, 'GET', '/v1/auth/me', undefined, r.json.data.token);
+    assert.equal(r.json.data.user.locale, 'el'); ok('signup { locale: el } starts the account in that language');
+
     r = await api(port, 'POST', '/v1/assets', { title: 'Video' }, token);
     assert.equal(r.status, 201); ok('POST /v1/assets → 201 (no 402)');
     const assetId = r.json.data.id;
@@ -268,6 +290,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 502); ok('POST /v1/billing/checkout (paywall retry) reaches Stripe → 502 with the fake key');
     r = await api(port, 'POST', '/v1/billing/portal', {}, token);
     assert.equal(r.status, 400); assert.equal(r.json.code, 'no_billing_account'); ok('portal without a customer → 400 no_billing_account');
+    r = await api(port, 'PATCH', '/v1/auth/me', { locale: 'de' }, token);
+    assert.equal(r.status, 200); assert.equal(r.json.data.user.locale, 'de'); ok('PATCH /v1/auth/me (language) allowed while pending');
     r = await api(port, 'POST', '/v1/auth/logout-all', {}, token);
     assert.equal(r.status, 200); ok('auth routes stay exempt from the guard while pending');
     const token2 = r.json.data.token;
