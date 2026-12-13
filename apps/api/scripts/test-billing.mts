@@ -40,7 +40,7 @@ globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
 
 const { db, pool } = await import('../src/db.js');
 const { users, organizations, usageMonthly, usageReservations, assets, trialClaims, checkoutReservations, GRACE_DAYS, PLAN_LIMITS, reserveUsage, settleUsage, releaseUsage, reserveStorage, commitUploadedSource, orgWriteRefusal, sweepExpiredUsageReservations, RESERVATION_SWEEP_AFTER_MS } = await import('@hovod/db');
-const { eq } = await import('drizzle-orm');
+const { and, eq } = await import('drizzle-orm');
 const billing = await import('../src/services/billing.js');
 const { getOrgEntitlement, clearEntitlementCache, LimitError } = await import('../src/services/entitlements.js');
 const usage = await import('../src/services/usage.js');
@@ -616,6 +616,13 @@ app.addHook('onRequest', async (request) => {
   const h = request.headers as Record<string, string | undefined>;
   (request as { userId?: string }).userId = h['x-user'];
   (request as { orgId?: string }).orgId = h['x-org'];
+  // A real session also carries the id of its membership in that org, which
+  // API key creation and invitations check against the locked row.
+  if (h['x-user'] && h['x-org']) {
+    const [member] = await db.select({ id: orgMembers.id }).from(orgMembers)
+      .where(and(eq(orgMembers.orgId, h['x-org']), eq(orgMembers.userId, h['x-user']))).limit(1);
+    (request as { memberId?: string }).memberId = member?.id;
+  }
 });
 await app.register(billingRoutes);
 await app.register(orgRoutes);
