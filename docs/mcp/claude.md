@@ -65,6 +65,7 @@ Claude asks before running tools. In the connector's page, under **Tool permissi
 ## Disconnect
 
 - In Hovod (immediate and always works): **AI assistants → Connected assistants → Disconnect**.
+- A setup that uses an API key is not a connection and is not listed there: revoke the key in **API Keys** to cut its access.
 - In Claude: open the connector's page and choose **Disconnect** (it signs Claude out and shows **Connect** again), or open the three-dot menu and choose **Remove**.
 - Team and Enterprise owners: **Organization settings → Connectors**, then **Remove from your team** or **Remove from your organization**. Members must reconnect if it is added again.
 

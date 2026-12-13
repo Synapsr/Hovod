@@ -134,7 +134,7 @@ volumes:
 docker compose -p hovod-sovereign -f docker-compose.sovereign.yml up -d --build
 ```
 
-Image builds and initial model downloads require network access. Wait for the model pull to finish (`docker compose -p hovod-sovereign -f docker-compose.sovereign.yml logs ollama-init`). Open **http://localhost:3000** and upload a video with transcription, subtitles and chapters enabled.
+Image builds and initial model downloads require network access. Wait for the model pull to finish (`docker compose -p hovod-sovereign -f docker-compose.sovereign.yml logs ollama-init`). Open `http://localhost:3000` and upload a video with transcription, subtitles and chapters enabled.
 
 **GPU acceleration**: install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html), switch the whisper image to `fedirz/faster-whisper-server:latest-cuda` and uncomment the `deploy.resources` block.
 

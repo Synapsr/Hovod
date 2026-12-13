@@ -77,6 +77,7 @@ See [API keys for headless clients](../mcp.md#api-keys-for-headless-clients).
 ## Disconnect
 
 - In Hovod (immediate): **AI assistants → Connected assistants → Disconnect**.
+- A setup that uses an API key is not a connection and is not listed there: revoke the key in **API Keys** to cut its access.
 - In Claude Code: `claude mcp logout hovod` clears the stored sign-in, then `claude mcp remove hovod` (add `--scope user` if you used it) deletes the server. Run `logout` first: removing a server deletes the local tokens but does not revoke them at the server.
 
 Other useful commands: `claude mcp list` and `claude mcp get hovod` (shows the reason when a server fails).

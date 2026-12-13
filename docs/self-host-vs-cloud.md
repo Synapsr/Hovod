@@ -1,6 +1,6 @@
 # Self-host vs Hovod Cloud
 
-Hovod is one codebase and one Docker image. **Hovod Cloud is that image run with `HOVOD_CLOUD=true`** on infrastructure we operate. There is no "enterprise edition", no feature held back to make the paid plan look better, and nothing in this repository is time-limited or seat-limited.
+Hovod is one codebase and one Docker image. **Hovod Cloud is that image run with `HOVOD_CLOUD=true`** on infrastructure we operate. The video features are the same in both; Cloud adds subscriptions and plan quotas.
 
 So the question is not *which product* but *who runs the servers*.
 
@@ -8,49 +8,40 @@ So the question is not *which product* but *who runs the servers*.
 
 Everything a viewer or an editor touches:
 
-- The full HLS ladder — 360p through 4320p (8K), HDR tone-mapping, aligned keyframes, thumbnail sprites, MP4 download.
-- The dashboard, in all four languages, with every page and every setting.
+- The HLS ladder up to 4320p (8K), based on your source (small videos use the 360p profile), with HDR tone-mapping, aligned keyframes, thumbnail sprites and MP4 download.
+- The dashboard, in all 25 languages, with every page and every setting.
+- AI assistants (Claude, ChatGPT and other MCP clients), with the same permissions as the dashboard.
 - The embeddable player and the `/watch` page, with all embed parameters, captions, chapters and branding.
-- Session-based analytics — the same tables, the same metrics, the same retention window.
-- AI transcription, subtitles and chapters (bring your own Whisper/LLM endpoint in both cases; the cloud simply has one configured for you).
+- Session-based analytics, with the same metrics.
+- AI transcription, subtitles and chapters. Self-hosters point Hovod at their own Whisper-compatible and language-model endpoints; Hovod Cloud has them configured.
 - Comments and reactions.
 - Organizations, roles, invitations, API keys and scopes.
-- The whole REST API, the same routes, the same shapes. The only endpoints that do not exist in self-host are `/v1/billing/*`, because there is nothing to bill.
-- MIT licence, in both directions: you can leave the cloud, `docker run` the same image against a copy of your data, and keep going.
+- The video REST API, with the same routes and the same shapes. The only endpoints that do not exist in self-host are `/v1/billing/*`.
+- The MIT licence. You can [export your library](export.md) from Hovod Cloud and upload it to your own instance, which re-encodes the files and assigns new playback IDs; update your embeds and watch links afterwards.
 
-## What the cloud adds
+## What differs
 
-| | What you get |
-|---|---|
-| **Managed infrastructure** | API replicas, dedicated encoding workers, a managed MySQL and Redis. Nothing to patch, restart or resize; encoding capacity is not your laptop's |
-| **CDN delivery** | Storage on Cloudflare R2 (EU jurisdiction) behind the Cloudflare CDN, with immutable segment caching. **Streaming is not metered** — no egress bill, from us or from your object store |
-| **Backups & recovery** | Daily database backups with off-site copies and a tested restore path, plus object versioning on the bucket |
-| **Monitoring & upgrades** | Uptime and error monitoring, and upgrades applied for you — you never read a migration note again |
-| **Email out of the box** | Invitations, password resets and account emails already configured and deliverable |
-| **Support** | Email support, with an SLA on the Business plan. Self-host support is GitHub issues, best effort |
-
-## What the cloud takes away
-
-Honest accounting — these are real trade-offs, not fine print:
-
-| | |
-|---|---|
-| **Quotas** | Each plan has monthly encoding minutes, monthly AI minutes, a storage ceiling, an API-key count and a member count. Self-host has none of these: the only limits are your CPU and your disk |
-| **A bill** | A subscription per organization, and a lapsed subscription puts the organization in read-only mode (videos keep playing, nothing new can be uploaded) |
-| **Your data on our servers** | Videos, metadata and analytics live in our EU infrastructure rather than yours. If that is not acceptable, self-host — and see the [local setup](ai.md#local-setup) for local transcription and chapters |
-| **Our operational choices** | Storage region, retention policy, upgrade cadence and the encoding ladder are ours to set |
+| | Self-hosted | Hovod Cloud |
+|---|---|---|
+| **Who runs it** | You: one container (MariaDB and Redis included) and S3-compatible storage. Add a CDN or an email service as needed | We do, on managed hosting in the EU |
+| **Quotas** | No plan quotas. File-size and API rate limits still apply | Monthly encoding and AI minutes, storage, API keys and seats per plan. See [pricing](https://hovod.dev/pricing/) |
+| **Billing** | None | A monthly subscription per organization. When it lapses (7 days after a failed payment, or once canceled), the organization becomes read-only: videos keep playing, new uploads and processing are refused |
+| **Storage and delivery** | Your bucket, optionally behind your CDN | Cloudflare R2 (EU jurisdiction) behind the Cloudflare CDN. Delivery is included in the plan |
+| **Backups and upgrades** | Yours: see [backups](backups.md) and [upgrading](upgrading.md) | Managed for you |
+| **Email** | Optional ([Resend](configuration.md#email-optional-in-self-host)); without it, invitations are shared as links and password resets use the CLI | Configured |
+| **Availability and support** | GitHub issues | 99.99% availability and email support, with priority on Business |
 
 ## Which one should you pick?
 
-**Self-host** if you already run servers, care about data sovereignty, have unusual volume, or simply prefer owning the stack. It is free and it stays free — this is not a trial.
+**Self-host** if you already run servers, want your videos and data on your own infrastructure, or prefer to own the stack. It is free under the MIT licence, with no plan quotas.
 
-**Hovod Cloud** if you would rather not think about FFmpeg capacity, database backups or CDN cache headers, and you want someone to call when playback breaks. [See the plans](https://hovod.dev/#pricing).
+**Hovod Cloud** if you would rather not run encoding workers, database backups and a CDN yourself. Compare storage, encoding and AI allowances on the [pricing page](https://hovod.dev/pricing/).
 
 **Both** is fine too: a self-hosted staging instance and a cloud production one run the same image and the same API, so a client written against one works against the other unchanged.
 
 ## Running your own paid service
 
-`HOVOD_CLOUD=true` is not reserved for us — it is part of the MIT-licensed code, and [docs/cloud.md](cloud.md) is the complete operator guide: Stripe products and prices, the customer portal, webhook events, dunning policy, Resend, R2 + CDN, reconcile and a go-live checklist. Bring your own Stripe account and you can run a Hovod service of your own.
+`HOVOD_CLOUD=true` is not reserved for us — it is part of the MIT-licensed code, and [docs/cloud.md](cloud.md) is the complete operator guide: Stripe products and prices, the customer portal, Stripe webhook events, dunning policy, Resend, R2 + CDN, reconcile and a go-live checklist. Bring your own Stripe account and you can run a Hovod service of your own.
 
 ## See also
 

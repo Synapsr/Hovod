@@ -52,7 +52,7 @@ PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
 POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
 ```
 
-The URL is valid for 15 minutes and writes to a staging object (`sourceKey`, under `uploads/{id}/`). An asset has one staging object: calling `upload-url` again returns a fresh URL for the same object. `upload-complete` copies it to a new key that no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
+The URL is valid for 15 minutes and writes to a staging object first (`sourceKey`, `uploads/{id}/{attempt}.mp4`). An asset has one staging object: calling `upload-url` again returns a fresh URL for the same object. `upload-complete` copies it to the source key `sources/{id}/input.{attempt}.mp4`, which no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
 
 Uploading is only possible while the asset is `created`: `upload-url` and `upload-complete` answer `409` once it has a source (a repeated confirmation changes nothing). In cloud mode, a source that does not fit in the plan's storage answers `402` `storage_limit` and is deleted.
 
@@ -66,7 +66,7 @@ POST /v1/assets/:id/multipart/complete      { uploadId, parts: [{ PartNumber, ET
 POST /v1/assets/:id/multipart/abort         { uploadId }                     → { id, aborted: true }
 ```
 
-`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own key (`key`, under `sources/{id}/`). An asset has one upload in progress: a new `create` (or an `upload-url`) aborts the previous multipart upload, whose part URLs and completion then fail, and a new `create` deletes a staging object left by `upload-url`. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker (see [Upload cleanup](configuration.md#upload-cleanup)).
+`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own source key directly (`key`, `sources/{id}/input.{attempt}.mp4`). An asset has one upload in progress: a new `create` (or an `upload-url`) aborts the previous multipart upload, whose part URLs and completion then fail, and a new `create` deletes a staging object left by `upload-url`. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker (see [Upload cleanup](configuration.md#upload-cleanup)).
 
 The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 parts in parallel, makes up to 3 attempts per part with a fresh presigned URL, and resumes from the parts it recorded in `sessionStorage`.
 
@@ -92,7 +92,7 @@ The URL is validated before it is stored and re-validated on every redirect the 
 { "data": { "id": "a1b2c3d4e5f6", "sourceUrl": "https://example.com/video.mp4", "status": "uploaded" } }
 ```
 
-See [processing](api-reference.md#processing) for retry behavior and [the player guide](player.md) to share the result. The dashboard limits files to 20 GiB. The worker rejects sources above 50 GiB.
+See [processing](api-reference.md#processing) for retry behavior and [the player guide](player.md) to share the result. The dashboard limits files to 20 GiB. The worker rejects sources above 50 GiB, whatever the upload method: 16 MiB is only the size of one multipart part, 50 GiB the cap for a whole source.
 
 ## Direct upload archival
 

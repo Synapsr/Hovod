@@ -1,6 +1,6 @@
 {
   "name": "@hovod/api",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,7 +19,7 @@
     "@fastify/helmet": "^13.0.0",
     "@fastify/rate-limit": "^10.2.0",
     "@fastify/static": "^10.1.12",
-    "@hovod/db": "1.0.4",
+    "@hovod/db": "2.0.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
     "bullmq": "^5.21.2",

@@ -1,11 +1,11 @@
 # Upgrading
 
-[Back up](backups.md) before upgrading. Database migrations are versioned SQL files applied automatically at API startup, serialised across replicas with a MySQL advisory lock. Coming from 0.x? Read the [CHANGELOG](../CHANGELOG.md#upgrading-from-0x) first.
+[Back up](backups.md) before upgrading. Database migrations are versioned SQL files applied automatically at API startup, serialised across replicas with a MySQL advisory lock. Coming from 1.x? Follow [Upgrading from 1.x to 2.0](#upgrading-from-1x-to-20). Coming from 0.x? Read the [CHANGELOG](../CHANGELOG.md#upgrading-from-0x) first.
 
 ## All-in-one
 
 1. **Backup**: `docker exec hovod hovod-backup` (and copy the file off-host)
-2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:1.0.4`)
+2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.0.0`)
 3. **Stop**: `docker stop -t 60 hovod` — MariaDB shuts down cleanly
 4. Run `docker rm hovod`, then recreate with the same [docker run command](deployment.md#all-in-one), image tag updated, and the same `/data` volume.
 5. Migrations run **automatically** when the API starts; watch them with `docker logs -f hovod` and wait for `Hovod is ready`.
@@ -18,6 +18,37 @@ Back up the external database with your provider. Set `HOVOD_VERSION` in `.env` 
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
+
+## Upgrading from 1.x to 2.0
+
+Hovod 2.0 adds a new dashboard, 25 languages and AI assistants (MCP). Read the upgrade notes of 2.0.0 in the [CHANGELOG](../CHANGELOG.md) first. Upgrade from the latest 1.0.x release.
+
+**1. Back up.** All-in-one: `docker exec hovod hovod-backup`, then copy the file off-host. Split deployment: back up the external database with your provider. Note the image tag you run now, for a rollback.
+
+**2. Review your configuration** before pulling the new image:
+
+- `JWT_SECRET` must not be the old example value `change-me-generate-with-openssl-rand-hex-32`: the API refuses to start with it. Generate one with `openssl rand -hex 32`. Users sign in again, and API keys that used it as their pepper (no `API_KEY_SECRET`) must be reissued.
+- `APP_URL` must be the public address people use (`https://`, no path, at the root of its host). AI assistants sign in through OAuth, whose issuer and MCP address come from it. Behind a reverse proxy, also forward `/mcp`, `/oauth/` and `/.well-known/` unchanged (see [Self-hosting MCP](mcp.md#self-hosting)).
+- New variables, all optional (see [configuration](configuration.md)):
+
+| Variable | Default | Review it if |
+|---|---|---|
+| `MCP_ENABLED` | `true` | You do not want members to connect AI assistants: set `false` |
+| `MCP_ALLOWED_ORIGINS` | *(empty)* | A browser-based MCP client on another origin must call `/mcp` |
+| `MCP_OAUTH_DCR` | `true` | You only want clients that publish a metadata document (Claude, ChatGPT, VS Code, Codex) |
+| `EMBED_FRAME_ANCESTORS` | `*` | Only your own sites may embed the player |
+| `PUBLIC_PAGES_INDEXABLE` | `false` | Search engines should index `/watch/*` pages: every page now sends `noindex` by default |
+| `STRIPE_TRIAL_DAYS` | `14` | Cloud mode only: trial length, `0` disables it |
+
+**3. Pull and restart.** All-in-one: `docker pull synapsr/hovod:2`, then stop, remove and recreate the container as in [All-in-one](#all-in-one), with the same `/data` volume. Split deployment: set `HOVOD_VERSION=2` in `.env`, then pull and `up -d` as in [Split deployment](#split-deployment).
+
+**4. First boot.** The API applies migrations 0006 to 0013 before it answers: a repair of legacy asset JSON, the `admin@localhost` password reset, the saved interface language, billing guards, an asset list index, unique reactions (duplicates are folded), and the OAuth and MCP tables. Large asset tables make the index migration take longer. Watch `docker logs -f hovod` (or the API container) until `Hovod is ready`. A migration that fails stops the boot and is not recorded: fix the cause and restart.
+
+**5. Check.** Sign in and play a video. Installs upgraded from versions without accounts set the `admin@localhost` password again (see [Recover the default organization](#recover-the-default-organization)). To check MCP, open `https://<your-domain>/.well-known/oauth-protected-resource/mcp`: it must show `"resource": "https://<your-domain>/mcp"`.
+
+**Development stack.** The local Compose stack moved from MinIO to RustFS and `docker-compose.override.yml` was removed. Follow [Upgrading a local stack](#upgrading-a-local-stack) to keep your objects. Node.js 22.23.4 or later is required on the host.
+
+**Rolling back.** 2.0 has no down migrations, so a rollback restores the backup. Keep traffic paused, stop the 2.0 container, start the previous `synapsr/hovod:1.0.x` tag with the same volume, then restore the backup from step 1 with `hovod-restore` (see [Backups and restore](backups.md)) or with your provider for an external database. Resume traffic once the restore is done.
 
 ## Recover the default organization
 
@@ -33,7 +64,7 @@ Open the one-time link within an hour and set a new password. Keep the link priv
 
 Always upgrade **one major version at a time** and read the [CHANGELOG](../CHANGELOG.md). To roll back, stop the container, start the previous image tag with the same volume, and restore the pre-upgrade backup if the schema changed. Keep traffic paused until the application and database versions match.
 
-Pin a version in production (`synapsr/hovod:1`, `synapsr/hovod:1.0`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
+Pin a version in production (`synapsr/hovod:2`, `synapsr/hovod:2.0`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
 
 ## Upgrading a local stack
 

@@ -39,4 +39,4 @@ Keep the `hovod-data` volume across upgrades. [Back up](backups.md) the database
 
 ## Try it locally without an external bucket
 
-The [development stack](deployment.md#docker-compose-development-only) includes RustFS and serves the dashboard at http://localhost:3002. For production, see the [deployment checklist](deployment.md#production-checklist).
+The [development stack](deployment.md#docker-compose-development-only) includes RustFS and serves the dashboard at `http://localhost:3002`. For production, see the [deployment checklist](deployment.md#production-checklist).

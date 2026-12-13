@@ -77,6 +77,7 @@ For automation, create a read-only key under **AI assistants → Advanced · Con
 ## Disconnect
 
 - In Hovod (immediate): **AI assistants → Connected assistants → Disconnect**.
+- A setup that uses an API key is not a connection and is not listed there: revoke the key in **API Keys** to cut its access.
 - In Grok Build: open **Customize**, switch **hovod** off (disabled servers do not load), or remove it from the same screen or from `mcp.json`. For cloud agents, log out on the server's **Cloud** row in **Customize**; signing out locally does not sign out cloud agents.
 
 ## Troubleshooting

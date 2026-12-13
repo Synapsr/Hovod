@@ -25,8 +25,8 @@ Examples, by job. The assistant picks the right tools; you never have to name th
 
 **Publish**
 
-- "Import this video, add chapters and give me the embed code: https://example.com/demo.mp4"
-- "Upload `./launch.mp4` as *Q4 launch*, then tell me when it is ready." (needs an assistant that can run commands on your machine, such as Claude Code or Codex)
+- "Import the video from the public MP4 link I provide, add chapters and give me the embed code."
+- "Upload `./launch.mp4` as *Q4 launch*, then tell me when it is ready." (up to 5 GB; needs an assistant that can run commands on your machine, such as Claude Code or Codex)
 - "Is my latest video ready to share? Check captions, chapters, thumbnail and title, then give me the iframe code."
 
 **Captions and chapters**
@@ -72,13 +72,13 @@ In every case the flow is the same: add the address to the assistant, click **Co
 
 ## Access levels
 
-When you connect an assistant, Hovod shows a consent screen: who is asking, which organizations it may use, and one of three levels.
+When you connect an assistant with OAuth (the sign-in flow), Hovod shows a consent screen: who is asking, which organizations it may use, and one of three levels. API keys work differently: see [API keys for headless clients](#api-keys-for-headless-clients).
 
 | Level | The assistant can | Tools |
 |-------|-------------------|-------|
 | **View only** | Read videos, captions, comments, statistics, settings, members and API-key names | 15 |
-| **View and edit** (preselected) | Also upload, import, edit, process and delete videos; edit captions and chapters; delete comments and change settings (owners and admins only) | 26 (25 for members) |
-| **Full control** | Also manage members, invitations and API keys. Only for owners and admins | 30 |
+| **View and edit** (preselected) | Also upload, import, edit, process and delete videos; edit captions and chapters; delete comments and change settings (owners and admins only) | 25 for members, 26 for owners and admins |
+| **Full control** | Also manage members and invitations, and revoke API keys. Only for owners and admins | 30 |
 
 The assistant only sees the tools its level allows, so a View only connection cannot even try to change something.
 
@@ -128,7 +128,7 @@ Hovod never deletes in bulk: one object per call. There is no tool to delete an 
 
 ## Assistant activity log
 
-Hovod records every **change** an assistant makes through a signed-in connection, and each switch of organization (reads are not recorded, and neither are calls made with an API key):
+Hovod records every **change** an assistant makes through an OAuth connection, and each switch of organization. Reads are not recorded, and neither are calls made with an API key:
 
 - which tool ran;
 - the target: its id and title at that time;
@@ -136,6 +136,8 @@ Hovod records every **change** an assistant makes through a signed-in connection
 - when.
 
 Open **AI assistants** in the dashboard (in the sidebar, under Workspace) and look under a connected assistant to see its latest actions. Entries are kept for 30 days. From there you can **Disconnect** the assistant immediately if something looks wrong. Hovod's own server logs never contain what an assistant sent or received.
+
+API keys stay outside this log: each key works in one organization with its own scopes, and you revoke it separately in **API Keys**.
 
 ## Tools
 
@@ -237,7 +239,7 @@ This reduces the risk; it cannot remove it for every model. That is why destruct
 
 ## Disconnecting
 
-In Hovod: **AI assistants** → **Connected assistants** → **Disconnect**. The assistant loses access within seconds, and its tokens stop working. You can reconnect at any time.
+In Hovod: **AI assistants** → **Connected assistants** → **Disconnect**. The assistant loses access within seconds, and its OAuth tokens stop working. You can reconnect at any time. Disconnecting does not revoke API keys: an assistant set up with a key keeps working until you revoke that key in **API Keys**.
 
 Also remove the connector in the assistant itself so it does not keep an unusable entry: each [client guide](#connect-your-assistant) says how. Owners and admins can remove one organization from a member's connection without disconnecting the rest: **All connections to {organization}** → **Remove access**.
 
@@ -252,7 +254,7 @@ Authorization: Bearer mk_live_…
 or `X-Api-Key: mk_live_…`.
 
 - Owners and admins can create a read-only key valid for 90 days from **AI assistants** → **Advanced · Connect with an API key**: choose your assistant, then **Create Key**. It is shown once, inside ready-to-paste settings for the assistant you chose.
-- The key keeps its own access (`read` or `read+write`). Tools that need a signed-in person (`list_members`, `list_api_keys`, `get_usage_and_billing`, `switch_organization`) and the Full control tools are hidden: a `read` key lists 11 tools, a `read+write` key 22. The connection serves the key's organization only, and its calls are not in the activity log.
+- The key keeps its own scopes (`read` or `read+write`). Tools that need a signed-in person (`list_members`, `list_api_keys`, `get_usage_and_billing`, `switch_organization`) and the Full control tools are hidden: a `read` key lists 11 tools, a `read+write` key 22. The connection serves the key's organization only, and its calls are not in the activity log. **Disconnect** does not apply to keys: revoke the key in **API Keys** to cut the access. MCP can revoke a key (`revoke_api_key`) but never creates one.
 - Anyone who holds the key has that access: keep it in an environment variable or a secret store, never in a repository or a chat.
 - ChatGPT does not accept static keys. Use the sign-in flow there.
 
@@ -353,7 +355,7 @@ The level you chose, or your role, is too low for that tool. Disconnect, reconne
 On Hovod Cloud, a plan limit or an inactive subscription blocks the change. Reads still work. Open the link in the message.
 
 **The connector shows no tools, or fewer than expected.**
-The tool list follows your access level, role and credential type. A View only connection lists 15 tools, View and edit 26 (25 for a member), Full control 30; a `read` API key lists 11 and a `read+write` key 22. Disconnect and reconnect after changing the level.
+The tool list follows your access level, role and credential type. A View only connection lists 15 tools, View and edit 25 for members or 26 for owners and admins, Full control 30; a `read` API key lists 11 and a `read+write` key 22. Disconnect and reconnect after changing the level.
 
 **Self-host: the assistant cannot reach the server at all.**
 Claude and ChatGPT connect from the internet: your address must be public, HTTPS, and resolve to a public IPv4 address. See [Which clients reach a private server](#which-clients-reach-a-private-server).

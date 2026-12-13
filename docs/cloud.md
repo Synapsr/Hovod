@@ -1,6 +1,6 @@
 # Hovod Cloud — operator guide
 
-`HOVOD_CLOUD=true` turns a Hovod deployment into a **paid-only** service: signup starts a Stripe Checkout, every organization needs an active subscription, and plan limits are enforced. This is how [hovod.dev](https://hovod.dev) runs. A self-hosted install never needs any of this — leave `HOVOD_CLOUD` unset and Hovod stays unlimited and never contacts Stripe.
+Cloud mode (`HOVOD_CLOUD=true`) adds Stripe subscriptions, optional trials and per-plan limits: signup starts a Stripe Checkout, and every organization needs an active subscription. This is how [hovod.dev](https://hovod.dev) runs. Self-hosting has no subscription quotas and never contacts Stripe: leave `HOVOD_CLOUD` unset. File-size and API rate limits still apply.
 
 **Contents**: [what changes](#1-what-cloud-mode-changes) · [environment](#2-environment) · [Stripe setup](#3-stripe-setup-once-in-the-stripe-dashboard) · [plans & limits](#4-plans-and-limits) · [free trial](#45-free-trial) · [subscription lifecycle](#5-subscription-lifecycle) · [data model](#6-data-model-migration-0004_cloud) · [email (Resend)](#7-email-resend) · [storage & CDN](#8-storage-and-cdn-cloudflare-r2) · [DNS & hosting](#9-dns-and-hosting) · [go-live checklist](#10-go-live-checklist) · [operations](#11-operations-cheat-sheet)
 
@@ -9,7 +9,7 @@
 | | Self-host (default) | Cloud (`HOVOD_CLOUD=true`) |
 |---|---|---|
 | Signup | open (`REGISTRATION_*` respected), org active immediately | creates the user + a **pending** org + a Stripe Checkout (with a 14-day free trial, card required, by default); the org becomes active when the subscription is active or trialing |
-| Plans / limits | none, unlimited | `pro` / `business` (see [§4](#4-plans-and-limits)) |
+| Plans / limits | no subscription quotas (file-size and API rate limits still apply) | `pro` / `business` (see [§4](#4-plans-and-limits)) |
 | Stripe | never loaded | required (`STRIPE_*`) |
 | Email | optional (`RESEND_API_KEY`); without it invitations are link-only and password reset is CLI-only | required (`RESEND_API_KEY`, `EMAIL_FROM`) |
 | Entitlement check | none | every mutating `/v1` request needs an active (or in-grace) subscription |
@@ -61,9 +61,9 @@ link asked for. `src` and `placement` are stored on the new Stripe customer as
 canceled Checkout or the paywall still uses them; `lang` applies only when the
 address carries it, so a language picked afterwards is kept.
 
-**Known limitation — plan switching.** The API accepts the `products` list for
+**Enable plan switching in the Stripe dashboard.** The API accepts the `products` list for
 `subscription_update` (it rejects unknown ids) but does not store it, so the
-portal shows no "Change plan" link. Tick it by hand in the dashboard:
+portal shows no "Change plan" link until you tick it by hand:
 Settings → Billing → Customer portal → *Customers can switch plans*, adding both
 products. Hovod itself handles the change correctly once Stripe emits it: the
 webhook updates `plan` and the quotas within seconds.
@@ -152,12 +152,12 @@ Months roll over automatically: a new `YYYY-MM` row starts at zero. While an org
 
 ### 4.5 Free trial
 
-A new Hovod Cloud organization starts with a **14-day free trial, card required** (`STRIPE_TRIAL_DAYS`, `0` disables it):
+Eligible owners get a **14-day free trial, once per owner, card required** (`STRIPE_TRIAL_DAYS`, `0` disables it):
 
 - **Eligibility** — one trial per owner, ever, so one per organization too. Every checkout decision of an owner (signup, new organization, paywall, plan change) runs under a lock on the owner's user row. A Checkout with a trial reserves it in `trial_claims` (one row per owner, with the session's id and expiry): while Stripe says that session is open, no other organization of the owner gets a trial; the reservation is released only once Stripe says the session expired, and it is marked consumed as soon as a trialing subscription is mirrored. The marker survives the deletion of the organization or of its Stripe customer. On top of that, `startCheckout()` refuses the trial when the database remembers a subscription for the organization or any organization of its owner (or of the user starting the checkout), or when Stripe reports a subscription, whatever its status, on any customer recorded for those organizations. `GET /v1/auth/me` exposes `org.trialAvailable` (database check only: a claim of another org whose session is past its expiry no longer counts); the paywall sends `expectTrial: true` and gets `409 trial_unavailable` rather than a paid Checkout when Stripe's history refuses the trial, so the offer is re-worded before the user pays.
 - **During the trial** — the entitlement is `active` with the trial limits above; `/me` and the org endpoints expose `trial: { endsAt }` (Stripe's period end, which is the trial end). A limit hit answers the usual `402` code with a message saying it is the trial's limit and that subscribing lifts it. The sidebar shows the days left.
-- **Start paying early** — `POST /v1/billing/orgs/:orgId/end-trial { plan }` (owner or admin of that org, also offered in the dashboard's limit dialog, which names the organization and plan before charging) sets `trial_end = now`: Stripe invoices the plan immediately and the plan's limits apply. The organization comes from the path, never from the session token, and the subscription is re-read from Stripe: it must belong to that organization, still be trialing, and its current price must be the confirmed `plan`'s. Otherwise the mirror is refreshed and the answer is `409 not_trialing` / `409 plan_changed`, with nothing billed. The answer's `paymentPending` says when the first payment failed or needs authentication. The customer portal cannot do this.
-- **Usage at conversion** — the trial's minutes stay counted in the month they were used: converting mid-month starts the plan with that month's trial usage already counted against the monthly quota (the trial limits are always lower than the plan's, so the ceiling still rises).
+- **Start paying early** — `POST /v1/billing/orgs/:orgId/end-trial { plan }` (owner or admin of that org, also offered in the dashboard's limit dialog, which names the organization and plan before charging) sets `trial_end = now`: Stripe invoices the plan immediately, and the plan's limits apply once the subscription is confirmed active. The organization comes from the path, never from the session token, and the subscription is re-read from Stripe: it must belong to that organization, still be trialing, and its current price must be the confirmed `plan`'s. Otherwise the mirror is refreshed and the answer is `409 not_trialing` / `409 plan_changed`, with nothing billed. The answer's `paymentPending` says when the first payment failed or needs authentication. The customer portal cannot do this.
+- **Usage at conversion** — the trial's minutes stay counted in the month they were used: converting mid-month starts the plan with that month's trial usage already counted against the monthly quota. A Pro trial has the same 50 AI minutes as the Pro plan, so a Pro trial that used them all has no AI minutes left until the next month.
 - **End of the trial** — Stripe charges the card and the subscription turns `active`; `syncSubscription()` mirrors it and the plan's limits replace the trial's. A trial that ends without a usable payment method is canceled (`missing_payment_method = cancel`) → `readonly`. A failed first charge takes the usual `past_due` → grace path (§5).
 - **Emails** — the welcome email says the trial has started and when the card will be charged. Configure Stripe's trial reminder (§3.5).
 
@@ -264,7 +264,7 @@ Quota emails (80 % / 100 % of a plan limit) are **not** implemented yet — cust
 
 ## 8. Storage and CDN (Cloudflare R2)
 
-Streaming is unmetered on Hovod Cloud because R2 charges nothing for egress. The setup:
+R2 charges nothing for egress, so delivery adds no bandwidth bill from the storage provider. The setup:
 
 1. **Bucket** — create `hovod-cloud` in R2 with **jurisdiction EU** (it cannot be changed later). Set `S3_ENDPOINT` to the S3 API endpoint shown for that jurisdiction.
 2. **Credentials** — an R2 API token scoped to that bucket, Object Read & Write → `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`. `S3_REGION=auto`, `S3_FORCE_PATH_STYLE=true`.
