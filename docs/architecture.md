@@ -105,7 +105,10 @@ if its name is not in that table.
 4. Release the lock.
 5. `bootstrapDefaultOrg()` (an explicit data step in `apps/api/src/db.ts`)
    creates the default organization / admin user for upgraded self-hosted
-   installs and applies `NOT NULL` to `assets.org_id`.
+   installs and applies `NOT NULL` to `assets.org_id`. The account starts with
+   password login disabled. Migration 0007 also disables the old bootstrap
+   password and revokes existing sessions. Run `hovod-cli reset-password admin@localhost`,
+   open the one-time link and set a password to sign in as `admin@localhost`.
 
 **Upgrading from a pre-migration install.** Before v1 the API ran
 `CREATE TABLE IF NOT EXISTS` plus a list of `ALTER TABLE`s whose errors were

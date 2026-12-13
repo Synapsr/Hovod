@@ -43,6 +43,8 @@ export interface AssetPublicSettings {
 }
 
 export interface AssetDetail extends Asset {
+  /** Bytes the video occupies on the storage (source and outputs), once known. */
+  storageBytes?: number;
   renditions: Rendition[];
   currentStep?: string | null;
   aiJob?: AiJobInfo | null;
@@ -154,6 +156,8 @@ export interface ServerConfig {
   plans?: PlanInfo[];
   /** Whether the server can actually send email (Resend configured). */
   emailEnabled?: boolean;
+  /** Free trial offered at Checkout (cloud only), `null`/absent when there is none. */
+  trial?: { days: number; limits: PlanLimits } | null;
 }
 
 export interface AiOptions {
@@ -207,9 +211,15 @@ export interface MeOrg {
   cancelAtPeriodEnd: boolean;
   graceUntil: string | null;
   entitlement: Entitlement;
+  /** Set while the subscription is on its free trial (reduced limits until `endsAt`). */
+  trial?: { endsAt: string | null } | null;
+  /** The paywall's checkout would start with the free trial (pending orgs only). */
+  trialAvailable?: boolean;
 }
 
 export interface MeUsage {
+  /** `trial`: minutes counted since the trial started; `month`: the current UTC month. */
+  period?: 'month' | 'trial';
   encodingMinutes: number;
   aiMinutes: number;
   storageBytes: number;
@@ -304,6 +314,12 @@ export interface AnalyticsHourly {
   views: number;
 }
 
+export interface AnalyticsUtcHourBucket {
+  /** UTC hour bucket `YYYY-MM-DDTHH:00:00Z` */
+  bucket: string;
+  views: number;
+}
+
 /** Same shape for an asset and for the whole organization — every number covers the selected period. */
 export interface AnalyticsSummary {
   /** Playback sessions that actually started */
@@ -333,15 +349,28 @@ export interface AssetAnalytics {
   /** 10 deciles, 0–100 */
   retentionCurve: number[];
   peakHours: AnalyticsHourly[];
+  peakHourBuckets?: AnalyticsUtcHourBucket[];
   devices: Record<string, number>;
   qualityDistribution: Record<string, number>;
   topReferrers: Array<{ referrer: string; views: number }>;
+}
+
+export interface AnalyticsDeltas {
+  views: number | null;
+  uniqueViewers: number | null;
+  watchTimeSec: number | null;
+  avgWatchPercent: number | null;
+  completionRate: number | null;
+  engagementScore: number | null;
+  bufferRatio: number | null;
+  errorCount: number | null;
 }
 
 export interface OverviewAnalytics {
   period: AnalyticsPeriod;
   granularity: 'hour' | 'day';
   summary: AnalyticsSummary & { totalAssets: number };
+  deltas?: AnalyticsDeltas | null;
   timeSeries: AnalyticsTimeSeries[];
   topAssets: Array<{
     assetId: string;
@@ -353,7 +382,9 @@ export interface OverviewAnalytics {
     completionRate: number;
     engagementScore: number;
   }>;
+  topReferrers?: Array<{ referrer: string; views: number }>;
   peakHours: AnalyticsHourly[];
+  peakHourBuckets?: AnalyticsUtcHourBucket[];
   devices: Record<string, number>;
 }
 

@@ -5,6 +5,7 @@
  *
  * HOVOD_TEST_DATABASE_URL=mysql://root:root@127.0.0.1:33307/mysql node packages/db/scripts/test-migration-0006.mjs
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -22,7 +23,7 @@ assert.equal(statements.length, 2, 'each JSON column has its own runner statemen
 
 const rootUrl = process.env.HOVOD_TEST_DATABASE_URL;
 if (!rootUrl) {
-  console.log('HOVOD_TEST_DATABASE_URL not set — skipping 0006 database checks');
+  reportSkipped('0006 database checks', 'HOVOD_TEST_DATABASE_URL not set');
   process.exit(0);
 }
 

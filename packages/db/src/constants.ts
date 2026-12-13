@@ -65,6 +65,12 @@ export type JobType = (typeof JOB_TYPE)[keyof typeof JOB_TYPE];
 /** S3 path conventions */
 export const S3_PATHS = {
   SOURCES_PREFIX: 'sources',
+  /**
+   * Presigned single-PUT uploads land here (`uploads/{assetId}/{attempt}.mp4`) and
+   * are copied to an immutable key under `sources/{assetId}/` once confirmed.
+   * Anything left here past the upload TTL is abandoned and swept.
+   */
+  UPLOADS_PREFIX: 'uploads',
   PLAYBACK_PREFIX: 'playback',
   MASTER_PLAYLIST: 'master.m3u8',
   THUMBNAIL: 'thumbnail.jpg',
@@ -124,6 +130,8 @@ export type AnalyticsPeriod = (typeof ANALYTICS_PERIODS)[number];
 /** ID lengths for nanoid generation */
 export const ID_LENGTH = {
   ASSET: 12,
+  /** One upload attempt of an asset (`uploads/{asset}/{attempt}.mp4`, `sources/{asset}/input.{attempt}.mp4`). */
+  UPLOAD_ATTEMPT: 12,
   PLAYBACK: 16,
   JOB: 12,
   AI_JOB: 12,
@@ -171,6 +179,25 @@ export const ORG_ROLE = {
 
 export type OrgRole = (typeof ORG_ROLE)[keyof typeof ORG_ROLE];
 
+/** What a plan allows (cloud mode). */
+export interface PlanLimits {
+  /** Encoding minutes per UTC month (per trial while trialing). */
+  readonly encodingMinutes: number;
+  /** AI transcription minutes per UTC month (per trial while trialing). */
+  readonly aiMinutes: number;
+  readonly storageGb: number;
+  readonly apiKeys: number;
+  /** Members, pending invitations included. */
+  readonly members: number;
+  readonly rateLimitPerMin: number;
+}
+
+/** Key of the reduced limits applied while a subscription is `trialing`. */
+export const TRIAL = 'trial' as const;
+
+/** Free-trial length used when `STRIPE_TRIAL_DAYS` is unset (`0` disables the trial). */
+export const TRIAL_DAYS_DEFAULT = 14;
+
 /** Per-plan limits (cloud mode). Self-host is unlimited and never consults this table. */
 export const PLAN_LIMITS = {
   [PLAN.PRO]: {
@@ -189,9 +216,20 @@ export const PLAN_LIMITS = {
     members: 10,
     rateLimitPerMin: 600,
   },
-} as const;
-
-export type PlanLimits = (typeof PLAN_LIMITS)[Plan];
+  /**
+   * Free trial, whatever plan was picked, capped by that plan's own limits.
+   * Encoding and AI minutes count over the whole trial, not per month. When the
+   * trial converts, the plan's limits apply on the next sync.
+   */
+  [TRIAL]: {
+    encodingMinutes: 120,
+    aiMinutes: 60,
+    storageGb: 10,
+    apiKeys: 2,
+    members: 2,
+    rateLimitPerMin: 300,
+  },
+} as const satisfies Record<Plan | typeof TRIAL, PlanLimits>;
 
 /** Days an org keeps full access after its first `past_due` before becoming read-only. */
 export const GRACE_DAYS = 7;
@@ -209,6 +247,21 @@ export const SUBSCRIPTION_STATUS = {
 } as const;
 
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUS)[keyof typeof SUBSCRIPTION_STATUS];
+
+/**
+ * State of an organization's last authorized Checkout session
+ * (`checkout_reservations.status`, see docs/cloud.md "Checkout state machine").
+ */
+export const CHECKOUT_STATUS = {
+  /** The session's URL was handed out and may still be paid. */
+  OPEN: 'open',
+  /** Stripe reports the session complete; its subscription is not mirrored yet. */
+  COMPLETING: 'completing',
+  /** The subscription it produced is mirrored (or ended before it could be). */
+  MIRRORED: 'mirrored',
+} as const;
+
+export type CheckoutStatus = (typeof CHECKOUT_STATUS)[keyof typeof CHECKOUT_STATUS];
 
 /** What an organization is currently allowed to do (see apps/api/src/services/entitlements.ts). */
 export const ENTITLEMENT_MODE = {

@@ -10,13 +10,14 @@
  *
  * Skips (exit 0) when HOVOD_TEST_DATABASE_URL is unset.
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import assert from 'node:assert/strict';
 import { desc, eq } from 'drizzle-orm';
 import { createDb, aiJobs, assets, organizations, users, AI_JOB_STATUS, AI_STEP_STATUS } from '@hovod/db';
 
 const DB_URL = process.env.HOVOD_TEST_DATABASE_URL;
 if (!DB_URL) {
-  console.log('HOVOD_TEST_DATABASE_URL not set — skipping AI job selection tests');
+  reportSkipped('AI job selection tests', 'HOVOD_TEST_DATABASE_URL not set');
   process.exit(0);
 }
 

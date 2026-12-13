@@ -1,4 +1,6 @@
-const TOKEN_KEY = 'hovod_token';
+import { leavePage } from './leave-guard.js';
+
+export const TOKEN_KEY = 'hovod_token';
 
 /** Routes that are usable while logged out — never bounce them to /login. */
 const PUBLIC_PATH_PREFIXES = [
@@ -84,6 +86,25 @@ export function getCurrentOrgId(): string | null {
   return user?.org ?? null;
 }
 
+/* ─── Session identity ───────────────────────────────────── */
+
+/** The account and organization a session acts for. */
+export interface SessionIdentity {
+  userId: string;
+  orgId: string;
+}
+
+/** Who the stored token signs in as now (null when signed out). */
+export function currentIdentity(): SessionIdentity | null {
+  const user = getUser();
+  return user?.sub && user.org ? { userId: user.sub, orgId: user.org } : null;
+}
+
+/** Same account and same organization (a refreshed token for both still matches). */
+export function sameIdentity(a: SessionIdentity | null, b: SessionIdentity | null): boolean {
+  return !!a && !!b && a.userId === b.userId && a.orgId === b.orgId;
+}
+
 /* ─── Session expiry ─────────────────────────────────────── */
 
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -136,5 +157,5 @@ export function scheduleExpiryLogout(): void {
 
 export function logout(): void {
   clearToken();
-  window.location.href = '/login';
+  leavePage('/login');
 }

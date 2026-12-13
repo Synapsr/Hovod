@@ -1,5 +1,6 @@
 import { planFeatures, formatPlanPrice } from '../lib/plans.js';
 import { useT } from '../lib/i18n/index.js';
+import { trialLine } from '../lib/trial.js';
 import type { PlanId, PlanInfo } from '../lib/types.js';
 
 function Check() {
@@ -35,6 +36,8 @@ interface PlanCardsProps {
   disabled?: boolean;
   /** Name of the underlying radio group, when several selectors share a page. */
   name?: string;
+  /** Length of the free trial the checkout would start with; no trial line when absent. */
+  trialDays?: number | null;
 }
 
 /**
@@ -46,9 +49,10 @@ interface PlanCardsProps {
  * plans. With `ctaLabel` the card is inert and its button carries the action,
  * because there a click means "pay for this plan", not "consider it".
  */
-export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, disabled, name = 'plan' }: PlanCardsProps) {
+export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, disabled, name = 'plan', trialDays }: PlanCardsProps) {
   const { t, locale } = useT();
   const asRadio = !ctaLabel;
+  const trial = trialLine(trialDays, t);
 
   const cards = plans.map((plan) => {
     const isSelected = selected === plan.id;
@@ -75,6 +79,9 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
           <span className="text-xs text-fg-subtle">{t.plans.perMonth}</span>
         </div>
         <p className="text-[11px] text-fg-faint mt-0.5">{t.plans.exclTax}</p>
+        {trial && (
+          <p className="text-xs font-medium text-accent-text mt-2" data-testid="plan-trial">{trial}</p>
+        )}
 
         <ul className="mt-4 space-y-2 flex-1">
           {planFeatures(plan, t, locale).map((feature) => (

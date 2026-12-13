@@ -11,7 +11,8 @@ export const sourceArchive = sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${asse
 // Keep lease tokens and retry bookkeeping out of the public system metadata.
 export function publicAsset<T extends { sourceArchive: string | null }>(asset: T) {
   if (!asset.sourceArchive || !('metadata' in asset)) return asset;
-  const metadata = typeof asset.metadata === 'string' ? JSON.parse(asset.metadata) : { ...asset.metadata as object };
+  // The metadata column decodes JSON on both engines, so it is an object here.
+  const metadata: Record<string, unknown> = { ...asset.metadata as object };
   delete metadata.sourceArchive;
   return { ...asset, metadata };
 }
@@ -112,6 +113,16 @@ export function localSourceName(assetId: string, sourceKey: string | null): stri
   if (!sourceKey?.startsWith(prefix)) return null;
   const name = sourceKey.slice(prefix.length);
   return LOCAL_SOURCE_NAME.test(name) ? name : null;
+}
+
+/**
+ * Where a presigned single-PUT upload lands (`uploads/<asset>/<attempt>.mp4`).
+ * The URL can be replayed until it expires, so this object is never the
+ * source: `upload-complete` copies it to a fresh {@link getSourceKey} key that
+ * no URL can write, and the periodic sweep removes what is left here.
+ */
+export function getUploadStagingKey(assetId: string, attemptId: string): string {
+  return `${S3_PATHS.UPLOADS_PREFIX}/${assetId}/${attemptId}.mp4`;
 }
 
 /* ─── Keyset pagination ──────────────────────────────────── */

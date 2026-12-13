@@ -17,10 +17,18 @@
  *   3. a failing migration aborts with file name + MySQL error and is not recorded;
  *   4. concurrent boots (3 pools at once) apply the migrations exactly once.
  *
- * Env overrides: HOVOD_MIG_TEST_PORT (default 33306), HOVOD_MIG_TEST_CONTAINER
- * (default hovod-mig-test), HOVOD_MIG_TEST_IMAGE (default mysql:8.4).
+ * By default every run gets its own container (hovod-mig-test-<pid>-<random>) published on
+ * a free loopback port chosen by Docker, so runs never collide; the container is removed
+ * (with its volume) when the run ends, fails or is interrupted. Only the container this run
+ * created is ever removed.
+ *
+ * Env overrides: HOVOD_MIG_TEST_PORT (fixed host port instead of one chosen by Docker),
+ * HOVOD_MIG_TEST_CONTAINER (fixed container name; a stale container of that name is replaced),
+ * HOVOD_MIG_TEST_IMAGE (default mysql:8.4).
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, readdir, writeFile, cp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,8 +51,9 @@ const {
 } = await import(path.join(PKG_ROOT, 'dist', 'index.js'));
 
 const STATIC_ONLY = process.argv.includes('--static');
-const PORT = Number(process.env.HOVOD_MIG_TEST_PORT ?? 33306);
-const CONTAINER = process.env.HOVOD_MIG_TEST_CONTAINER ?? 'hovod-mig-test';
+const FIXED_PORT = process.env.HOVOD_MIG_TEST_PORT ? Number(process.env.HOVOD_MIG_TEST_PORT) : null;
+const FIXED_CONTAINER = process.env.HOVOD_MIG_TEST_CONTAINER || null;
+const CONTAINER = FIXED_CONTAINER ?? `hovod-mig-test-${process.pid}-${randomBytes(3).toString('hex')}`;
 const IMAGE = process.env.HOVOD_MIG_TEST_IMAGE ?? 'mysql:8.4';
 const ROOT_PW = 'root';
 
@@ -240,19 +249,46 @@ async function applied(pool) {
 
 const EXPECTED_TABLES = [...finalTables, MIGRATIONS_TABLE].sort();
 
-async function dockerTests() {
-  const rootUrl = `mysql://root:${ROOT_PW}@127.0.0.1:${PORT}/mysql`;
-  const dbUrl = (db) => `mysql://root:${ROOT_PW}@127.0.0.1:${PORT}/${db}`;
+/** Host port Docker published for the container's 3306/tcp. */
+function publishedPort(container) {
+  const r = sh('docker', ['port', container, '3306/tcp']);
+  const m = r.code === 0 ? r.out.match(/:(\d+)\s*$/m) : null;
+  if (!m) throw new Error(`docker port failed: ${r.out}`);
+  return Number(m[1]);
+}
 
-  console.log(`\nDocker checks (container ${CONTAINER}, ${IMAGE}, port ${PORT})`);
-  sh('docker', ['rm', '-f', CONTAINER]);
+async function dockerTests() {
+  let created = false;
+  let removed = false;
+  const removeContainer = () => {
+    if (!created || removed) return;
+    removed = true;
+    const rmRes = sh('docker', ['rm', '-f', '-v', CONTAINER]);
+    console.log(`\n  removed container ${CONTAINER}${rmRes.code === 0 ? '' : ` (docker rm failed: ${rmRes.out})`}`);
+  };
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.on(sig, () => {
+      removeContainer();
+      process.exit(code);
+    });
+  }
+
+  console.log(`\nDocker checks (container ${CONTAINER}, ${IMAGE})`);
+  // An explicit HOVOD_MIG_TEST_CONTAINER name is the caller's own: replace a stale one.
+  if (FIXED_CONTAINER) sh('docker', ['rm', '-f', '-v', CONTAINER]);
   const run = sh('docker', [
-    'run', '-d', '--name', CONTAINER, '-p', `${PORT}:3306`,
+    'run', '-d', '--rm', '--name', CONTAINER, '-p', `127.0.0.1:${FIXED_PORT ?? ''}:3306`,
     '-e', `MYSQL_ROOT_PASSWORD=${ROOT_PW}`, IMAGE,
   ]);
   if (run.code !== 0) throw new Error(`docker run failed: ${run.out}`);
+  created = true;
 
   try {
+    const PORT = FIXED_PORT ?? publishedPort(CONTAINER);
+    console.log(`  listening on 127.0.0.1:${PORT}`);
+    const rootUrl = `mysql://root:${ROOT_PW}@127.0.0.1:${PORT}/mysql`;
+    const dbUrl = (db) => `mysql://root:${ROOT_PW}@127.0.0.1:${PORT}/${db}`;
+
     await waitForMysql(rootUrl);
     console.log('  mysql ready');
 
@@ -457,15 +493,14 @@ async function dockerTests() {
       await Promise.all(pools.map((p) => p.end()));
     }
   } finally {
-    const rmRes = sh('docker', ['rm', '-f', CONTAINER]);
-    console.log(`\n  removed container ${CONTAINER}${rmRes.code === 0 ? '' : ` (docker rm failed: ${rmRes.out})`}`);
+    removeContainer();
   }
 }
 
 if (STATIC_ONLY) {
   console.log('\nDocker checks skipped (--static)');
 } else if (!dockerAvailable()) {
-  console.log('\nDocker checks skipped (docker CLI unavailable)');
+  reportSkipped('migration Docker checks', 'docker CLI unavailable');
 } else {
   await dockerTests();
 }

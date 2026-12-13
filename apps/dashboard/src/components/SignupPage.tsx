@@ -151,7 +151,7 @@ export function SignupPage() {
     <AuthShell title={t.auth.createYourAccount} subtitle={t.auth.signupCloudSubtitle} footer={footer} width="lg">
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]" data-testid="signup-cloud">
         <div aria-busy={configLoading}>
-          <PlanCards plans={plans} selected={plan} onSelect={setPlan} disabled={busy} />
+          <PlanCards plans={plans} selected={plan} onSelect={setPlan} disabled={busy} trialDays={config?.trial?.days} />
         </div>
         <div className="md:border-l md:border-border/60 md:pl-6">{form}</div>
       </div>

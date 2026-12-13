@@ -22,7 +22,7 @@ export function BillingCancelPage() {
   const restart = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate(plan);
+    checkout.mutate({ plan });
   };
 
   return (
@@ -49,7 +49,7 @@ export function BillingCancelPage() {
                   selected={selected}
                   onSelect={restart}
                   ctaLabel={t.billing.retryCheckout}
-                  pendingPlan={checkout.isPending ? checkout.variables ?? null : null}
+                  pendingPlan={checkout.isPending ? checkout.variables?.plan ?? null : null}
                   disabled={checkout.isPending}
                 />
               </div>

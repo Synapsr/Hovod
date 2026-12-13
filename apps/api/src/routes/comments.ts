@@ -3,9 +3,12 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, desc, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
-import { assets, comments, reactions, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS } from '@hovod/db';
+import { assets, comments, reactions, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS, readPublicSettings } from '@hovod/db';
 import { db } from '../db.js';
-import { NotFoundError } from '../middleware/error-handler.js';
+import { AppError, NotFoundError } from '../middleware/error-handler.js';
+import { hasOrgReadAccess } from '../middleware/auth.js';
+import { findAssetOrFail } from '../services/asset.js';
+import { canModerateComments, deleteAssetComment } from '../services/comment-moderation.js';
 
 function emailToGravatarHash(email: string): string {
   return createHash('md5').update(email.trim().toLowerCase()).digest('hex');
@@ -28,6 +31,31 @@ const createReactionBody = z.object({
   sessionId: z.string().min(1).max(64),
 });
 
+/** The ready asset behind a playback id. */
+async function findPlaybackAsset(playbackId: string) {
+  const [asset] = await db
+    .select({ id: assets.id, orgId: assets.orgId, publicSettings: assets.publicSettings })
+    .from(assets)
+    .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
+    .limit(1);
+
+  if (!asset) throw new NotFoundError('Playback not found');
+  return asset;
+}
+
+const commentsDisabled = () => new AppError(403, 'Comments are turned off for this video', 'interactions_disabled');
+
+/**
+ * The ready asset behind a playback id, if its comments are on. When the owner
+ * turns `publicSettings.showComments` off, nobody can post a comment: the
+ * hidden section must not stay writable through the API.
+ */
+async function resolveCommentTarget(playbackId: string): Promise<{ id: string }> {
+  const asset = await findPlaybackAsset(playbackId);
+  if (!readPublicSettings(asset.publicSettings).showComments) throw commentsDisabled();
+  return { id: asset.id };
+}
+
 export async function commentRoutes(app: FastifyInstance) {
   /* POST /v1/playback/:playbackId/comments — Create a comment (public) */
   app.post<{ Params: { playbackId: string }; Body: z.infer<typeof createCommentBody> }>(
@@ -35,14 +63,7 @@ export async function commentRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { playbackId } = request.params;
       const body = createCommentBody.parse(request.body);
-
-      const [asset] = await db
-        .select({ id: assets.id })
-        .from(assets)
-        .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
-        .limit(1);
-
-      if (!asset) throw new NotFoundError('Playback not found');
+      const asset = await resolveCommentTarget(playbackId);
 
       const id = nanoid(ID_LENGTH.COMMENT);
       const now = new Date();
@@ -72,20 +93,20 @@ export async function commentRoutes(app: FastifyInstance) {
     },
   );
 
-  /* GET /v1/playback/:playbackId/comments — List comments (public) */
+  /*
+   * GET /v1/playback/:playbackId/comments — List comments (public). While the
+   * video's comments are off, only its organization can still read them (a
+   * member session or one of its API keys), so stored comments can be moderated.
+   */
   app.get<{ Params: { playbackId: string }; Querystring: z.infer<typeof listCommentsQuery> }>(
     '/v1/playback/:playbackId/comments',
     async (request) => {
       const { playbackId } = request.params;
       const { limit, offset } = listCommentsQuery.parse(request.query);
-
-      const [asset] = await db
-        .select({ id: assets.id })
-        .from(assets)
-        .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
-        .limit(1);
-
-      if (!asset) throw new NotFoundError('Playback not found');
+      const asset = await findPlaybackAsset(playbackId);
+      if (!readPublicSettings(asset.publicSettings).showComments && !(await hasOrgReadAccess(request, asset.orgId))) {
+        throw commentsDisabled();
+      }
 
       const [rows, countResult] = await Promise.all([
         db
@@ -114,6 +135,26 @@ export async function commentRoutes(app: FastifyInstance) {
           total: Number(countResult[0].count),
         },
       };
+    },
+  );
+
+  /* DELETE /v1/assets/:id/comments/:commentId — Remove a comment (owners and admins) */
+  app.delete<{ Params: { id: string; commentId: string } }>(
+    '/v1/assets/:id/comments/:commentId',
+    async (request) => {
+      // The role first: a caller who may not moderate learns nothing about which assets exist.
+      const allowed = await canModerateComments(db, {
+        orgId: request.orgId!,
+        userId: request.userId,
+        apiKeyId: request.apiKeyId,
+      });
+      if (!allowed) throw new AppError(403, 'Only owners and admins can delete comments');
+      const asset = await findAssetOrFail(request.params.id, request.orgId);
+
+      const deleted = await deleteAssetComment(db, asset.id, request.params.commentId);
+      if (!deleted) throw new NotFoundError('Comment not found');
+
+      return { data: { id: request.params.commentId, deleted: true } };
     },
   );
 

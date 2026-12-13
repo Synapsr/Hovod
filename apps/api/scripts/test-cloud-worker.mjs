@@ -8,6 +8,7 @@
  * HOVOD_TEST_* variables as test-cloud-integration.mjs (HOVOD_TEST_STACK=1 to enable;
  * HOVOD_TEST_PORT + 2 is used). Stripe is never reached successfully (fake key).
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -16,16 +17,17 @@ import path from 'node:path';
 import mysql from 'mysql2/promise';
 import { ASSET_STATUS, SOURCE_ARCHIVE } from '@hovod/db';
 
-if (!process.env.HOVOD_TEST_STACK) {
-  console.log('HOVOD_TEST_STACK not set — skipping cloud worker tests');
+if (process.env.HOVOD_TEST_STACK !== '1') {
+  reportSkipped('cloud worker tests', 'requires HOVOD_TEST_STACK=1');
   process.exit(0);
 }
-if (spawnSync('ffmpeg', ['-version']).status !== 0) {
-  console.log('ffmpeg not found — skipping cloud worker tests');
-  process.exit(0);
+for (const tool of ['ffmpeg', 'ffprobe']) {
+  if (spawnSync(tool, ['-version']).status !== 0) {
+    throw new Error(`HOVOD_TEST_STACK=1 requires ${tool} on PATH for cloud worker tests`);
+  }
 }
 
-const WT = process.cwd();
+const repoRoot = new URL('../../../', import.meta.url);
 const ROOT = process.env.HOVOD_TEST_MYSQL_ROOT_URL ?? 'mysql://root:root@127.0.0.1:33307/mysql';
 const DB = ROOT.replace(/\/[^/?]*(\?.*)?$/, '/hovod_it_worker$1');
 const S3_ENDPOINT = process.env.HOVOD_TEST_S3_ENDPOINT ?? 'http://127.0.0.1:9000';
@@ -51,7 +53,9 @@ const ENV = {
   STRIPE_SECRET_KEY: 'sk_test_placeholder', STRIPE_WEBHOOK_SECRET: 'whsec_x',
   STRIPE_PRICE_PRO: 'price_pro_placeholder', STRIPE_PRICE_BUSINESS: 'price_biz_placeholder',
   RESEND_API_KEY: 're_placeholder', EMAIL_FROM: 'Hovod <no-reply@example.test>',
-  WORKER_CONCURRENCY: '1', AI_ENABLED: 'false',
+  WEBHOOK_URL: 'https://127.0.0.1/hook/webhook-secret?key=query-secret',
+  // Two slots: parallel jobs must not overbook the same remaining minutes.
+  WORKER_CONCURRENCY: '2', AI_ENABLED: 'false',
 };
 
 const ff = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', `${SCRATCH}/test.mp4`]);
@@ -60,7 +64,7 @@ const video = readFileSync(`${SCRATCH}/test.mp4`);
 console.log(`test video: ${video.length} bytes`);
 
 function run(name, args, port) {
-  const child = spawn('node', args, { cwd: WT, env: { ...ENV, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('node', args, { cwd: repoRoot, env: { ...ENV, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
@@ -93,9 +97,10 @@ try {
   assert.match(workerProc.log(), /Mode:\s+cloud \(plan quotas enforced\)/); ok('worker booted in cloud mode');
 
   const c = await mysql.createConnection(DB);
+  let r;
   // Signup reaches Stripe with the fake key (502) but leaves the account + pending org behind;
   // activate the org directly in the DB since Stripe is not reachable.
-  let r = await api('POST', '/v1/auth/signup', { email: 'active@example.test', password: 'password123', name: 'Active', plan: 'business' });
+  r = await api('POST', '/v1/auth/signup', { email: 'active@example.test', password: 'password123', name: 'Active', plan: 'business' });
   assert.equal(r.status, 502, JSON.stringify(r.json));
   const [[org]] = await c.query("SELECT o.id FROM organizations o JOIN users u ON u.id = o.owner_id WHERE u.email = 'active@example.test'");
   await c.query("UPDATE organizations SET subscription_status = 'active', activated_at = NOW() WHERE id = ?", [org.id]);
@@ -133,23 +138,30 @@ try {
   assert.equal(existsSync(`${SCRATCH}/uploads/${localId}`), false);
   ok('pending originals have neutral list and detail responses and are removed on deletion');
 
-  async function processOne(title) {
+  async function uploadOne(title) {
     let r = await api('POST', '/v1/assets', { title }, token);
-    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(r.status, 201);
     const id = r.json.data.id;
     r = await api('PUT', `/v1/assets/${id}/upload`, video, token, { 'content-type': 'video/mp4' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    r = await api('GET', `/v1/assets/${id}/download`, undefined, token);
-    assert.equal(r.status, 404, JSON.stringify(r.json));
-    assert.match(r.json.error, /source file not found/i);
-    r = await api('POST', `/v1/assets/${id}/process`, {}, token);
-    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return id;
+  }
+  async function waitFor(id) {
     for (let i = 0; i < 240; i++) {
-      r = await api('GET', `/v1/assets/${id}`, undefined, token);
+      const r = await api('GET', `/v1/assets/${id}`, undefined, token);
       if (r.json.data.status === 'ready' || r.json.data.status === 'error') return r.json.data;
       await new Promise((res) => setTimeout(res, 1000));
     }
     throw new Error('timeout waiting for the job');
+  }
+  async function processOne(title) {
+    const id = await uploadOne(title);
+    let r = await api('GET', `/v1/assets/${id}/download`, undefined, token);
+    assert.equal(r.status, 404, JSON.stringify(r.json));
+    assert.match(r.json.error, /source file not found/i);
+    r = await api('POST', `/v1/assets/${id}/process`, {}, token);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return waitFor(id);
   }
 
   const a1 = await processOne('e2e-ok');
@@ -180,6 +192,15 @@ try {
   assert.equal(r.json.data.usage.encodingMinutes, 0.1); assert.equal(r.json.data.usage.storageBytes, Number(row.storage_bytes));
   ok(`/v1/auth/me usage → encodingMinutes=${r.json.data.usage.encodingMinutes}, storageBytes=${r.json.data.usage.storageBytes}`);
 
+  // A replayed upload confirmation on the ready asset changes nothing: its outputs stay counted.
+  r = await api('POST', `/v1/assets/${a1.id}/upload-complete`, {}, token);
+  assert.equal(r.status, 409, JSON.stringify(r.json));
+  r = await api('POST', `/v1/assets/${a1.id}/multipart/complete`, { uploadId: 'x', parts: [{ PartNumber: 1, ETag: 'x' }] }, token);
+  assert.equal(r.status, 409, JSON.stringify(r.json));
+  const [[replayed]] = await c.query('SELECT status, storage_bytes FROM assets WHERE id = ?', [a1.id]);
+  assert.equal(replayed.status, 'ready'); assert.equal(Number(replayed.storage_bytes), Number(row.storage_bytes));
+  ok(`upload confirmations replayed on the ready asset → 409, storage_bytes still ${row.storage_bytes}`);
+
   const a2 = await processOne('e2e-accumulate');
   assert.equal(a2.status, 'ready');
   const [[u2]] = await c.query('SELECT encoding_sec FROM usage_monthly WHERE org_id = ?', [org.id]);
@@ -195,6 +216,86 @@ try {
   assert.equal(Number(u3.encoding_sec), 2000 * 60 - 3); ok('refused job does not consume usage');
   const [[j]] = await c.query('SELECT status, error_message FROM jobs WHERE asset_id = ?', [a3.id]);
   assert.equal(j.status, 'failed'); ok('job row failed with the quota message');
+
+  assert.ok(workerProc.log().includes('to 127.0.0.1 failed: blocked target'), 'worker rejected the private target');
+  assert.ok(!/webhook-secret|query-secret/.test(workerProc.log()), 'webhook URL must stay out of worker logs');
+  ok('worker logs refused webhook targets by host only');
+
+  // Free trial: the trial's 120 min apply and every month counts. 3 s left over two
+  // months (the API pre-check still lets it through), the 6 s job crosses it.
+  const prevMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 15)).toISOString().slice(0, 7);
+  await c.query('DELETE FROM usage_monthly WHERE org_id = ?', [org.id]);
+  await c.query('INSERT INTO usage_monthly (org_id, month, encoding_sec) VALUES (?, ?, ?), (?, ?, ?)',
+    [org.id, prevMonth, 100 * 60, org.id, new Date().toISOString().slice(0, 7), 20 * 60 - 3]);
+  await c.query("UPDATE organizations SET subscription_status = 'trialing' WHERE id = ?", [org.id]);
+  const a4 = await processOne('e2e-trial-quota');
+  assert.equal(a4.status, 'error');
+  assert.equal(a4.errorMessage, 'Free-trial encoding quota reached (120 min). This is a free-trial limit: start your paid subscription now to lift it.');
+  ok(`worker applies the trial quota across months: "${a4.errorMessage}"`);
+  await c.query("UPDATE organizations SET subscription_status = 'active' WHERE id = ?", [org.id]);
+  const a5 = await processOne('e2e-after-trial');
+  assert.equal(a5.status, 'ready', a5.errorMessage); ok('after the trial converts, the plan quota applies again (job ready)');
+
+  // Two jobs side by side with room for only one: the minutes are reserved atomically.
+  const month = new Date().toISOString().slice(0, 7);
+  const trialEnd = new Date(Date.now() + 10 * 86_400_000);
+  await c.query("UPDATE organizations SET subscription_status = 'trialing', current_period_end = ? WHERE id = ?", [trialEnd, org.id]);
+  await c.query('DELETE FROM usage_monthly WHERE org_id = ?', [org.id]);
+  await c.query('INSERT INTO usage_monthly (org_id, month, encoding_sec) VALUES (?, ?, ?)', [org.id, month, 120 * 60 - 9]);
+  const [p1, p2] = [await uploadOne('e2e-parallel-1'), await uploadOne('e2e-parallel-2')];
+  for (const id of [p1, p2]) {
+    const r = await api('POST', `/v1/assets/${id}/process`, {}, token);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+  }
+  const parallel = await Promise.all([waitFor(p1), waitFor(p2)]);
+  assert.deepEqual(parallel.map((x) => x.status).sort(), ['error', 'ready'], JSON.stringify(parallel.map((x) => x.errorMessage)));
+  assert.match(parallel.find((x) => x.status === 'error').errorMessage, /^Free-trial encoding quota reached \(120 min\)/);
+  const [[up]] = await c.query('SELECT SUM(encoding_sec) AS s FROM usage_monthly WHERE org_id = ?', [org.id]);
+  assert.equal(Number(up.s), 120 * 60 - 3);
+  const [[held]] = await c.query('SELECT COUNT(*) AS n FROM usage_reservations WHERE org_id = ?', [org.id]);
+  assert.equal(Number(held.n), 0);
+  ok(`two parallel jobs on the last 9 trial seconds: one ready, one refused, usage ${up.s} / 7200 s, no reservation left`);
+
+  // Canceled while the API still serves a cached active entitlement: the worker refuses.
+  await c.query("UPDATE organizations SET subscription_status = 'active', current_period_end = NULL WHERE id = ?", [org.id]);
+  await c.query('DELETE FROM usage_monthly WHERE org_id = ?', [org.id]);
+  const lapsed = await uploadOne('e2e-canceled');
+  await c.query("UPDATE organizations SET subscription_status = 'canceled' WHERE id = ?", [org.id]);
+  r = await api('POST', `/v1/assets/${lapsed}/process`, {}, token);
+  assert.equal(r.status, 200, 'the API entitlement cache still says active');
+  const a6 = await waitFor(lapsed);
+  assert.equal(a6.status, 'error');
+  assert.match(a6.errorMessage, /no active subscription/);
+  const [[u6]] = await c.query('SELECT COUNT(*) AS n FROM usage_monthly WHERE org_id = ?', [org.id]);
+  assert.equal(Number(u6.n), 0);
+  ok(`worker refuses new processing for a canceled org: "${a6.errorMessage}"`);
+
+  // Storage: the trial's 10 GB, with almost everything already used by another asset.
+  await c.query("UPDATE organizations SET subscription_status = 'trialing', current_period_end = ? WHERE id = ?", [trialEnd, org.id]);
+  const limitBytes = 10 * 1_000_000_000;
+  const [[used]] = await c.query('SELECT COALESCE(SUM(storage_bytes), 0) AS s FROM assets WHERE org_id = ?', [org.id]);
+  await c.query("INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('e2efill', ?, 'fill', 'e2efillpb', 'ready', ?)", [org.id, limitBytes - Number(used.s) - 1]);
+  r = await api('POST', '/v1/assets', { title: 'e2e-one-byte' }, token);
+  const oneByte = r.json.data.id;
+  r = await api('PUT', `/v1/assets/${oneByte}/upload`, video, token, { 'content-type': 'video/mp4' });
+  assert.equal(r.status, 402, JSON.stringify(r.json)); assert.equal(r.json.code, 'storage_limit');
+  const [[ob]] = await c.query('SELECT status, storage_bytes FROM assets WHERE id = ?', [oneByte]);
+  assert.equal(ob.status, 'created'); assert.equal(Number(ob.storage_bytes), 0);
+  ok('upload with one byte left → 402 storage_limit, nothing kept');
+
+  // The source fits, its renditions do not: refused before anything is published.
+  await c.query('UPDATE assets SET storage_bytes = storage_bytes + 1 - ? WHERE id = ?', [video.length + 1000, 'e2efill']);
+  const tight = await uploadOne('e2e-outputs-too-big');
+  const [[tb]] = await c.query('SELECT storage_bytes FROM assets WHERE id = ?', [tight]);
+  assert.equal(Number(tb.storage_bytes), video.length); ok('an unprocessed upload counts against storage right away');
+  r = await api('POST', `/v1/assets/${tight}/process`, {}, token);
+  const a7 = await waitFor(tight);
+  assert.equal(a7.status, 'error'); assert.match(a7.errorMessage, /^Free-trial storage limit reached \(10 GB\)/);
+  const [[total]] = await c.query('SELECT SUM(storage_bytes) AS s FROM assets WHERE org_id = ?', [org.id]);
+  assert.ok(Number(total.s) <= limitBytes, `${total.s} <= ${limitBytes}`);
+  r = await api('GET', '/v1/auth/me', undefined, token);
+  assert.ok(r.json.data.usage.storageBytes <= limitBytes);
+  ok(`renditions that would cross 10 GB are refused before upload (stored ${total.s} / ${limitBytes})`);
 
   await c.end();
 } finally {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, AssetAnalytics as AssetAnalyticsType } from '../lib/types.js';
 import { api } from '../lib/api.js';
@@ -6,9 +6,11 @@ import { StatCard } from './analytics/StatCard.js';
 import { ViewsChart } from './analytics/ViewsChart.js';
 import { RetentionChart } from './analytics/RetentionChart.js';
 import { QualityDonut } from './analytics/QualityDonut.js';
-import { PeakHoursChart } from './analytics/PeakHoursChart.js';
+import { PeakHoursChart, PeakHoursMeta } from './analytics/PeakHoursChart.js';
+import { localPeakHours } from './analytics/time.js';
 import { DevicesChart } from './analytics/DevicesChart.js';
 import { useT } from '../lib/i18n/index.js';
+import { Button, EmptyState, Skeleton } from './ui/index.js';
 
 const PERIODS: AnalyticsPeriod[] = ['7d', '30d', '90d', 'all'];
 
@@ -83,12 +85,12 @@ export function PeriodSelector({
     : 'bg-surface border border-border';
   const active = size === 'sm' ? 'bg-surface-hover text-fg' : 'bg-surface-raised text-fg';
   return (
-    <div className={`flex items-center ${wrap} rounded-lg overflow-hidden`} role="tablist">
+    <div className={`flex items-center ${wrap} rounded-lg overflow-hidden`} role="group" aria-label={t.videoDetail.analyticsPeriod}>
       {PERIODS.map((p) => (
         <button
           key={p}
-          role="tab"
-          aria-selected={value === p}
+          type="button"
+          aria-pressed={value === p}
           onClick={() => onChange(p)}
           className={`${cls} font-medium transition-colors ${
             value === p ? active : 'text-fg-subtle hover:text-fg-secondary'
@@ -102,7 +104,7 @@ export function PeriodSelector({
 }
 
 export function AssetAnalytics({ assetId }: { assetId: string }) {
-  const { t, fmt } = useT();
+  const { t, fmt, locale } = useT();
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
 
   const { data, isPending, isError, refetch } = useQuery({
@@ -111,27 +113,30 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
     refetchInterval: 60_000,
     placeholderData: (prev) => prev,
   });
+  // Local time, computed as on the organization Analytics page.
+  const local = useMemo(
+    () => (data ? localPeakHours(data, locale, t.analytics.localTime) : null),
+    [data, locale, t.analytics.localTime],
+  );
 
   if (isPending) {
     return (
-      <div className="mt-6">
-        <div className="h-8 w-32 bg-surface-raised rounded animate-pulse mb-4" />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-20 bg-surface-raised/50 rounded-xl animate-pulse" />
-          ))}
+      <div aria-busy="true">
+        <span className="sr-only" role="status">{t.common.loading}</span>
+        <Skeleton className="mb-4 h-8 w-48" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 rounded-lg" />)}
         </div>
+        <Skeleton className="mt-3 h-56 w-full rounded-lg" />
       </div>
     );
   }
 
   if (isError || !data) {
     return (
-      <div className="mt-6 p-4 bg-surface-raised/40 rounded-xl flex items-center justify-between gap-3">
-        <span className="text-sm text-fg-muted">{t.analytics.loadError}</span>
-        <button onClick={() => refetch()} className="text-xs text-fg-secondary hover:text-fg underline">
-          {t.analytics.retry}
-        </button>
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-subtle px-4 py-3">
+        <span className="text-sm font-semibold text-danger">{t.analytics.loadError}</span>
+        <Button size="sm" onClick={() => refetch()}>{t.analytics.retry}</Button>
       </div>
     );
   }
@@ -139,12 +144,21 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
   const s = data.summary;
 
   return (
-    <div className="mt-6">
+    <div>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h3 className="text-sm font-semibold">{t.analytics.title}</h3>
-        <PeriodSelector value={period} onChange={setPeriod} />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold tracking-[-0.035em] text-fg">{t.analytics.title}</h2>
+        <PeriodSelector value={period} onChange={setPeriod} size="md" />
       </div>
+
+      {s.views === 0 && (
+        <EmptyState
+          dashed
+          className="mb-4 py-6"
+          title={t.videoDetail.noViewsYet}
+          description={t.videoDetail.noViewsHint}
+        />
+      )}
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -159,7 +173,7 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
       </div>
 
       {/* Views chart */}
-      <div className="mt-3 p-3.5 bg-surface-raised/40 rounded-xl">
+      <div className="mt-3 p-3.5 bg-surface border border-border rounded-lg">
         <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
           {t.analytics.viewsOverTime}
         </h4>
@@ -168,13 +182,13 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
 
       {/* Retention + quality */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+        <div className="p-3.5 bg-surface border border-border rounded-lg">
           <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
             {t.analytics.viewerRetention}
           </h4>
           <RetentionChart data={data.retentionCurve} />
         </div>
-        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+        <div className="p-3.5 bg-surface border border-border rounded-lg">
           <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
             {t.analytics.qualityDistribution}
           </h4>
@@ -184,20 +198,28 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
 
       {/* Devices + peak hours + referrers */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
-        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+        <div className="p-3.5 bg-surface border border-border rounded-lg">
           <h4 className="text-[11px] font-medium text-fg-subtle mb-2">{t.analytics.devices}</h4>
           <DevicesChart data={data.devices} />
         </div>
-        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
-          <h4 className="text-[11px] font-medium text-fg-subtle mb-2">
-            {t.analytics.peakHoursUtc}
-            {s.peakHour !== null && (
-              <span className="ml-2 text-fg-muted tabular-nums">· {t.analytics.peakHour} {String(s.peakHour).padStart(2, '0')}:00</span>
+        <div className="p-3.5 bg-surface border border-border rounded-lg">
+          <h4 className="text-[11px] font-medium text-fg-subtle mb-2" data-testid="asset-peak-hours">
+            {t.analytics.peakHours}
+            {local && (
+              <span className="ml-2 text-fg-muted tabular-nums">
+                <PeakHoursMeta peak={local.peak} timeZoneLabel={local.timeZoneLabel} />
+              </span>
             )}
           </h4>
-          <PeakHoursChart data={data.peakHours} />
+          <PeakHoursChart
+            data={data.peakHours}
+            datedBuckets={local?.datedBuckets}
+            timeZone="local"
+            buckets={local?.peak.buckets}
+            timeZoneLabel={local?.timeZoneLabel}
+          />
         </div>
-        <div className="p-3.5 bg-surface-raised/40 rounded-xl">
+        <div className="p-3.5 bg-surface border border-border rounded-lg">
           <h4 className="text-[11px] font-medium text-fg-subtle mb-2">{t.analytics.topReferrers}</h4>
           {data.topReferrers.length === 0 ? (
             <div className="h-40 flex items-center justify-center text-fg-faint text-sm">{t.analytics.noDataYet}</div>

@@ -37,7 +37,7 @@ List endpoints add a `pagination` block next to `data`:
 | `400` | Validation error (missing or invalid fields) |
 | `401` | Missing, invalid or expired credentials |
 | `402` | Payment required — cloud mode only, see [error codes](#402-error-codes) |
-| `403` | Authenticated but not allowed (insufficient role, read-only API key, registration closed) |
+| `403` | Not allowed (insufficient role, read-only API key, registration closed, comments turned off on the video) |
 | `404` | Not found — also returned for a resource owned by another organization |
 | `409` | Conflict with the resource's current state |
 | `410` | Gone (invitation expired or already accepted) |
@@ -60,6 +60,8 @@ Only ever returned when the server runs in cloud mode (`HOVOD_CLOUD=true`). A se
 | `ai_limit` | The plan's monthly AI minutes are exhausted |
 | `api_keys_limit` | The plan's API-key ceiling is reached |
 | `members_limit` | The plan's member ceiling (members + open invitations) is reached |
+
+During the free trial the same codes apply to the trial's reduced limits, and `error` says so: it starts with `Free-trial …` and ends with `This is a free-trial limit: start your paid subscription now to lift it.` (see [`POST /v1/billing/orgs/:orgId/end-trial`](#billing-cloud-mode-only)).
 
 ### Upload errors
 
@@ -110,6 +112,8 @@ Only a key stored without scopes (created before scopes existed, or with `scopes
 
 A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the same transaction, when the member who created them is removed from the organization (a key being created at that moment is either revoked with them or refused); a key whose creator is no longer a member answers `401`, and is deleted — not restored — if they join the organization again.
 
+Endpoints reserved to owners and admins that accept API keys (the settings writes below) judge a key by the user who created it: a read+write key works while its creator is an owner or admin of the organization, and answers `403` once the creator is a member. A key with no known creator (one created through another API key) answers `403` there.
+
 ### Public endpoints (no credential)
 
 `GET /health/*`, `GET /v1/config`, `GET /v1/settings/public`, everything under `/v1/playback/`, `POST /v1/analytics/events`, `POST /v1/auth/{signup,login,forgot-password,reset-password}`, `POST /v1/billing/webhook`, and everything under `/v1/invitations/`.
@@ -152,12 +156,13 @@ Public. What this deployment can do — used by the dashboard to decide which UI
     "cloud": false,
     "plans": [],
     "emailEnabled": false,
-    "registrationEnabled": true
+    "registrationEnabled": true,
+    "trial": null
   }
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial.
 
 ---
 
@@ -183,7 +188,7 @@ Creates a user, an organization and the owner membership in one transaction.
             "org": { "id": "o1…", "slug": "me", "name": "Me" } } }
 ```
 
-In cloud mode the response also carries `checkoutUrl`: the organization stays `pending` until the Stripe subscription is active, and the client should redirect there.
+In cloud mode the response also carries `checkoutUrl`: the organization stays `pending` until the Stripe subscription is active (or trialing), and the client should redirect there. The Checkout starts with the free trial when one is configured and the owner never used or reserved one (one trial per owner, across all their organizations). The response's `trial` says whether it does.
 
 **Errors**: `400` (no plan in cloud mode), `403` (`REGISTRATION_ENABLED=false`, or the email domain is not in `REGISTRATION_ALLOWED_DOMAINS`), `409` (email already registered).
 
@@ -202,11 +207,12 @@ The signed-in user, their current organization, and the server's mode.
     "org": {
       "id": "o1…", "name": "Acme", "slug": "acme", "role": "owner",
       "plan": null, "subscriptionStatus": null, "currentPeriodEnd": null,
-      "cancelAtPeriodEnd": false, "graceUntil": null, "entitlement": "selfhost"
+      "cancelAtPeriodEnd": false, "graceUntil": null, "entitlement": "selfhost",
+      "trial": null, "trialAvailable": false
     },
     "cloud": false,
     "limits": null,
-    "usage": { "encodingMinutes": 0, "aiMinutes": 0, "storageBytes": 0 }
+    "usage": { "period": "month", "encodingMinutes": 0, "aiMinutes": 0, "storageBytes": 0 }
   }
 }
 ```
@@ -215,13 +221,16 @@ The signed-in user, their current organization, and the server's mode.
 
 ### `PATCH /v1/auth/me`
 
-Updates the signed-in user's preferences. Today only the interface language:
+Updates the signed-in user's profile: the display name, the interface language, or both. Send at least one field.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `locale` | string \| null | yes | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
+| `name` | string | no | Display name, 1 to 255 characters after trimming |
+| `locale` | string \| null | no | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
 
-**Response** `200`: `{ "data": { "user": { "id": "u1…", "locale": "pl" } } }`. The dashboard calls it when the language is changed from the account menu, and applies the saved value at sign-in on any device. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (unknown language or field), `401`.
+**Response** `200`: `{ "data": { "user": { "id": "u1…", "name": "Alex Martin", "locale": "pl" } } }`. The dashboard calls it from Settings → Account and when the language is changed from the account menu, and applies the saved language at sign-in on any device. Renaming does not sign other devices out. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (empty body, empty name, unknown language or field), `401`.
+
+Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when a customer of the owner already had a subscription — the paywall then gets `409` `trial_unavailable` instead of a paid Checkout).
 
 ### `POST /v1/auth/switch-org`
 
@@ -229,7 +238,7 @@ Updates the signed-in user's preferences. Today only the interface language:
 
 ### `POST /v1/auth/change-password`
 
-`{ currentPassword, newPassword }` → `{ data: { success: true, token } }`. Increments `token_version`, so every other session is signed out. `401` when the current password is wrong.
+`{ currentPassword, newPassword }` → `{ data: { success: true, token } }`. Increments `token_version`, so every other session is signed out. `401 { error, code: "invalid_password" }` when the current password is wrong (the session itself stays valid).
 
 ### `POST /v1/auth/logout-all`
 
@@ -258,11 +267,11 @@ Organizations the caller belongs to: `{ id, name, slug, plan, subscriptionStatus
 
 ### `POST /v1/orgs`
 
-`{ name, plan? }` → `201 { data: { id, name, slug, token } }`. The returned token is already scoped to the new organization. In cloud mode `plan` is required and the response also carries `checkoutUrl` — one organization, one subscription.
+`{ name, plan? }` → `201 { data: { id, name, slug, token } }`. The returned token is already scoped to the new organization. In cloud mode `plan` is required and the response also carries `checkoutUrl` and `trial` — one organization, one subscription. A second organization of the same owner gets no free trial.
 
 ### `GET /v1/orgs/:orgId`
 
-Membership required. Returns the organization plus `usage`, `limits` and `entitlement`. Stripe ids are never exposed.
+Membership required. Returns the organization plus `usage`, `limits`, `entitlement` and `trial` (same meaning as in `GET /v1/auth/me`). Stripe ids are never exposed.
 
 ### `PATCH /v1/orgs/:orgId`
 
@@ -278,12 +287,13 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
     "limits": { "encodingMinutes": 500, "aiMinutes": 50, "storageGb": 50,
                 "apiKeys": 5, "members": 3, "rateLimitPerMin": 300 },
     "plan": "pro",
-    "entitlement": "active"
+    "entitlement": "active",
+    "trial": null
   }
 }
 ```
 
-`limits` and `plan` are `null` in self-host.
+`limits` and `plan` are `null` in self-host. While trialing, `trial` is `{ endsAt }`, `limits` are the trial's and `usage.period` is `trial`.
 
 ### API keys
 
@@ -302,7 +312,7 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 
 `key` is shown **once**. `scopes` is `["read"]` or `["read","write"]` (a key that can write can always read); omitting it grants full access. `expiresAt` must be in the future.
 
-**List** returns `id`, `name`, `keyPrefix`, `createdBy`, `expiresAt`, `scopes`, `lastUsedAt`, `createdAt` — never the key itself.
+**List** returns `id`, `name`, `keyPrefix`, `createdBy`, `expiresAt`, `scopes` (an array, or `null` for a legacy full-access key created without scopes; stored scopes that cannot be read, including a JSON `null` or a list with a non-string entry, come back as `[]` and never allow writes), `lastUsedAt`, `createdAt` — never the key itself.
 
 ### Members
 
@@ -388,7 +398,7 @@ One keyset-paginated page of the organization's assets, newest first by default.
 | `sort` | string | `-created_at` | `created_at`, `title` or `duration` in ascending order. Prefix with `-` for descending order |
 | `include` | string | — | `counts`, `views` or both as a comma-separated list |
 | `cursor` | string | — | Opaque `nextCursor` from the previous page. An empty value requests the first page |
-| `fields` | string | `default` | `full` also returns `description`, `metadata`, `customMetadata` and `publicSettings` |
+| `fields` | string | `default` | `full` also returns `description`, `metadata`, `customMetadata` and `publicSettings` (the JSON fields as objects or `null`, as on the asset detail) |
 
 ```bash
 curl "http://localhost:3000/v1/assets?include=counts,views&sort=-duration&status=ready" -H "Authorization: Bearer $TOKEN"
@@ -447,7 +457,7 @@ Both the list (default and full) and detail responses include `sourceArchive`. A
 | `"pending"` | The worker is waiting to upload, uploading, verifying or retrying the original. |
 | `"attention"` | Automatic retries stopped. An operator must check storage and the shared upload volume. |
 
-The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. `404` for an asset of another organization.
+The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. The three JSON fields (`metadata`, `customMetadata`, `publicSettings`) are always JSON objects, or `null` when nothing is stored, on MySQL and MariaDB alike. `404` for an asset of another organization.
 
 ### `PATCH /v1/assets/:id` — update
 
@@ -458,13 +468,13 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 | `allowDownload` | `false` | Enables `GET /v1/playback/:playbackId/download` |
 | `showTranscript` | `true` | Transcript panel on the watch page |
 | `showChapters` | `true` | Chapter list |
-| `showComments` | `true` | Comment section |
+| `showComments` | `true` | Comment section. When `false`, the comment endpoints answer `403` `interactions_disabled` |
 
 `400` when the body changes nothing.
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete** is irreversible. The API cancels waiting, prioritized and delayed jobs (including retries), attempts to abort pending multipart uploads for the exact source key, deletes objects under `playback/{id}/`, then deletes the row (cascading to renditions, jobs and playback sessions) in a transaction that commits only once the objects under `sources/{id}/` and the local upload directory `UPLOAD_DIR/{id}/` are gone. Only then does it emit `asset.deleted`. There is no trash.
+**Hard delete** is irreversible. The API cancels waiting, prioritized and delayed jobs (including retries), attempts to abort the asset's pending multipart upload (the key it records, and the legacy `sources/{id}/input.mp4`), deletes objects under `playback/{id}/` and `uploads/{id}/` (presigned uploads not yet confirmed), then deletes the row (cascading to renditions, jobs and playback sessions) in a transaction that commits only once the objects under `sources/{id}/` and the local upload directory `UPLOAD_DIR/{id}/` are gone. Only then does it emit `asset.deleted`. There is no `deleted` state and no trash.
 
 - **409** (`asset_busy`) — a worker is active, including background work after `ready`, or claimed the job during cancellation. After a worker crash, restart a worker so BullMQ can recover stalled jobs. When the queue entry is missing, recent processing records are protected for two minutes in case Redis lost data.
 - **409** (`asset_busy`) also applies during a concurrent file write or deletion, to an unconfirmed signed PUT until confirmation or expiry (15 minutes), and to a direct upload while the asset is `created` and a file in its upload directory was written within the last hour.
@@ -502,7 +512,9 @@ PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
 POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
 ```
 
-The URL is valid for 15 minutes. `upload-complete` `HEAD`s the object before promoting the asset, so a failed upload answers `400` instead of queueing a broken job.
+The URL is valid for 15 minutes and writes to a staging object (`sourceKey`, under `uploads/{id}/`). An asset has one staging object: calling `upload-url` again returns a fresh URL for the same object. `upload-complete` copies it to a new key that no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
+
+Uploading is only possible while the asset is `created`: `upload-url` and `upload-complete` answer `409` once it has a source (a repeated confirmation changes nothing). In cloud mode, a source that does not fit in the plan's storage answers `402` `storage_limit` and is deleted.
 
 ### 2. S3 multipart (large, resumable)
 
@@ -514,7 +526,7 @@ POST /v1/assets/:id/multipart/complete      { uploadId, parts: [{ PartNumber, ET
 POST /v1/assets/:id/multipart/abort         { uploadId }                     → { id, aborted: true }
 ```
 
-`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. `complete` sorts the parts, verifies the assembled object exists and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Always `abort` an upload you give up on so storage stops holding the parts.
+`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own key (`key`, under `sources/{id}/`). An asset has one upload in progress: a new `create` (or an `upload-url`) aborts the previous multipart upload, whose part URLs and completion then fail, and a new `create` deletes a staging object left by `upload-url`. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker (see [Upload cleanup](configuration.md#upload-cleanup)).
 
 The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 parts in parallel, retries each part up to 3 times with a fresh presigned URL, and resumes from the parts it recorded in `sessionStorage`.
 
@@ -557,13 +569,23 @@ Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on t
 - The queue retries twice with exponential backoff; a deterministic failure (no video stream, quota exhausted) is not retried.
 - In cloud mode the API pre-checks the plan and the worker re-checks authoritatively once the source has been probed.
 
+### `GET /v1/assets/:id/transcript`
+
+The stored transcript, read fresh from storage, and its `version` (the stored file's ETag). → `{ data: { transcript: { language, duration, text, segments } | null, version: string | null } }` (`null` when the video has no transcript).
+
 ### `PATCH /v1/assets/:id/transcript`
 
-`{ transcript: { segments: [{ start, end, text }], … } }` — replaces `ai/transcript.json` **and regenerates `ai/subtitles.vtt`** from the segments. Body limit 10 MB.
+`{ transcript: { segments: [{ start, end, text }], … }, version? }` — replaces `ai/transcript.json` **and regenerates `ai/subtitles.vtt`** from the segments. Body limit 10 MB. Cue text is cleaned when the subtitles are written (blank lines removed, `-->` replaced by `->`, control characters dropped), so no edit can break the file. → `{ data: { id, updated: ["transcript", "subtitles"], version } }`
+
+### `GET /v1/assets/:id/chapters`
+
+→ `{ data: { chapters: [{ title, startTime, endTime }], version: string | null } }` (an empty list when the video has none).
 
 ### `PATCH /v1/assets/:id/chapters`
 
-`{ chapters: [{ title, startTime, endTime }] }` — replaces `ai/chapters.json`. Body limit 10 MB.
+`{ chapters: [{ title, startTime, endTime }], version? }` — replaces `ai/chapters.json`. Body limit 10 MB. Saved chapters are served by `GET /v1/playback/:playbackId` (`ai.chaptersUrl`), also for a video that never went through AI. → `{ data: { id, updated: ["chapters"], version } }`
+
+**Versioned saves.** Send the `version` you read (`null` when there was no file yet): when the stored file changed in the meantime the save is refused with `409` and code `version_conflict`, so an outdated copy never overwrites newer edits. Read again, re-apply the edit, and save with the new version. Without `version` the check is skipped. Two saves of the same video at once answer `409` `save_in_progress` for the second one.
 
 ### `PUT /v1/assets/:id/thumbnail`
 
@@ -662,7 +684,7 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ## Comments & reactions
 
-All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`.
+The four playback endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. When it is `false`, both comment endpoints answer `403` with code `interactions_disabled`: no comment can be posted, and comments already stored are not served to viewers until the owner turns comments back on. The video's organization can still list them to moderate, and removing a comment is authenticated (see below).
 
 ### `POST /v1/playback/:playbackId/comments`
 
@@ -673,9 +695,17 @@ All four endpoints are public and resolve the asset from the playback id; they o
             "body": "Great demo", "timestampSec": 42, "createdAt": "2026-09-04T…" } }
 ```
 
+`403` `interactions_disabled` when the video's comments are off.
+
 ### `GET /v1/playback/:playbackId/comments?limit=50&offset=0`
 
-`limit` 1–200 (default 50), newest first. → `{ data: { comments: [], total } }`
+`limit` 1–200 (default 50), newest first. → `{ data: { comments: [], total } }`. `403` `interactions_disabled` when the video's comments are off, unless the request carries a dashboard session of a member of the video's organization (`Authorization: Bearer <jwt>`) or one of that organization's API keys (a `read` scope is enough). A credential of another organization, an expired key or a revoked session gets the same `403` as an anonymous viewer.
+
+### `DELETE /v1/assets/:id/comments/:commentId`
+
+**Owners and admins only.** Permanently removes one comment of the asset. With an API key, the key needs the `write` scope and its creator must still be an owner or admin of the organization; a key without a recorded creator (created before members existed) is an organization-wide credential and may moderate. → `{ data: { id, deleted: true } }`
+
+**Errors**: `403` (the caller is a member, or the key's creator is no longer an owner or admin), `404` (no such asset in the organization, or no such comment on that asset).
 
 ### `POST /v1/playback/:playbackId/reactions`
 
@@ -780,6 +810,7 @@ For export, `?period=all&format=daily` returns only `data.timeSeries`, with one 
     "timeSeries": [{ "date": "2026-08-06", "views": 4, "uniqueViewers": 4, "watchTimeSec": 610 }],
     "retentionCurve": [100, 92.5, 80.1, 71.4, 62.0, 55.3, 48.9, 42.2, 37.0, 34.4],
     "peakHours": [{ "hour": 0, "views": 2 }],
+    "peakHourBuckets": [{ "bucket": "2026-08-06T20:00:00Z", "views": 2 }],
     "devices": { "desktop": 80, "mobile": 41, "tablet": 7 },
     "qualityDistribution": { "360": 12, "720": 70, "1080": 46 },
     "topReferrers": [{ "referrer": "example.com", "views": 88 }, { "referrer": "(direct)", "views": 20 }]
@@ -787,11 +818,17 @@ For export, `?period=all&format=daily` returns only `data.timeSeries`, with one 
 }
 ```
 
-`timeSeries.date` is `YYYY-MM-DD` for daily buckets and `YYYY-MM-DDTHH:00:00Z` for hourly ones; missing buckets are zero-filled. `peakHours` always has 24 entries (UTC hours). `topReferrers` groups `http(s)` referrers by host.
+`timeSeries.date` is `YYYY-MM-DD` for daily buckets and `YYYY-MM-DDTHH:00:00Z` for hourly ones. Ranges up to 1,098 days (or 31 days for hourly buckets) are zero-filled; longer `all` ranges emit every nonempty UTC day sparsely so recent history is never truncated. `peakHours` always has 24 entries (UTC hours); `peakHourBuckets` lists nonempty dated UTC hourly buckets (`YYYY-MM-DDTHH:00:00Z`) so clients can project peak hours into local time with date-specific daylight-saving offsets. `topReferrers` groups `http(s)` referrers by host (top 5).
 
 ### `GET /v1/analytics/overview?period=30d`
 
-Same periods. `summary` has the same shape plus `totalAssets`; `topAssets` lists the 10 most viewed assets over the period.
+Requires read access (authenticated member JWT or API key with `read` scope). Same `period` values (`7d` | `30d` default | `90d` | `all`) and bucket rules. `summary` has the same shape plus `totalAssets`; `topAssets` lists the 10 most viewed non-deleted assets over the period; `topReferrers` lists the top 5 referrer hosts across the organization.
+
+`deltas` is `null` for `all`. For `7d`, `30d` and `90d`, it compares against the immediately preceding UTC window of equal length using the same view definition (`watched_sec >= 1 OR max_position_sec >= 1`):
+
+- `views`, `uniqueViewers`, `watchTimeSec`, `errorCount` — relative percentage change (`%`, rounded to 1 decimal); `null` when the previous-period baseline is `0`.
+- `avgWatchPercent`, `completionRate`, `bufferRatio` — percentage-point difference (`pp`, rounded to 1 decimal); `null` when either period has `0` views.
+- `engagementScore` — score-point difference (`pts`, integer); `null` when either period has `0` views.
 
 ```json
 {
@@ -801,29 +838,47 @@ Same periods. `summary` has the same shape plus `totalAssets`; `topAssets` lists
     "summary": { "views": 512, "uniqueViewers": 380, "watchTimeSec": 60210, "avgWatchPercent": 58.0,
                  "completionRate": 31.2, "engagementScore": 54, "errorSessions": 4, "errorCount": 5,
                  "bufferRatio": 0.9, "bufferCount": 120, "peakHour": 21, "totalAssets": 14 },
+    "deltas": { "views": 18.2, "uniqueViewers": 12.5, "watchTimeSec": 24.0, "avgWatchPercent": -1.4,
+                "completionRate": 3.1, "engagementScore": 2, "bufferRatio": -0.3, "errorCount": null },
     "timeSeries": [{ "date": "2026-08-06", "views": 18, "uniqueViewers": 15, "watchTimeSec": 2200 }],
     "topAssets": [{ "assetId": "abc123def456", "title": "Product demo", "views": 128,
                     "uniqueViewers": 97, "watchTimeSec": 15420, "avgWatchPercent": 61.3,
                     "completionRate": 34.4, "engagementScore": 57 }],
+    "topReferrers": [{ "referrer": "example.com", "views": 320 }, { "referrer": "(direct)", "views": 192 }],
     "peakHours": [{ "hour": 0, "views": 6 }],
+    "peakHourBuckets": [{ "bucket": "2026-08-06T21:00:00Z", "views": 6 }],
     "devices": { "desktop": 300, "mobile": 190, "tablet": 22 }
   }
 }
+```
+
+### `GET /v1/analytics/overview/export?period=30d`
+
+Requires read access (authenticated member JWT or API key with `read` scope). Downloads the organization's daily UTC analytics series as an RFC 4180 CSV file (CRLF line endings).
+
+- `period`: `7d` | `30d` (default) | `90d` | `all`. Invalid values return `400`.
+- **Granularity & range**: always grouped by UTC calendar day (`YYYY-MM-DD`), including for `7d` so `unique_viewers` reflects exact per-day distinct viewers. Spans up to 1,098 days are zero-filled from the start of the window (or earliest view for `all`) through today; longer `all` spans emit every nonempty UTC day sparsely without truncating recent history.
+- **Columns**: `date,views,unique_viewers,watch_time_sec` (numeric metrics only).
+- **Headers**: `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="hovod-analytics-<period>.csv"`, `Cache-Control: no-store`.
+
+```csv
+date,views,unique_viewers,watch_time_sec
+2026-08-06,18,15,2200
 ```
 
 ---
 
 ## Settings
 
-Branding and AI defaults, per organization.
+Branding, the logo and AI defaults, per organization. Every member can read them; only owners and admins can change them (an API key counts as the user who created it, see [API key scopes](#api-key-scopes)). Anyone else gets `403 { "error": "Only organization owners and admins can change these settings" }`.
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
 | `/v1/settings/public` | `GET` | public | `primaryColor`, `theme`, `logoUrl` of the instance defaults — used by the public pages |
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
-| `/v1/settings` | `PATCH` | member | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
-| `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
-| `/v1/settings/logo` | `DELETE` | member | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
+| `/v1/settings` | `PATCH` | owner, admin | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
+| `/v1/settings/logo` | `PUT` | owner, admin | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
+| `/v1/settings/logo` | `DELETE` | owner, admin | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
 
 ---
 
@@ -833,12 +888,13 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
-| `/v1/billing/checkout` | `POST` | any member | `{ plan }` → `{ checkoutUrl, url }`. The paywall's retry path. `409` `already_subscribed` when the org is `active`, `trialing` or `past_due` — use the portal instead |
-| `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan }`. Called on the Checkout return so activation does not wait for the webhook. `403` when the session belongs to another organization |
+| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial? }` → `{ checkoutUrl, url, trial }`. The paywall's retry path. One authorized Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first — and only once Stripe confirms it, otherwise `502` `stripe_unavailable` and the open session is kept (retry). `409` `already_subscribed` when the org is `active`, `trialing` or `past_due`, or its session was paid and is being confirmed — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
+| `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan, trial }`. Called on the Checkout return so activation does not wait for the webhook. Only the organization's current Checkout session may replace a live subscription; a superseded session is answered with the current state. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
+| `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first: it must belong to that organization and its current price must be `plan`'s, otherwise the organization is refreshed from Stripe and the answer is `409` `plan_changed` (confirm again). `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |
 | `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
-Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
+Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 
 ---
 

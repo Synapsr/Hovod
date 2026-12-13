@@ -49,15 +49,15 @@ export async function sendEmail(message: EmailMessage): Promise<SendResult> {
     });
 
     if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      console.warn(`[email] Resend responded ${response.status} for "${message.subject}" to ${message.to}: ${body.slice(0, 300)}`);
+      await response.body?.cancel();
+      console.warn(`[email] Resend responded ${response.status} for "${message.subject}" to ${message.to}`);
       return { sent: false, reason: `resend_${response.status}` };
     }
 
     const data = (await response.json().catch(() => ({}))) as { id?: string };
     return { sent: true, id: data.id };
   } catch (err) {
-    console.warn(`[email] Failed to send "${message.subject}" to ${message.to}: ${(err as Error).message}`);
+    console.warn(`[email] Failed to send "${message.subject}" to ${message.to}`);
     return { sent: false, reason: (err as Error).message };
   }
 }
@@ -120,18 +120,26 @@ export function passwordResetTemplate(opts: { resetUrl: string; expiresAt: Date 
   };
 }
 
-export function welcomeTemplate(opts: { name: string | null; orgName: string; plan: string }): Template {
-  const subject = 'Welcome to Hovod — your subscription is active';
+export function welcomeTemplate(opts: { name: string | null; orgName: string; plan: string; trialEndsAt?: Date | null }): Template {
+  // `trialEndsAt` present (even null) = the subscription starts on a free trial.
+  const trial = opts.trialEndsAt !== undefined;
+  const subject = trial ? 'Welcome to Hovod — your free trial has started' : 'Welcome to Hovod — your subscription is active';
   const hello = opts.name ? `Hi ${escapeHtml(opts.name)},` : 'Hi,';
+  const intro = trial
+    ? `${hello} your free trial of the <strong>${escapeHtml(opts.plan)}</strong> plan for <strong>${escapeHtml(opts.orgName)}</strong> runs until <strong>${formatDate(opts.trialEndsAt ?? null)}</strong>, with reduced quotas. Your card is charged on that date unless you cancel before. Here is how to get started:`
+    : `${hello} your <strong>${escapeHtml(opts.plan)}</strong> plan for <strong>${escapeHtml(opts.orgName)}</strong> is active. Here is how to get started:`;
+  const introText = trial
+    ? `${opts.name ? `Hi ${opts.name},` : 'Hi,'} your free trial of the ${opts.plan} plan for ${opts.orgName} runs until ${formatDate(opts.trialEndsAt ?? null)}, with reduced quotas. Your card is charged on that date unless you cancel before.`
+    : `${opts.name ? `Hi ${opts.name},` : 'Hi,'} your ${opts.plan} plan for ${opts.orgName} is active.`;
   return {
     subject,
     html: layout(subject, [
-      `${hello} your <strong>${escapeHtml(opts.plan)}</strong> plan for <strong>${escapeHtml(opts.orgName)}</strong> is active. Here is how to get started:`,
+      intro,
       '<strong>1.</strong> Upload or import your first video from the <em>Videos</em> page.',
       '<strong>2.</strong> Grab the embed code or share link once it is ready.',
       '<strong>3.</strong> Create an API key under <em>Settings → API keys</em> to automate uploads.',
     ], { label: 'Open the dashboard', url: `${appUrl}/videos` }, 'Manage your plan at any time from Settings → Subscription.'),
-    text: `${opts.name ? `Hi ${opts.name},` : 'Hi,'} your ${opts.plan} plan for ${opts.orgName} is active.\n\n1. Upload or import your first video from the Videos page.\n2. Grab the embed code or share link once it is ready.\n3. Create an API key under Settings → API keys to automate uploads.\n\nDashboard: ${appUrl}/videos`,
+    text: `${introText}\n\n1. Upload or import your first video from the Videos page.\n2. Grab the embed code or share link once it is ready.\n3. Create an API key under Settings → API keys to automate uploads.\n\nDashboard: ${appUrl}/videos`,
   };
 }
 

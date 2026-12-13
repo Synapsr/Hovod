@@ -1,37 +1,39 @@
 import { bigint, char, customType, int, mysqlTable, primaryKey, text, timestamp, tinyint, varchar, index, uniqueIndex } from 'drizzle-orm/mysql-core';
+import { decodeJsonArray, decodeJsonObject } from './json-columns.js';
 
-// mysql2 decodes native MySQL JSON but returns MariaDB's LONGTEXT alias as a
-// string. Keep the same JSON column type and write format on both engines.
-function decodeJson(value: unknown): unknown {
-  // Older rows can have one extra layer of JSON encoding.
-  for (let depth = 0; depth < 2 && typeof value === 'string'; depth++) {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  return value;
-}
+// Every JSON column is declared with one of the types below. mysql2 decodes
+// native MySQL JSON but returns MariaDB's LONGTEXT alias as text, and older
+// releases double-encoded some rows: the column decodes all of these, so
+// rows read through Drizzle carry objects and arrays on both engines. SQL NULL
+// never reaches `fromDriver` (Drizzle maps it to null itself).
 
-const jsonObject = (name: string, stringsOnly = false) => customType<{ data: unknown }>({
+/** A JSON object column. A stored value that is not an object (or fails `accept`) reads as `null`. */
+const jsonObject = <T extends Record<string, unknown>>(
+  name: string,
+  accept: (value: Record<string, unknown>) => boolean = () => true,
+) => customType<{ data: T | null; driverData: unknown }>({
   dataType: () => 'json',
   toDriver: (value) => JSON.stringify(value),
   fromDriver: (value) => {
-    const parsed = decodeJson(value);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    if (stringsOnly && Object.values(parsed).some(entry => typeof entry !== 'string')) return null;
-    return parsed;
+    const parsed = decodeJsonObject(value);
+    return parsed && accept(parsed) ? (parsed as T) : null;
   },
 })(name);
 
-const keyScopes = customType<{ data: string[] | null }>({
+const onlyStrings = (value: Record<string, unknown>) => Object.values(value).every((entry) => typeof entry === 'string');
+
+const keyScopes = customType<{ data: string[] | null; driverData: unknown }>({
   dataType: () => 'json',
-  toDriver: (value) => JSON.stringify(value),
+  // Never a JSON null: a missing list is SQL NULL, and anything that is not a
+  // list is stored as an empty one (no access to writes), never as NULL.
+  toDriver: (value) => (value === null ? null : JSON.stringify(Array.isArray(value) ? value : [])),
   fromDriver: (value) => {
-    const parsed = decodeJson(value);
-    // SQL NULL is handled by Drizzle. Malformed scopes must never grant legacy full access.
-    return Array.isArray(parsed) ? parsed : [];
+    // Malformed scopes, including a list with any non-string entry, read as an
+    // empty list, which never grants access to writes: only SQL NULL is a
+    // legacy full-access key. MySQL returns a stored JSON null as a JS null,
+    // which skips this decoder: the API tells it apart in SQL (`IS NULL`).
+    const parsed = decodeJsonArray(value);
+    return parsed && parsed.every((scope) => typeof scope === 'string') ? (parsed as string[]) : [];
   },
 });
 
@@ -44,10 +46,10 @@ export const assets = mysqlTable('assets', {
   sourceUrl: varchar('source_url', { length: 2048 }),
   title: varchar('title', { length: 255 }).notNull(),
   playbackId: varchar('playback_id', { length: 64 }).notNull().unique(),
-  metadata: jsonObject('metadata'),
-  customMetadata: jsonObject('custom_metadata', true),
+  metadata: jsonObject<Record<string, unknown>>('metadata'),
+  customMetadata: jsonObject<Record<string, string>>('custom_metadata', onlyStrings),
   description: text('description'),
-  publicSettings: jsonObject('public_settings'),
+  publicSettings: jsonObject<Record<string, unknown>>('public_settings'),
   customThumbnailKey: varchar('custom_thumbnail_key', { length: 512 }),
   durationSec: int('duration_sec'),
   /** Source + every rendition + thumbnails + AI outputs, in bytes. Written by the worker at job end. */
@@ -324,4 +326,54 @@ export const passwordResets = mysqlTable('password_resets', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (table) => ({
   userIdIdx: index('idx_password_resets_user_id').on(table.userId),
+}));
+
+/**
+ * One free trial per owner, ever (migration 0009). Reserved when a Checkout with
+ * a trial opens (with that session's id and expiry), released only once Stripe
+ * says that session expired, consumed when a trialing subscription is mirrored.
+ * Outlives the org and its customer.
+ */
+export const trialClaims = mysqlTable('trial_claims', {
+  ownerId: varchar('owner_id', { length: 36 }).primaryKey(),
+  orgId: varchar('org_id', { length: 36 }).notNull(),
+  checkoutSessionId: varchar('checkout_session_id', { length: 255 }),
+  expiresAt: timestamp('expires_at'),
+  consumedAt: timestamp('consumed_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  orgIdIdx: index('idx_trial_claims_org_id').on(table.orgId),
+}));
+
+/**
+ * The last Checkout session an org authorized (one row per org, `CHECKOUT_STATUS`):
+ * `open` while its URL may be paid, `completing` once Stripe reports it complete
+ * with `subscriptionId`, `mirrored` once that subscription is tracked.
+ */
+export const checkoutReservations = mysqlTable('checkout_reservations', {
+  orgId: varchar('org_id', { length: 36 }).primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
+  sessionId: varchar('session_id', { length: 255 }).notNull(),
+  plan: varchar('plan', { length: 32 }).notNull(),
+  trial: tinyint('trial').notNull().default(0),
+  status: varchar('status', { length: 16 }).notNull().default('open'),
+  subscriptionId: varchar('subscription_id', { length: 255 }),
+  expiresAt: timestamp('expires_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+/**
+ * Seconds admitted by the worker but not yet recorded in `usage_monthly`
+ * (`kind`: `encoding` | `ai`). Counted with the recorded usage when a new job is
+ * admitted, so parallel jobs cannot overbook the same remaining minutes.
+ */
+export const usageReservations = mysqlTable('usage_reservations', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  orgId: varchar('org_id', { length: 36 }).notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  kind: varchar('kind', { length: 16 }).notNull(),
+  month: char('month', { length: 7 }).notNull(),
+  seconds: bigint('seconds', { mode: 'number' }).notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  orgKindIdx: index('idx_usage_reservations_org_kind').on(table.orgId, table.kind),
 }));

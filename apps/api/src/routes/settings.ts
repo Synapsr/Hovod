@@ -11,6 +11,7 @@ import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
 import { inspectImage } from '../services/image-sniff.js';
 import { AppError } from '../middleware/error-handler.js';
 import { deleteLogoObject, logoPrefix } from '../services/logo-cleanup.js';
+import { canManageSettings, SETTINGS_FORBIDDEN_MESSAGE } from '../services/settings-access.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -46,6 +47,15 @@ async function ensureSettingsRow(orgId: string | null | undefined) {
   return row!;
 }
 
+/**
+ * Branding, the logo and the AI defaults are changed by owners and admins only
+ * (an API key counts as the user who created it). Every member can read them.
+ */
+async function assertSettingsManager(request: FastifyRequest): Promise<void> {
+  const allowed = await canManageSettings(db, { orgId: request.orgId, userId: request.userId, apiKeyId: request.apiKeyId });
+  if (!allowed) throw new AppError(403, SETTINGS_FORBIDDEN_MESSAGE);
+}
+
 /* ─── Validation ─────────────────────────────────────────── */
 
 const updateBody = z.object({
@@ -79,6 +89,7 @@ export async function settingsRoutes(app: FastifyInstance) {
 
   /* ── PATCH settings ────────────────────────────────────── */
   app.patch('/v1/settings', async (request: FastifyRequest) => {
+    await assertSettingsManager(request);
     const body = updateBody.parse(request.body);
     const row = await ensureSettingsRow(request.orgId);
 
@@ -102,6 +113,8 @@ export async function settingsRoutes(app: FastifyInstance) {
 
     scope.put<{ Body: Buffer }>('/v1/settings/logo', {
       bodyLimit: BODY_LIMITS.LOGO,
+      // Checked once the body has arrived, so a role removed during the upload counts too.
+      preHandler: assertSettingsManager,
     }, async (request) => {
       // Type and dimensions come from the file itself (PNG, JPEG or WebP only —
       // SVG is refused because it can carry scripts once served publicly)
@@ -139,6 +152,7 @@ export async function settingsRoutes(app: FastifyInstance) {
   // deleted right away; if storage refuses, the hourly reconcile reclaims it
   // (and any other unreferenced logo file) once it is a day old.
   app.delete('/v1/settings/logo', async (request: FastifyRequest) => {
+    await assertSettingsManager(request);
     const condition = orgCondition(request.orgId);
     const [row] = await db.select().from(settings).where(condition).limit(1);
     if (!row?.logoKey) return { data: { deleted: false } };

@@ -8,7 +8,7 @@ import Fastify from 'fastify';
 import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { DeleteObjectsCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
-import { aiJobs, AI_JOB_STATUS, apiKeys, assets, ASSET_STATUS, ID_LENGTH, jobs, JOB_STATUS, JOB_TYPE, organizations, users } from '@hovod/db';
+import { aiJobs, AI_JOB_STATUS, apiKeys, assets, ASSET_STATUS, ID_LENGTH, jobs, JOB_STATUS, JOB_TYPE, organizations, SOURCE_TYPE, users } from '@hovod/db';
 
 // Requires a migrated test database, an idle Redis queue and a test bucket.
 test('DELETE protects busy assets, keeps failed deletions retryable and aborts multipart uploads', {
@@ -99,6 +99,10 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   const direct = await app.inject({ method: 'PUT', url: url + '/upload', headers: { 'content-type': 'video/mp4', 'x-api-key': key.raw }, payload: 'video' });
   assert.equal(direct.statusCode, 200, direct.body);
 
+  // Upload URLs are only signed while the asset waits for its source: start
+  // again from a created asset with nothing on the upload volume.
+  await db.update(assets).set({ status: ASSET_STATUS.CREATED, sourceKey: null, storageBytes: 0 }).where(eq(assets.id, id));
+  await rm(join(dir, id), { recursive: true, force: true });
   const signed = await app.inject({ method: 'POST', url: url + '/upload-url' });
   assert.equal(signed.statusCode, 200, signed.body);
   assert.equal(new URL(signed.json().data.uploadUrl).searchParams.get('X-Amz-Expires'), '900');
@@ -133,8 +137,13 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   assert.match(cancelled.errorMessage, /cancelled/);
   assert.equal((await app.inject({ url })).json().data.status, ASSET_STATUS.ERROR);
 
+  // A multipart upload starts while the asset waits for its source; an import
+  // (written directly here, without its DNS check) can then move the asset on
+  // while that upload is unfinished.
+  await db.update(assets).set({ status: ASSET_STATUS.CREATED }).where(eq(assets.id, id));
   const upload = await app.inject({ method: 'POST', url: url + '/multipart/create' });
   assert.equal(upload.statusCode, 200, upload.body);
+  await db.update(assets).set({ status: ASSET_STATUS.UPLOADED, sourceType: SOURCE_TYPE.URL, sourceUrl: 'https://example.com/video.mp4' }).where(eq(assets.id, id));
   const waiting = await processAsset();
   assert.equal(waiting.statusCode, 200, waiting.body);
   assert.equal(await transcodeQueue.getJobState(transcodeJobId(id)), 'waiting');
@@ -149,7 +158,8 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   ];
   const concurrent = [];
   const duringCleanup = t.mock.method(s3Client, 'send', async command => {
-    if (command instanceof ListMultipartUploadsCommand) {
+    // Once, on the first listing (one per multipart key the asset may hold).
+    if (command instanceof ListMultipartUploadsCommand && concurrent.length === 0) {
       // The row must be available to other transactions during storage calls.
       await db.transaction(tx => tx.execute(sql`SELECT id FROM assets WHERE id = ${id} FOR UPDATE NOWAIT`));
       for (const write of writes) concurrent.push((await app.inject(write)).statusCode);

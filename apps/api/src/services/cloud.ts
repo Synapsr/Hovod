@@ -1,6 +1,7 @@
 import { randomBytes, scryptSync, createHmac, timingSafeEqual } from 'node:crypto';
 import { nanoid } from 'nanoid';
-import { ID_LENGTH } from '@hovod/db';
+import { sql } from 'drizzle-orm';
+import { apiKeys, ID_LENGTH } from '@hovod/db';
 
 /* ─── Password Hashing (scrypt) ──────────────────────────── */
 
@@ -158,6 +159,23 @@ export function decodeScopes(raw: unknown): string[] | null {
   }
   if (!Array.isArray(value) || !value.every((scope) => typeof scope === 'string')) return [];
   return value as string[];
+}
+
+/**
+ * Select fields for a key's scopes. Only SQL NULL marks a legacy full-access
+ * key, but MySQL returns a stored JSON `null` as a JS null too (and Drizzle then
+ * skips the column decoder), so the query tells the two apart. Read the result
+ * with `readKeyScopes`.
+ */
+export const apiKeyScopesFields = {
+  scopes: apiKeys.scopes,
+  scopesSqlNull: sql<number | string>`(${apiKeys.scopes} IS NULL)`,
+};
+
+/** A key's effective scopes: `null` only for SQL NULL, `[]` for a JSON null or anything malformed. */
+export function readKeyScopes(row: { scopes: string[] | null; scopesSqlNull: number | string }): string[] | null {
+  if (Number(row.scopesSqlNull) === 1) return null;
+  return Array.isArray(row.scopes) ? row.scopes : [];
 }
 
 /** True when the key may perform mutating requests: legacy (NULL) keys, or an explicit `write` scope. */

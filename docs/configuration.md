@@ -49,6 +49,17 @@ Hovod reads environment variables. For local development, create `.env` with `no
 
 Asset deletion requires `s3:ListBucket` and `s3:DeleteObject`. To clean up unfinished uploads, grant `s3:ListBucketMultipartUploads` on the bucket and `s3:AbortMultipartUpload` on source objects. If multipart listing is denied or unsupported, deletion continues with a warning. Set a lifecycle rule to expire unfinished uploads.
 
+#### Upload cleanup
+
+Hovod writes under three prefixes of the bucket: `sources/{assetId}/` (uploaded sources, and multipart uploads in progress), `uploads/{assetId}/` (presigned uploads waiting for `upload-complete`) and `playback/{assetId}/` (HLS output). The bucket can be shared with other applications or another Hovod installation.
+
+Every hour the worker removes what abandoned uploads left behind, in self-host and cloud mode alike. It only considers keys of the exact shape it writes, `uploads/{assetId}/{attempt}.mp4` and `sources/{assetId}/input.{attempt}.mp4`, whose asset is a row of this installation's database, and never anything younger than one hour:
+
+- a staging object under `uploads/` is deleted once its asset has a source or a newer upload replaced it, or 6 hours after it was written while the asset still waits for it;
+- an unfinished multipart upload under `sources/` is aborted on the same conditions, after 7 days for the one the asset still waits for.
+
+Any other object or multipart upload in the bucket is never touched. Uploaded sources and playback files are only deleted with their asset (`DELETE /v1/assets/:id`).
+
 ### Worker
 
 | Variable | Default | Description |
@@ -104,6 +115,7 @@ Leave `HOVOD_CLOUD` unset for a self-hosted install: there are no plans, no limi
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the webhook endpoint pointing at `POST /v1/billing/webhook` |
 | `STRIPE_PRICE_PRO` | Price id of the Pro plan (recurring) |
 | `STRIPE_PRICE_BUSINESS` | Price id of the Business plan (recurring) |
+| `STRIPE_TRIAL_DAYS` | *Optional*, default `14`. Free-trial days offered at Checkout (card required, reduced quotas while trialing, one trial per organization and per owner). `0` disables the trial; values outside 0–730 abort the boot |
 
 The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI quotas of the plan and writes usage counters.
 

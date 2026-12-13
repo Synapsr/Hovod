@@ -73,7 +73,7 @@ jobs:
           node packages/db/scripts/test-migrations.mjs --static
           node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs
           node --test scripts/test-export.mjs
-          node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs
+          node --test apps/api/scripts/test-request-logging.mjs apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs
           npx tsx apps/api/scripts/test-body-limit.mts
           npm test -w @hovod/dashboard
           node scripts/check-endpoint-docs.mjs
@@ -170,10 +170,29 @@ jobs:
     name: Smoke test (all-in-one + MinIO)
     runs-on: ubuntu-24.04
     needs: docker
+    # Keep the cloud suites isolated from the all-in-one database and queues.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 33307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 63790:6379
     env:
       HOVOD_PORT: 3000
       S3_BUCKET: hovod-vod
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           name: hovod-image
@@ -190,7 +209,7 @@ jobs:
           minio_fixture="$RUNNER_TEMP/minio-fixture"
           docker network create hovod-ci
           # Reuse the tested runtime image; bypass Hovod's service supervisor.
-          docker run -d --name minio --network hovod-ci --no-healthcheck \
+          docker run -d --name minio --network hovod-ci --no-healthcheck -p 127.0.0.1:9000:9000 \
             -v "$minio_fixture/minio:/usr/local/bin/minio:ro" \
             -v "$minio_fixture/mc:/usr/local/bin/mc:ro" \
             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
@@ -207,6 +226,17 @@ jobs:
           echo '::error::MinIO bucket setup did not succeed'
           docker logs minio
           exit 1
+
+      - name: Cloud API and worker integration tests
+        run: |
+          # Use the built API, worker, FFmpeg and dependencies from the release image.
+          docker run --rm --network host --no-healthcheck --entrypoint /bin/sh \
+            -v "$PWD/apps/api/scripts:/app/apps/api/scripts:ro" \
+            -v "$PWD/scripts:/app/scripts:ro" \
+            -e HOVOD_TEST_STACK=1 hovod:ci -ec '
+              node apps/api/scripts/test-cloud-integration.mjs
+              node apps/api/scripts/test-cloud-worker.mjs
+            '
 
       - name: Start Hovod (all-in-one, embedded MariaDB + Redis)
         run: |
@@ -235,18 +265,16 @@ jobs:
       - name: Sign up and create an asset
         run: |
           set -euo pipefail
-          signup=$(curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/auth/signup \
+          token=$(curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/auth/signup \
             -H 'Content-Type: application/json' \
-            -d '{"email":"ci@example.com","password":"ci-password-123","name":"CI"}')
-          echo "$signup" | head -c 300; echo
-          token=$(echo "$signup" | node -pe 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); d.data.token')
+            -d '{"email":"ci@example.com","password":"ci-password-123","name":"CI"}' \
+            | jq -r '.data.token | strings')
           test -n "$token" || { echo "::error::no token in signup response"; exit 1; }
-          asset=$(curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/assets \
+          curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/assets \
             -H "Authorization: Bearer $token" \
             -H 'Content-Type: application/json' \
-            -d '{"title":"CI smoke test"}')
-          echo "$asset" | head -c 300; echo
-          echo "$asset" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); if(!d.data?.id) process.exit(1); console.log("asset", d.data.id, d.data.status)'
+            -d '{"title":"CI smoke test"}' \
+            | jq -er 'if .data.id then "asset \(.data.id) \(.data.status)" else error("missing asset id") end'
 
       - name: Supervision, backup and processes
         run: |

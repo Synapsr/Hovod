@@ -1,14 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, SUBSCRIPTION_REQUIRED_EVENT, type SubscriptionRequiredDetail } from '../lib/api.js';
-import { useBillingPortal, useCheckout, formatDate, limitMessage } from '../lib/billing.js';
+import { useBillingPortal, useCheckout, useEndTrial, formatDate, limitMessage } from '../lib/billing.js';
+import { canOfferEndTrial, paywallTrialDays } from '../lib/trial.js';
 import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
 import { Modal } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
-import type { Entitlement, MeData, PlanId } from '../lib/types.js';
+import type { Entitlement, MeData, MeOrg, PlanId } from '../lib/types.js';
 import { useAccountLocale } from '../lib/account-locale.js';
 
 /** Where a would-be cloud customer is pointed when they'd rather self-host. */
@@ -80,13 +81,18 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const { me } = useSubscription();
   const [error, setError] = useState('');
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  const checkout = useCheckout(setError, t);
+  // Set when the server refused the promised trial: the offer is re-worded and the
+  // next click opens a paid Checkout knowingly.
+  const [trialLost, setTrialLost] = useState(false);
+  const checkout = useCheckout(setError, t, () => setTrialLost(true));
   const [selected, setSelected] = useState<PlanId>(me?.org.plan ?? DEFAULT_PLAN);
+  // Only promise the trial when the server offers one and this org can still get it.
+  const trialDays = paywallTrialDays(config, me?.org, trialLost);
 
   const start = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate(plan);
+    checkout.mutate({ plan, expectTrial: !!trialDays });
   };
 
   return (
@@ -105,9 +111,10 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
           plans={plans}
           selected={selected}
           onSelect={start}
-          ctaLabel={t.plans.selectPlan}
-          pendingPlan={checkout.isPending ? checkout.variables ?? null : null}
+          ctaLabel={trialDays ? t.plans.startTrial : t.plans.selectPlan}
+          pendingPlan={checkout.isPending ? checkout.variables?.plan ?? null : null}
           disabled={checkout.isPending}
+          trialDays={trialDays}
         />
       </div>
 
@@ -170,11 +177,43 @@ export function SubscriptionBanner() {
   );
 }
 
-/** Modal raised by any 402 answer — quota reached, or org no longer entitled. */
-function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail; onClose: () => void }) {
+/** A 402, with the organization it was raised for (captured then, not read later). */
+interface BlockedState {
+  detail: SubscriptionRequiredDetail;
+  org: MeOrg | null;
+}
+
+/**
+ * Modal raised by any 402 answer — quota reached, or org no longer entitled.
+ * A quota hit during the free trial is lifted by starting the paid plan now
+ * (the billing portal cannot end a trial), after a confirmation that names the
+ * plan and the organization the 402 was for.
+ */
+function BlockedModal({ detail, org, onClose }: BlockedState & { onClose: () => void }) {
   const { t } = useT();
+  const { refetch } = useSubscription();
+  const { config } = useServerConfig();
+  const planName = resolvePlans(config?.plans).find((p) => p.id === org?.plan)?.name ?? org?.plan ?? '';
   const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [paymentPending, setPaymentPending] = useState(false);
   const portal = useBillingPortal(setError, t);
+  const endTrial = useEndTrial(setError, (result) => {
+    refetch();
+    if (result.paymentPending) {
+      setConfirming(false);
+      setPaymentPending(true);
+      return;
+    }
+    onClose();
+  }, t);
+  const canEndTrial = canOfferEndTrial(org, detail.code, paymentPending);
+  const busy = portal.isPending || endTrial.isPending;
+  const message = paymentPending
+    ? t.billing.endTrialPaymentPending
+    : confirming && org?.plan
+      ? t.billing.endTrialConfirm.replace('{plan}', planName).replace('{org}', org.name)
+      : detail.error || limitMessage(detail.code, t);
 
   return (
     <Modal title={t.billing.blockedTitle} onClose={onClose} align="center" size="sm" showHeader={false}>
@@ -186,9 +225,7 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
           </svg>
         </div>
         <h2 className="text-base font-semibold text-fg text-center mb-1">{t.billing.blockedTitle}</h2>
-        <p className="text-xs text-fg-subtle text-center mb-5">
-          {detail.error || limitMessage(detail.code, t)}
-        </p>
+        <p className="text-xs text-fg-subtle text-center mb-5" aria-live="polite">{message}</p>
         {error && (
           <p className="text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2 mb-4" role="alert">{error}</p>
         )}
@@ -200,14 +237,30 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
           >
             {t.common.close}
           </button>
-          <button
-            type="button"
-            onClick={() => { setError(''); portal.mutate(); }}
-            disabled={portal.isPending}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50"
-          >
-            {portal.isPending ? t.billing.opening : t.billing.manageBilling}
-          </button>
+          {canEndTrial && org?.plan ? (
+            <button
+              type="button"
+              data-testid="end-trial"
+              onClick={() => {
+                setError('');
+                if (!confirming) { setConfirming(true); return; }
+                endTrial.mutate({ orgId: org.id, plan: org.plan! });
+              }}
+              disabled={busy}
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50"
+            >
+              {endTrial.isPending ? t.common.loading : confirming ? t.billing.endTrialConfirmButton : t.billing.endTrialNow}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => { setError(''); portal.mutate(); }}
+              disabled={busy}
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50"
+            >
+              {portal.isPending ? t.billing.opening : t.billing.manageBilling}
+            </button>
+          )}
         </div>
       </div>
     </Modal>
@@ -225,12 +278,15 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
 export function SubscriptionGate() {
   const { data: me, isLoading, isError, refetch } = useMe();
   useAccountLocale(me?.user);
-  const [blocked, setBlocked] = useState<SubscriptionRequiredDetail | null>(null);
+  const [blocked, setBlocked] = useState<BlockedState | null>(null);
+  const meRef = useRef(me);
+  meRef.current = me;
 
-  // Any 402 from `api()` lands here, wherever it was triggered from.
+  // Any 402 from `api()` lands here, wherever it was triggered from. The org is
+  // captured now: another tab may switch the session to another org meanwhile.
   useEffect(() => {
     const onBlocked = (e: Event) => {
-      setBlocked((e as CustomEvent<SubscriptionRequiredDetail>).detail);
+      setBlocked({ detail: (e as CustomEvent<SubscriptionRequiredDetail>).detail, org: meRef.current?.org ?? null });
       // The entitlement almost certainly changed — pull a fresh `me`.
       refetch();
     };
@@ -263,7 +319,7 @@ export function SubscriptionGate() {
   return (
     <SubscriptionContext.Provider value={value}>
       <Outlet />
-      {blocked && <BlockedModal detail={blocked} onClose={dismiss} />}
+      {blocked && <BlockedModal detail={blocked.detail} org={blocked.org} onClose={dismiss} />}
     </SubscriptionContext.Provider>
   );
 }

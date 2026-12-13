@@ -1,7 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import type { AssetDetail, AssetPublicSettings } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { Modal } from './ui/index.js';
+import { Button, Input, Modal, ModalBody, ModalFooter, Switch } from './ui/index.js';
 import { RichTextEditor } from './RichTextEditor.js';
 import { useT } from '../lib/i18n/index.js';
 
@@ -41,6 +41,7 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
   const [showComments, setShowComments] = useState(ps.showComments ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const descriptionLabelId = useId();
 
   const hasChanges =
     title !== asset.title ||
@@ -51,12 +52,12 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
     showComments !== (ps.showComments ?? true);
 
   const handleSave = useCallback(async () => {
-    if (!hasChanges || saving) return;
+    if (!hasChanges || saving || !title.trim()) return;
     setSaving(true);
     setError('');
     try {
       const body: Record<string, unknown> = {};
-      if (title !== asset.title) body.title = title;
+      if (title !== asset.title) body.title = title.trim();
       if (description !== (asset.description ?? '')) body.description = description;
       if (
         allowDownload !== ps.allowDownload ||
@@ -79,123 +80,52 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
   }, [hasChanges, saving, title, description, asset, allowDownload, showTranscript, showChapters, showComments, ps, onSaved, onClose, t]);
 
   return (
-    <Modal title={t.videoSettings.title} onClose={onClose} dismissible={!saving}>
-      <div className="px-6 py-5 space-y-5">
-        {/* Title */}
-        <div>
-          <label className="block text-xs font-medium text-fg-muted mb-2" htmlFor="video-settings-title">
-            {t.videoSettings.titleLabel}
-          </label>
-          <input
-            id="video-settings-title"
-            type="text"
+    <Modal title={t.videoSettings.title} onClose={onClose} dismissible={!saving} size="lg">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSave();
+        }}
+      >
+        <ModalBody className="space-y-5">
+          <Input
+            label={t.videoSettings.titleLabel}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-subtle outline-none focus:border-focus-ring transition-colors"
+            maxLength={255}
+            required
           />
-        </div>
 
-        {/* Description */}
-        <div>
-          <label className="block text-xs font-medium text-fg-muted mb-2">{t.videoSettings.description}</label>
-          <RichTextEditor
-            value={description}
-            onChange={setDescription}
-            placeholder={t.videoSettings.descriptionPlaceholder}
-            maxLength={2000}
-          />
-        </div>
-
-        {/* Public page settings */}
-        <div>
-          <div className="flex items-center gap-2 mb-3">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-subtle">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-            </svg>
-            <span className="text-xs font-medium text-fg-muted">{t.videoSettings.publicPage}</span>
-          </div>
-          <div className="space-y-1">
-            <SettingsToggle
-              label={t.videoSettings.allowDownload}
-              description={t.videoSettings.allowDownloadDesc}
-              checked={allowDownload}
-              onChange={setAllowDownload}
-            />
-            <SettingsToggle
-              label={t.videoSettings.showTranscript}
-              description={t.videoSettings.showTranscriptDesc}
-              checked={showTranscript}
-              onChange={setShowTranscript}
-            />
-            <SettingsToggle
-              label={t.videoSettings.showChapters}
-              description={t.videoSettings.showChaptersDesc}
-              checked={showChapters}
-              onChange={setShowChapters}
-            />
-            <SettingsToggle
-              label={t.videoSettings.showComments}
-              description={t.videoSettings.showCommentsDesc}
-              checked={showComments}
-              onChange={setShowComments}
+          <div>
+            <p id={descriptionLabelId} className="mb-1.5 text-sm font-semibold text-fg">{t.videoSettings.description}</p>
+            <RichTextEditor
+              value={description}
+              onChange={setDescription}
+              placeholder={t.videoSettings.descriptionPlaceholder}
+              maxLength={2000}
+              labelledBy={descriptionLabelId}
             />
           </div>
-        </div>
 
-        {/* Error */}
-        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
+          <fieldset>
+            <legend className="mb-3 text-sm font-semibold text-fg">{t.videoSettings.publicPage}</legend>
+            <div className="space-y-4">
+              <Switch label={t.videoSettings.allowDownload} description={t.videoSettings.allowDownloadDesc} checked={allowDownload} onCheckedChange={setAllowDownload} />
+              <Switch label={t.videoSettings.showTranscript} description={t.videoSettings.showTranscriptDesc} checked={showTranscript} onCheckedChange={setShowTranscript} />
+              <Switch label={t.videoSettings.showChapters} description={t.videoSettings.showChaptersDesc} checked={showChapters} onCheckedChange={setShowChapters} />
+              <Switch label={t.videoSettings.showComments} description={t.videoSettings.showCommentsDesc} checked={showComments} onCheckedChange={setShowComments} />
+            </div>
+          </fieldset>
 
-        {/* Save */}
-        <div className="flex justify-end">
-          <button
-            onClick={handleSave}
-            disabled={!hasChanges || saving}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {saving ? t.common.saving : t.common.saveChanges}
-          </button>
-        </div>
-      </div>
+          {error && <p className="text-sm font-semibold text-danger" role="alert">{error}</p>}
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>{t.common.cancel}</Button>
+          <Button type="submit" variant="primary" loading={saving} disabled={!hasChanges || !title.trim()}>
+            {t.common.saveChanges}
+          </Button>
+        </ModalFooter>
+      </form>
     </Modal>
-  );
-}
-
-/* ─── Toggle sub-component ─────────────────────────────────── */
-
-function SettingsToggle({
-  label,
-  description,
-  checked,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="w-full flex items-center justify-between gap-4 p-3 rounded-lg hover:bg-surface-raised/40 transition-colors text-left"
-    >
-      <div className="min-w-0">
-        <p className="text-sm text-fg">{label}</p>
-        <p className="text-xs text-fg-subtle mt-0.5">{description}</p>
-      </div>
-      <div
-        aria-hidden="true"
-        className={`relative shrink-0 w-9 h-5 rounded-full transition-colors ${
-          checked ? 'bg-accent' : 'bg-border-strong'
-        }`}
-      >
-        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform ${
-          checked ? 'translate-x-4 bg-accent-foreground' : 'bg-control-knob'
-        }`} />
-      </div>
-    </button>
   );
 }

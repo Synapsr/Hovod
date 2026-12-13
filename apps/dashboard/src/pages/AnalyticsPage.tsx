@@ -1,24 +1,42 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, OverviewAnalytics } from '../lib/types.js';
-import { api } from '../lib/api.js';
+import { API_BASE, api } from '../lib/api.js';
+import { getToken } from '../lib/auth.js';
 import { useT } from '../lib/i18n/index.js';
-import { StatCard } from '../components/analytics/StatCard.js';
+import {
+  Button,
+  EmptyState,
+  IconChart,
+  IconDownload,
+  Skeleton,
+  buttonClasses,
+  useToast,
+} from '../components/ui/index.js';
+import { StatCard, type StatDelta } from '../components/analytics/StatCard.js';
 import { ViewsChart } from '../components/analytics/ViewsChart.js';
-import { PeakHoursChart } from '../components/analytics/PeakHoursChart.js';
+import { PeakHoursChart, PeakHoursMeta } from '../components/analytics/PeakHoursChart.js';
 import { DevicesChart } from '../components/analytics/DevicesChart.js';
-import { PeriodSelector } from '../components/AssetAnalytics.js';
+import { PeriodSelector } from '../components/analytics/PeriodSelector.js';
+import { AnalyticsPanel } from '../components/analytics/AnalyticsPanel.js';
+import { toDailyExportSeries, buildDailySeriesCsv, downloadCsv } from '../components/analytics/csv.js';
+import { localPeakHours } from '../components/analytics/time.js';
+import {
+  formatCountLabel,
+  referrerSharePercent,
+  resolveOverviewViewState,
+} from '../components/analytics/metrics.js';
 
 const Icons = {
   eye: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
   ),
   users: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
       <circle cx="9" cy="7" r="4" />
       <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
@@ -26,171 +44,476 @@ const Icons = {
     </svg>
   ),
   clock: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="10" />
       <polyline points="12 6 12 12 16 14" />
     </svg>
   ),
-  pulse: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-    </svg>
-  ),
   bars: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <line x1="12" y1="20" x2="12" y2="10" />
       <line x1="18" y1="20" x2="18" y2="4" />
       <line x1="6" y1="20" x2="6" y2="16" />
     </svg>
   ),
   check: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <polyline points="20 6 9 17 4 12" />
     </svg>
   ),
-  assets: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18" />
-      <line x1="7" y1="2" x2="7" y2="22" />
-      <line x1="17" y1="2" x2="17" y2="22" />
-      <line x1="2" y1="12" x2="22" y2="12" />
+  pulse: (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+    </svg>
+  ),
+  buffer: (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
     </svg>
   ),
   alert: (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
       <line x1="12" y1="9" x2="12" y2="13" />
       <line x1="12" y1="17" x2="12.01" y2="17" />
     </svg>
   ),
+  refresh: (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  ),
 };
 
-export function AnalyticsPage() {
-  const navigate = useNavigate();
-  const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
-  const { t, fmt } = useT();
+function makeDelta(
+  value: number | null | undefined,
+  unit: StatDelta['unit'],
+  comparisonLabel: string,
+  polarity: StatDelta['polarity'] = 'positive',
+): StatDelta | null {
+  if (value === null || value === undefined) return null;
+  return { value, unit, polarity, comparisonLabel };
+}
 
-  const { data, isPending, isError, refetch } = useQuery({
+function ListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div className="space-y-2.5">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center gap-3">
+          <Skeleton className="h-5 w-5 rounded" />
+          <Skeleton className="h-4 flex-1 rounded" />
+          <Skeleton className="h-4 w-14 rounded" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function AnalyticsPage() {
+  const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
+  const [exporting, setExporting] = useState(false);
+  const { t, locale, fmt } = useT();
+  const { toast } = useToast();
+
+  const { data, isPending, isError, isFetching, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['analytics', 'overview', period],
     queryFn: () => api<OverviewAnalytics>(`/v1/analytics/overview?period=${period}`),
     refetchInterval: 60_000,
-    placeholderData: (prev) => prev,
   });
 
-  const s = data?.summary;
-  const empty = !!data && s!.views === 0 && data.timeSeries.every((p) => p.views === 0);
+  const periodLabels: Record<AnalyticsPeriod, string> = {
+    '7d': t.analytics.period7d,
+    '30d': t.analytics.period30d,
+    '90d': t.analytics.period90d,
+    all: t.analytics.periodAll,
+  };
+
+  const view = resolveOverviewViewState({
+    requestedPeriod: period,
+    data,
+    isPending,
+    isError,
+    exporting,
+  });
+  const matchedData = view.periodMatches ? data : undefined;
+
+  const s = matchedData?.summary;
+  const d = matchedData?.deltas ?? null;
+  const topReferrers = matchedData?.topReferrers ?? [];
+
+  const refreshedTime = view.periodMatches && dataUpdatedAt > 0
+    ? fmt.date(dataUpdatedAt, { hour: '2-digit', minute: '2-digit' })
+    : null;
+
+  const videoCountLabel = s
+    ? s.totalAssets === 1
+      ? t.analytics.videoCountOne
+      : t.analytics.videoCountMany.replace('{count}', fmt.integer(s.totalAssets))
+    : null;
+
+  // Local time, DST-accurate when dated UTC buckets are present (shared with a video's Analytics tab).
+  const local = useMemo(
+    () => (matchedData ? localPeakHours(matchedData, locale, t.analytics.localTime) : null),
+    [matchedData, locale, t.analytics.localTime],
+  );
+  const peak = local?.peak ?? null;
+  const peakTzLabel = local?.timeZoneLabel ?? t.analytics.localTime;
+
+  const formatViews = (count: number) =>
+    formatCountLabel(count, fmt.compact(count), t.analytics.viewCountOne, t.analytics.viewCountMany, locale);
+  const formatViewers = (count: number) =>
+    formatCountLabel(count, fmt.compact(count), t.analytics.viewerCountOne, t.analytics.viewerCountMany, locale);
+
+  const handleExportCsv = async () => {
+    const exportPeriod = period;
+    if (!matchedData || matchedData.period !== exportPeriod || exporting) return;
+    setExporting(true);
+    try {
+      const headers: Record<string, string> = {};
+      const token = getToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`${API_BASE}/v1/analytics/overview/export?period=${exportPeriod}`, { headers });
+      if (res.ok && (res.headers.get('content-type') ?? '').includes('text/csv')) {
+        const csv = await res.text();
+        downloadCsv(csv, `hovod-analytics-${exportPeriod}.csv`);
+        return;
+      }
+      if (res.status === 404) {
+        const daily = toDailyExportSeries(matchedData.timeSeries, matchedData.granularity);
+        if (!daily) {
+          toast({ title: t.analytics.exportCsvHourlyUnavailable, tone: 'danger' });
+          return;
+        }
+        downloadCsv(buildDailySeriesCsv(daily), `hovod-analytics-${exportPeriod}.csv`);
+        return;
+      }
+      throw new Error(`Export failed (${res.status})`);
+    } catch {
+      toast({ title: t.analytics.exportCsvError, tone: 'danger' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const formatPercent = (v: number) =>
+    `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(v)}%`;
+
+  const maxAssetViews = matchedData?.topAssets[0]?.views ?? 0;
+  const totalSummaryViews = s?.views ?? 0;
 
   return (
-    <>
-      {/* Page header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-page-title text-fg">{t.analytics.title}</h1>
-            <span className="text-[10px] leading-4 tracking-normal font-medium text-accent-text bg-accent-subtle border border-accent/20 px-2 py-0.5 rounded-full">
-              {t.analytics.live}
-            </span>
+    <div>
+      {/* Page header — stacks cleanly on mobile, period + refresh metadata replaces "Live" */}
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-page-title text-fg">{t.analytics.title}</h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
+            <span className="font-medium text-fg-muted">{periodLabels[view.displayPeriod]}</span>
+            {videoCountLabel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{videoCountLabel}</span>
+              </>
+            )}
+            {view.loading ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{t.analytics.refreshing}</span>
+              </>
+            ) : refreshedTime ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {isFetching
+                    ? t.analytics.refreshing
+                    : t.analytics.refreshedAt.replace('{time}', refreshedTime)}
+                </span>
+              </>
+            ) : null}
+            {view.canRefresh && (
+              <button
+                type="button"
+                onClick={() => refetch()}
+                disabled={isFetching}
+                aria-label={t.analytics.refresh}
+                title={t.analytics.refresh}
+                className="inline-flex h-5 w-5 items-center justify-center rounded-sm text-fg-subtle hover:bg-surface-hover hover:text-fg disabled:opacity-50 cursor-pointer"
+              >
+                <span className={isFetching ? 'motion-safe:animate-spin' : undefined}>
+                  {Icons.refresh}
+                </span>
+              </button>
+            )}
           </div>
-          <p className="text-sm text-fg-subtle mt-1">{t.analytics.subtitle}</p>
         </div>
-        <PeriodSelector value={period} onChange={setPeriod} size="md" />
+
+        <div className="flex flex-wrap items-center gap-2">
+          <PeriodSelector value={period} onChange={setPeriod} size="md" />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleExportCsv}
+            disabled={!view.canExport}
+            loading={exporting}
+            icon={<IconDownload size={14} />}
+          >
+            {t.analytics.exportCsv}
+          </Button>
+        </div>
       </div>
 
-      {isPending ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 bg-surface/60 border border-border/60 rounded-xl animate-pulse" />
-          ))}
-        </div>
-      ) : isError || !data ? (
-        <div className="py-20 text-center">
-          <p className="text-sm text-fg-muted">{t.analytics.loadError}</p>
-          <button onClick={() => refetch()} className="mt-3 text-xs text-fg-secondary hover:text-fg underline">
-            {t.analytics.retry}
-          </button>
-        </div>
-      ) : empty ? (
-        <div className="py-20 text-center">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-surface border border-border flex items-center justify-center text-fg-faint" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <line x1="18" y1="20" x2="18" y2="10" />
-              <line x1="12" y1="20" x2="12" y2="4" />
-              <line x1="6" y1="20" x2="6" y2="14" />
-            </svg>
-          </div>
-          <p className="text-sm text-fg-muted">{t.analytics.noData}</p>
-          <p className="text-xs text-fg-faint mt-1">{t.analytics.noDataHint}</p>
-        </div>
-      ) : (
-        <>
-          {/* Stat cards — every tile answers the selected period */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <StatCard label={t.analytics.totalViews} value={fmt.compact(s!.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
-            <StatCard label={t.analytics.uniqueViewers} value={fmt.compact(s!.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
-            <StatCard label={t.analytics.watchTime} value={fmt.watchTime(s!.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
-            <StatCard label={t.analytics.engagement} value={`${s!.engagementScore}`} subValue={t.analytics.outOf100} icon={Icons.pulse} hint={t.analytics.engagementTooltip} />
-            <StatCard label={t.analytics.avgWatched} value={`${s!.avgWatchPercent}%`} icon={Icons.bars} />
-            <StatCard label={t.analytics.completionRate} value={`${s!.completionRate}%`} icon={Icons.check} hint={t.analytics.completionTooltip} />
-            <StatCard label={t.analytics.errors} value={fmt.compact(s!.errorCount)} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
-            <StatCard label={t.analytics.assets} value={fmt.compact(s!.totalAssets)} icon={Icons.assets} />
-          </div>
-
-          {/* Views chart */}
-          <div className="mt-4 p-4 bg-surface/60 border border-border/60 rounded-xl">
-            <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.viewsOverTime}</h3>
-            <ViewsChart data={data.timeSeries} granularity={data.granularity} />
-          </div>
-
-          {/* Bottom row */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
-            {/* Top assets */}
-            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl md:col-span-1">
-              <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.topAssets}</h3>
-              {data.topAssets.length === 0 ? (
-                <div className="text-fg-faint text-sm py-4 text-center">{t.analytics.noDataYet}</div>
-              ) : (
-                <div className="space-y-2">
-                  {data.topAssets.map((asset, i) => (
-                    <button
-                      key={asset.assetId}
-                      onClick={() => navigate(`/videos/${asset.assetId}`)}
-                      className="w-full flex items-center gap-3 text-sm hover:bg-surface-raised/40 rounded-lg px-2 py-1.5 transition-colors"
-                      title={`${fmt.compact(asset.uniqueViewers)} ${t.analytics.viewers} · ${fmt.watchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
-                    >
-                      <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-fg-subtle bg-surface-raised rounded">
-                        {i + 1}
-                      </span>
-                      <span className="flex-1 text-fg truncate text-xs text-left">
-                        {asset.title}
-                      </span>
-                      <span className="text-fg-subtle text-xs tabular-nums">
-                        {fmt.compact(asset.views)} {t.analytics.views}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+      {view.empty ? (
+        <EmptyState
+          icon={<IconChart size={28} />}
+          title={period === 'all' ? t.analytics.noData : t.analytics.noViewsPeriod}
+          description={t.analytics.noDataHint}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Link to="/videos" className={buttonClasses({ variant: 'primary', size: 'md' })}>
+                {t.analytics.shareVideoCta}
+              </Link>
+              {period !== 'all' && (
+                <Button variant="secondary" size="md" onClick={() => setPeriod('all')}>
+                  {t.analytics.viewAllTime}
+                </Button>
               )}
             </div>
-
-            {/* Peak hours */}
-            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl">
-              <h3 className="text-xs font-medium text-fg-muted mb-3">
-                {t.analytics.peakHoursUtc}
-                {s!.peakHour !== null && (
-                  <span className="ml-2 text-fg-subtle tabular-nums">· {t.analytics.peakHour} {String(s!.peakHour).padStart(2, '0')}:00</span>
-                )}
-              </h3>
-              <PeakHoursChart data={data.peakHours} />
+          }
+        />
+      ) : (
+        <div className={isFetching && !view.loading ? 'opacity-80 transition-opacity' : undefined}>
+          {/* Stat cards — same 8-card order and styling as the video Analytics tab */}
+          {view.loading ? (
+            <div aria-busy="true">
+              <span className="sr-only" role="status">{t.common.loading}</span>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {Array.from({ length: 8 }, (_, i) => (
+                  <div key={i} className="rounded-lg border border-border bg-surface p-4">
+                    <Skeleton className="mb-3 h-3.5 w-24 rounded" />
+                    <Skeleton className="h-7 w-16 rounded" />
+                    <Skeleton className="mt-2 h-3 w-12 rounded" />
+                  </div>
+                ))}
+              </div>
             </div>
+          ) : isError || !s ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-subtle px-4 py-3"
+            >
+              <span className="text-sm font-semibold text-danger">{t.analytics.loadError}</span>
+              <Button variant="secondary" size="sm" onClick={() => refetch()}>
+                {t.analytics.retry}
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <StatCard
+                label={t.analytics.totalViews}
+                value={fmt.compact(s.views)}
+                icon={Icons.eye}
+                hint={t.analytics.viewsTooltip}
+                delta={makeDelta(d?.views, '%', t.analytics.vsPreviousPeriod)}
+              />
+              <StatCard
+                label={t.analytics.uniqueViewers}
+                value={fmt.compact(s.uniqueViewers)}
+                icon={Icons.users}
+                hint={t.analytics.uniqueViewersTooltip}
+                delta={makeDelta(d?.uniqueViewers, '%', t.analytics.vsPreviousPeriod)}
+              />
+              <StatCard
+                label={t.analytics.watchTime}
+                value={fmt.watchTime(s.watchTimeSec)}
+                icon={Icons.clock}
+                hint={t.analytics.watchTimeTooltip}
+                delta={makeDelta(d?.watchTimeSec, '%', t.analytics.vsPreviousPeriod)}
+              />
+              <StatCard
+                label={t.analytics.avgWatched}
+                value={formatPercent(s.avgWatchPercent)}
+                icon={Icons.bars}
+                hint={t.analytics.avgWatchedTooltip}
+                delta={makeDelta(d?.avgWatchPercent, 'pp', t.analytics.vsPreviousPeriod)}
+              />
+              <StatCard
+                label={t.analytics.completionRate}
+                value={formatPercent(s.completionRate)}
+                icon={Icons.check}
+                hint={t.analytics.completionTooltip}
+                delta={makeDelta(d?.completionRate, 'pp', t.analytics.vsPreviousPeriod)}
+              />
+              <StatCard
+                label={t.analytics.engagement}
+                value={`${s.engagementScore}`}
+                subValue={t.analytics.outOf100}
+                icon={Icons.pulse}
+                hint={t.analytics.engagementTooltip}
+                delta={makeDelta(d?.engagementScore, 'pts', t.analytics.vsPreviousPeriod)}
+              />
+              <StatCard
+                label={t.analytics.buffering}
+                value={formatPercent(s.bufferRatio)}
+                subValue={`${fmt.compact(s.bufferCount)}×`}
+                icon={Icons.buffer}
+                hint={t.analytics.bufferingTooltip}
+                delta={makeDelta(d?.bufferRatio, 'pp', t.analytics.vsPreviousPeriod, 'negative')}
+              />
+              <StatCard
+                label={t.analytics.errors}
+                value={fmt.compact(s.errorCount)}
+                subValue={s.errorSessions > 0 ? formatViews(s.errorSessions) : undefined}
+                icon={Icons.alert}
+                hint={t.analytics.errorsTooltip}
+                delta={makeDelta(d?.errorCount, '%', t.analytics.vsPreviousPeriod, 'negative')}
+              />
+            </div>
+          )}
+
+          {/* Views over time */}
+          <AnalyticsPanel
+            className="mt-4"
+            title={t.analytics.viewsOverTime}
+            meta={periodLabels[view.displayPeriod]}
+            loading={view.loading}
+            skeleton={
+              <div className="space-y-3">
+                <div className="flex gap-4">
+                  <Skeleton className="h-3.5 w-24 rounded" />
+                  <Skeleton className="h-3.5 w-28 rounded" />
+                </div>
+                <Skeleton className="h-52 w-full rounded-md" />
+              </div>
+            }
+            error={isError || !matchedData}
+            onRetry={() => refetch()}
+          >
+            {matchedData && <ViewsChart data={matchedData.timeSeries} granularity={matchedData.granularity} />}
+          </AnalyticsPanel>
+
+          {/* Secondary panels: 2x2 grid (Top videos, Top referrers, Peak hours, Devices) */}
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Top videos */}
+            <AnalyticsPanel
+              title={t.analytics.topAssets}
+              loading={view.loading}
+              skeleton={<ListSkeleton rows={5} />}
+              error={isError || !matchedData}
+              onRetry={() => refetch()}
+            >
+              {matchedData && matchedData.topAssets.length === 0 ? (
+                <div className="flex h-40 items-center justify-center text-sm text-fg-faint">
+                  {t.analytics.noDataYet}
+                </div>
+              ) : (
+                <ul className="space-y-1.5">
+                  {matchedData?.topAssets.map((asset, i) => {
+                    const barWidth = maxAssetViews > 0 ? Math.max(4, Math.round((asset.views / maxAssetViews) * 100)) : 0;
+                    return (
+                      <li key={asset.assetId}>
+                        <Link
+                          to={`/videos/${asset.assetId}`}
+                          className="group block rounded-md px-2 py-1.5 transition-colors hover:bg-surface-raised"
+                          title={`${formatViewers(asset.uniqueViewers)} · ${fmt.watchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
+                        >
+                          <div className="flex items-center gap-2.5 text-xs">
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-surface-raised text-[10px] font-bold text-fg-subtle tabular-nums group-hover:bg-surface-hover">
+                              {i + 1}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-fg">
+                              {asset.title}
+                            </span>
+                            <span className="shrink-0 text-fg-subtle tabular-nums">
+                              {formatViews(asset.views)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 ml-7.5 h-1 rounded-full bg-surface-raised overflow-hidden">
+                            <div
+                              className="h-full rounded-full"
+                              style={{ width: `${barWidth}%`, backgroundColor: 'var(--hv-accent-text)' }}
+                            />
+                          </div>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </AnalyticsPanel>
+
+            {/* Top referrers */}
+            <AnalyticsPanel
+              title={t.analytics.topReferrers}
+              loading={view.loading}
+              skeleton={<ListSkeleton rows={5} />}
+              error={isError || !matchedData}
+              onRetry={() => refetch()}
+            >
+              {topReferrers.length === 0 ? (
+                <div className="flex h-40 items-center justify-center text-sm text-fg-faint">
+                  {t.analytics.noDataYet}
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {topReferrers.map((r) => {
+                    const sharePct = referrerSharePercent(r.views, totalSummaryViews);
+                    const displayName = r.referrer === '(direct)' ? t.analytics.direct : r.referrer;
+                    return (
+                      <li key={r.referrer} className="text-xs">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="min-w-0 flex-1 truncate text-fg-secondary" title={displayName}>
+                            {displayName}
+                          </span>
+                          <span className="shrink-0 text-fg-subtle tabular-nums">
+                            {formatViews(r.views)} · {sharePct}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-surface-raised overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${Math.max(2, sharePct)}%`, backgroundColor: 'var(--hv-accent-text)' }}
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </AnalyticsPanel>
+
+            {/* Peak hours (local time zone, DST-accurate when dated UTC buckets are present) */}
+            <AnalyticsPanel
+              title={t.analytics.peakHours}
+              meta={<PeakHoursMeta peak={peak} timeZoneLabel={peakTzLabel} />}
+              loading={view.loading}
+              error={isError || !matchedData}
+              onRetry={() => refetch()}
+            >
+              {matchedData && (
+                <PeakHoursChart
+                  data={matchedData.peakHours}
+                  datedBuckets={local?.datedBuckets}
+                  timeZone="local"
+                  buckets={peak?.buckets}
+                  timeZoneLabel={peakTzLabel}
+                />
+              )}
+            </AnalyticsPanel>
 
             {/* Devices */}
-            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl">
-              <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.devices}</h3>
-              <DevicesChart data={data.devices} />
-            </div>
+            <AnalyticsPanel
+              title={t.analytics.devices}
+              loading={view.loading}
+              skeleton={<ListSkeleton rows={3} />}
+              error={isError || !matchedData}
+              onRetry={() => refetch()}
+            >
+              {matchedData && <DevicesChart data={matchedData.devices} />}
+            </AnalyticsPanel>
           </div>
-        </>
+        </div>
       )}
-    </>
+    </div>
   );
 }

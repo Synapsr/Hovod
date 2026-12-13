@@ -3,25 +3,27 @@ import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import { DrizzleQueryError, and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
+import { DrizzleQueryError, and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObjectCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, comments, reactions, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, AI_JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
+import { assets, comments, reactions, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, AI_JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, sourceKeyAsset, stagingKeyAsset, type HovodDb, type SourceCommit } from '@hovod/db';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { db } from '../db.js';
-import { env } from '../env.js';
+import { env, isCloud } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
-import { findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey, localSourceName } from '../services/asset.js';
+import { findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey, getUploadStagingKey, localSourceName } from '../services/asset.js';
 import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
 import { sourceDownload } from '../services/source-download.js';
 import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { reverifyCredential } from '../middleware/auth.js';
 import { generateVttFromSegments } from '../services/vtt.js';
-import { getOrgEntitlement } from '../services/entitlements.js';
-import { assertCanStartEncoding } from '../services/usage.js';
+import { TextTrackLockError, etagVersion, recordTextTrackPaths, versionMatches, withTextTrackLock } from '../services/text-tracks.js';
+import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
+import { assertCanStartEncoding, assertStorageHeadroom } from '../services/usage.js';
 import { BODY_LIMITS, PayloadTooLargeError, assertContentLengthWithin, formatBytes, streamWithLimit, useRawBufferParser } from '../services/body-limit.js';
 import { inspectImage } from '../services/image-sniff.js';
 import { parseAssetListQuery } from '../services/asset-list.js';
@@ -52,6 +54,96 @@ const TEXT_TRACK_BODY_LIMIT = 10 * 1024 * 1024;
 const UPLOAD_URL_TTL_SEC = 15 * 60;
 const PROCESSING_GRACE_MS = 120_000;
 const uploadMarker = (assetId: string) => `hovod:upload-put:${assetId}`;
+
+/** Upload URLs and completions are only accepted while the asset still waits for its source. */
+function assertWaitingForSource(asset: { status: string }): void {
+  if (asset.status !== ASSET_STATUS.CREATED) throw new AppError(409, 'Asset already has a source');
+}
+
+/** Real size of a stored object (`null` when it is not there). */
+async function storedObjectSize(key: string): Promise<number | null> {
+  try {
+    const head = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
+    return head.ContentLength ?? 0;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteStoredObjects(keys: (string | null | undefined)[]): Promise<void> {
+  for (const key of new Set(keys.filter((k): k is string => !!k))) {
+    await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key })).catch(() => {});
+  }
+}
+
+/** Abort every unfinished multipart upload at exactly `key` (best effort: the worker's sweep reclaims the rest). */
+async function abortMultipartUploadsAt(key: string): Promise<void> {
+  try {
+    // An exact-key prefix (the only kind MinIO honours)
+    const page = await s3Client.send(new ListMultipartUploadsCommand({ Bucket: env.S3_BUCKET, Prefix: key }));
+    for (const upload of page.Uploads ?? []) {
+      if (upload.Key !== key || !upload.UploadId) continue;
+      await s3Client.send(new AbortMultipartUploadCommand({ Bucket: env.S3_BUCKET, Key: key, UploadId: upload.UploadId })).catch(() => {});
+    }
+  } catch { /* left to the sweep */ }
+}
+
+/**
+ * Drop what an upload attempt the asset no longer records left behind: its
+ * staging object, or its unfinished multipart upload (never a stored source:
+ * only uploads in progress are aborted under `sources/`). Best effort.
+ */
+async function discardUploadAttempt(assetId: string, key: string | null): Promise<void> {
+  if (stagingKeyAsset(key) === assetId) await deleteStoredObjects([key]);
+  else if (key && sourceKeyAsset(key) === assetId) await abortMultipartUploadsAt(key);
+}
+
+/**
+ * Record `next` as the asset's upload attempt, only while the asset is still
+ * `created` and still records `previous` (compare-and-set: of two attempts
+ * started together, one wins and the other knows it lost).
+ */
+async function recordUploadAttempt(connection: MySql2Database, assetId: string, previous: string | null, next: string): Promise<boolean> {
+  const [updated] = await connection.update(assets).set({ sourceKey: next })
+    .where(and(
+      eq(assets.id, assetId),
+      eq(assets.status, ASSET_STATUS.CREATED),
+      previous === null ? isNull(assets.sourceKey) : eq(assets.sourceKey, previous),
+    ));
+  return updated.affectedRows > 0;
+}
+
+const CONCURRENT_UPLOAD = 'Another upload of this asset started at the same time — retry';
+
+/**
+ * Commit an uploaded source: the asset must still be `created`, its measured
+ * size must fit the org's storage (cloud mode), and both are checked, counted and the asset
+ * moved to `uploaded` in one locked transaction ({@link commitUploadedSource}),
+ * so a replay or a concurrent completion never changes what was recorded.
+ * When the commit is refused, `discard` removes this attempt's objects (never
+ * the source another attempt committed) and the 409 / 402 is thrown.
+ * `executor` is the pool, or the connection the asset lock already holds.
+ */
+async function commitSourceOrDiscard(
+  executor: HovodDb,
+  asset: { id: string; orgId: string },
+  sourceKey: string,
+  bytes: number,
+  discard: () => Promise<unknown>,
+): Promise<void> {
+  const outcome = await commitUploadedSource(executor, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes, cloud: isCloud });
+  if (outcome.ok) return;
+  if (outcome.reason === 'state') {
+    if (outcome.sourceKey !== sourceKey) await discard().catch(() => {});
+    throw new AppError(409, 'Asset already has a source');
+  }
+  await discard().catch(() => {});
+  await executor.update(assets)
+    .set({ sourceKey: null, errorMessage: outcome.message.slice(0, 1024) })
+    .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)))
+    .catch(() => {});
+  throw new LimitError('storage_limit', outcome.message);
+}
 
 export async function assetRoutes(app: FastifyInstance) {
   /* Create asset */
@@ -164,46 +256,86 @@ export async function assetRoutes(app: FastifyInstance) {
     }
   });
 
-  /* Get upload URL */
+  /*
+   * Get upload URL — a staging object, promoted by upload-complete. One staging
+   * object per asset: every URL of the asset writes the same key, so what waits
+   * unconfirmed is at most one object. A multipart upload in progress is
+   * replaced (aborted).
+   */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/upload-url', async (request) => {
-    return withAssetWrite(request, async (asset, db) => {
-      const sourceKey = getSourceKey(asset.id);
+    // Every query under the asset lock runs on the connection it holds.
+    return withAssetWrite(request, async (locked, connection) => {
+      let asset = locked;
+      assertWaitingForSource(asset);
+      await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId, connection), connection);
+
+      let stagingKey = stagingKeyAsset(asset.sourceKey) === asset.id ? asset.sourceKey! : null;
+      if (!stagingKey) {
+        const fresh = getUploadStagingKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
+        if (await recordUploadAttempt(connection, asset.id, asset.sourceKey, fresh)) {
+          await discardUploadAttempt(asset.id, asset.sourceKey);
+          stagingKey = fresh;
+        } else {
+          // Lost to a concurrent attempt: reuse its staging object if it opened one.
+          asset = await findAssetOrFail(request.params.id, request.orgId, connection);
+          assertWaitingForSource(asset);
+          if (stagingKeyAsset(asset.sourceKey) !== asset.id) throw new AppError(409, CONCURRENT_UPLOAD);
+          stagingKey = asset.sourceKey!;
+        }
+      }
 
       const command = new PutObjectCommand({
         Bucket: env.S3_BUCKET,
-        Key: sourceKey,
+        Key: stagingKey,
         ContentType: 'video/mp4',
       });
-
       const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: UPLOAD_URL_TTL_SEC });
-      // A single signed PUT cannot be aborted or distinguished from multipart
-      // by sourceKey alone. Mark it until confirmation or signature expiry.
+      // A single signed PUT cannot be aborted: mark it until confirmation or
+      // signature expiry, so a deletion waits for it.
       const redis = await transcodeQueue.client;
       await redis.set(uploadMarker(asset.id), '1', 'EX', UPLOAD_URL_TTL_SEC);
-      const [result] = await db.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
-      if (!result.affectedRows) throw new NotFoundError('Asset not found');
 
-      return { data: { uploadUrl, sourceKey, method: 'PUT' } };
+      return { data: { uploadUrl, sourceKey: stagingKey, method: 'PUT' } };
     });
   });
 
-  /* Confirm S3 presigned upload completed — verifies file exists before marking uploaded */
+  /*
+   * Confirm a presigned upload: the staging object is copied to a fresh key no
+   * URL can write (the presigned URL stays usable until it expires), that copy
+   * is measured, and the asset is committed with its real size. Only once, while
+   * the asset is `created`: a replay answers 409 and changes nothing.
+   */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/upload-complete', async (request, reply) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
-    if (!asset.sourceKey) {
+    assertWaitingForSource(asset);
+    const stagingKey = asset.sourceKey;
+    if (!stagingKey || stagingKeyAsset(stagingKey) !== asset.id) {
       return reply.code(400).send({ error: 'No upload URL was generated for this asset' });
     }
 
-    // Verify the file actually exists on S3
+    const sourceKey = getSourceKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
     try {
-      await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.sourceKey }));
-    } catch {
+      await s3Client.send(new CopyObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: sourceKey,
+        CopySource: `${env.S3_BUCKET}/${encodeURI(stagingKey)}`,
+        ContentType: 'video/mp4',
+        MetadataDirective: 'REPLACE',
+      }));
+    } catch (err) {
+      request.log.warn({ err, assetId: asset.id }, 'upload promotion failed');
+      return reply.code(400).send({ error: 'File not found on storage — upload may have failed' });
+    }
+    const size = await storedObjectSize(sourceKey);
+    if (size === null) {
       return reply.code(400).send({ error: 'File not found on storage — upload may have failed' });
     }
 
-    await db.update(assets)
-      .set({ status: ASSET_STATUS.UPLOADED })
-      .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
+    // Refused: this attempt's copy and its staging object go (a concurrent
+    // completion that won copied the staging object before committing).
+    await commitSourceOrDiscard(db, asset, sourceKey, size, () => deleteStoredObjects([sourceKey, stagingKey]));
+    // The staging object is no longer needed (a replayed URL writes a new one, swept later).
+    await deleteStoredObjects([stagingKey]);
 
     const redis = await transcodeQueue.client;
     await redis.del(uploadMarker(asset.id));
@@ -230,9 +362,15 @@ export async function assetRoutes(app: FastifyInstance) {
   const abortBody = z.object({ uploadId: z.string().min(1).max(1024) });
 
   /* Start a multipart upload */
+  // Every multipart upload writes its own key: once completed, no part URL can
+  // touch that object any more, so it is the immutable source. One upload
+  // attempt per asset: a new one replaces (aborts) the multipart upload or
+  // drops the staging object the asset recorded before.
   app.post<{ Params: { id: string } }>('/v1/assets/:id/multipart/create', async (request) => {
-    return withAssetWrite(request, async (asset, db) => {
-      const sourceKey = getSourceKey(asset.id);
+    return withAssetWrite(request, async (asset, connection) => {
+      assertWaitingForSource(asset);
+      await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId, connection), connection);
+      const sourceKey = getSourceKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
 
       const created = await s3Client.send(new CreateMultipartUploadCommand({
         Bucket: env.S3_BUCKET,
@@ -241,7 +379,12 @@ export async function assetRoutes(app: FastifyInstance) {
       }));
       if (!created.UploadId) throw new AppError(502, 'Storage did not return an upload id');
 
-      await db.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
+      if (!(await recordUploadAttempt(connection, asset.id, asset.sourceKey, sourceKey))) {
+        await s3Client.send(new AbortMultipartUploadCommand({ Bucket: env.S3_BUCKET, Key: sourceKey, UploadId: created.UploadId })).catch(() => {});
+        assertWaitingForSource(await findAssetOrFail(request.params.id, request.orgId, connection));
+        throw new AppError(409, CONCURRENT_UPLOAD);
+      }
+      await discardUploadAttempt(asset.id, asset.sourceKey);
 
       return { data: { uploadId: created.UploadId, partSize: MULTIPART_PART_SIZE, key: sourceKey } };
     });
@@ -251,6 +394,7 @@ export async function assetRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: z.infer<typeof partUrlBody> }>('/v1/assets/:id/multipart/part-url', async (request) => {
     const body = partUrlBody.parse(request.body);
     const asset = await findAssetOrFail(request.params.id, request.orgId);
+    assertWaitingForSource(asset);
     const sourceKey = asset.sourceKey ?? getSourceKey(asset.id);
 
     const url = await getSignedUrl(s3PublicClient, new UploadPartCommand({
@@ -258,15 +402,16 @@ export async function assetRoutes(app: FastifyInstance) {
       Key: sourceKey,
       UploadId: body.uploadId,
       PartNumber: body.partNumber,
-    }), { expiresIn: 3600 });
+    }), { expiresIn: UPLOAD_URL_TTL_SEC });
 
     return { data: { url } };
   });
 
-  /* Finish the upload and mark the asset as uploaded */
+  /* Finish the upload and mark the asset as uploaded (once, while the asset is `created`) */
   app.post<{ Params: { id: string }; Body: z.infer<typeof completeBody> }>('/v1/assets/:id/multipart/complete', async (request, reply) => {
     const body = completeBody.parse(request.body);
-    return withAssetWrite(request, async (asset, db) => {
+    return withAssetWrite(request, async (asset, connection) => {
+      assertWaitingForSource(asset);
       const sourceKey = asset.sourceKey ?? getSourceKey(asset.id);
 
       const parts = [...body.parts].sort((a, b) => a.PartNumber - b.PartNumber);
@@ -283,16 +428,14 @@ export async function assetRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: 'Could not finish the upload — please retry' });
       }
 
-      // Verify the assembled object is really there before promoting the asset
-      try {
-        await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: sourceKey }));
-      } catch {
+      // Verify the assembled object is really there, and count its real size
+      const size = await storedObjectSize(sourceKey);
+      if (size === null) {
         return reply.code(400).send({ error: 'File not found on storage — upload may have failed' });
       }
 
-      await db.update(assets)
-        .set({ status: ASSET_STATUS.UPLOADED })
-        .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
+      // The held connection (a drizzle session without the relational schema, which the commit does not use).
+      await commitSourceOrDiscard(connection as unknown as HovodDb, asset, sourceKey, size, () => deleteStoredObjects([sourceKey]));
 
       return { data: { id: asset.id, status: ASSET_STATUS.UPLOADED } };
     });
@@ -330,7 +473,7 @@ export async function assetRoutes(app: FastifyInstance) {
       // The staging file is created under the same lock as DELETE, which then
       // sees the upload in progress; the connection is released before the
       // body is streamed.
-      const attemptId = nanoid(12);
+      const attemptId = nanoid(ID_LENGTH.UPLOAD_ATTEMPT);
       const { asset, sourceKey, filePath, stagingPath } = await withAssetWrite(request, async (asset) => {
         if (asset.status !== ASSET_STATUS.CREATED) throw new AppError(409, 'Asset already has a source');
         // The streamed body bypasses Fastify's own accounting: check the declared
@@ -376,29 +519,30 @@ export async function assetRoutes(app: FastifyInstance) {
         throw err;
       }
 
-      // Claim and publish in one transaction: the conditional update locks the row
-      // and records this attempt's file name, the file is moved into place, and
-      // only then is `uploaded` committed. Until that commit every other reader
+      // Size, storage, the claim and the file's publication are committed together,
+      // once ({@link commitUploadedSource}): under the org lock (storage) and the
+      // asset row lock, the asset must still be `created` and the real size must
+      // fit; this attempt's file name is recorded, the file is moved into place,
+      // and only then is `uploaded` committed. Until that commit every other reader
       // (a process request included) still sees `created`, a concurrent upload
-      // waits on the row lock and then finds the asset taken, and any failure
-      // rolls the claim back on the server side, even if this process dies.
+      // waits on the locks and then finds the asset taken, and any failure rolls
+      // the claim back on the server side, even if this process dies.
+      const { size } = await stat(stagingPath);
       let published = false;
-      let claimed = false;
+      let outcome: SourceCommit | null = null;
       try {
-        claimed = await db.transaction(async (tx) => {
-          const [result] = await tx.update(assets)
-            .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
-            .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
-          if (result.affectedRows === 0) return false;
-          await rename(stagingPath, filePath);
-          published = true;
-          return true;
+        outcome = await commitUploadedSource(db, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes: size, cloud: isCloud }, {
+          publish: async () => {
+            if (published) return; // already moved by an attempt retried after a deadlock
+            await rename(stagingPath, filePath);
+            published = true;
+          },
         });
       } catch (err) {
         // The file is in place but the commit failed or was not acknowledged:
         // keep it only if the database recorded this very attempt.
         if (published && await settleUnacknowledgedSource(asset.id, sourceKey, filePath, request.log)) {
-          claimed = true;
+          outcome = { ok: true };
         } else if (!isLockContention(err)) {
           throw err;
         }
@@ -408,7 +552,18 @@ export async function assetRoutes(app: FastifyInstance) {
         await removeStaging();
       }
 
-      if (!claimed) return reply.code(409).send({ error: 'Asset was modified concurrently' });
+      if (outcome?.ok !== true && published) await rm(filePath, { force: true }).catch(() => {});
+      if (!outcome || (!outcome.ok && outcome.reason === 'state')) {
+        return reply.code(409).send({ error: 'Asset was modified concurrently' });
+      }
+      if (!outcome.ok) {
+        await db.update(assets)
+          .set({ errorMessage: outcome.message.slice(0, 1024) })
+          .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)))
+          .catch(() => {});
+        throw new LimitError('storage_limit', outcome.message);
+      }
+
       return { data: { id: asset.id, sourceKey, status: ASSET_STATUS.UPLOADED } };
     });
   });
@@ -581,9 +736,17 @@ export async function assetRoutes(app: FastifyInstance) {
       }
 
       try {
-        await abortSourceUploads(s3Client, env.S3_BUCKET, getSourceKey(asset.id), (err) => {
-          request.log.warn({ err, assetId: asset.id }, 'Cannot list multipart uploads. Skipping unfinished parts.');
-        });
+        // An unfinished multipart upload holds parts that no listing shows, and
+        // the sweep only knows assets that still exist: abort it now (the key
+        // the asset records, whatever its status since an import can move the
+        // asset on while that upload is unfinished, and the legacy fixed key).
+        const multipartKeys = new Set([getSourceKey(asset.id)]);
+        if (sourceKeyAsset(asset.sourceKey) === asset.id) multipartKeys.add(asset.sourceKey!);
+        for (const key of multipartKeys) {
+          await abortSourceUploads(s3Client, env.S3_BUCKET, key, (err) => {
+            request.log.warn({ err, assetId: asset.id }, 'Cannot list multipart uploads. Skipping unfinished parts.');
+          });
+        }
         const removeObjects = async (prefix: string) => {
           const failures = await deleteObjects(s3Client, env.S3_BUCKET, [prefix]);
           if (failures.length) {
@@ -592,6 +755,8 @@ export async function assetRoutes(app: FastifyInstance) {
           }
         };
         await removeObjects(`${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/`);
+        // Presigned uploads still waiting for upload-complete
+        await removeObjects(`${S3_PATHS.UPLOADS_PREFIX}/${asset.id}/`);
         // Serialize the source listing with archive claims and confirmations. A PUT
         // finishing after the list must see the committed deletion and clean up.
         // Any failure rolls the row deletion back so DELETE can be retried.
@@ -730,6 +895,84 @@ export async function assetRoutes(app: FastifyInstance) {
     return { data: await sourceDownload(asset) };
   });
 
+  /* ─── Transcript and chapters, edited by hand ─────────────
+   * Reads go through the API (fresh, never a cached storage copy) and carry a
+   * `version` (the stored file's ETag). A save that sends the version it was
+   * edited from is refused with 409 `version_conflict` when the file changed
+   * since, so a stale editor can never overwrite newer edits.
+   */
+
+  const trackKey = (assetId: string, file: string) => `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/${file}`;
+
+  /** The stored file and its version, or null when it does not exist. */
+  const readTrack = async (key: string): Promise<{ body: string; version: string | null } | null> => {
+    try {
+      const res = await s3Client.send(new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
+      return { body: (await res.Body?.transformToString('utf-8')) ?? '', version: etagVersion(res.ETag) };
+    } catch (err) {
+      if (isMissingObject(err)) return null;
+      throw err;
+    }
+  };
+
+  const currentTrackVersion = async (key: string): Promise<string | null> => {
+    try {
+      const res = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
+      return etagVersion(res.ETag);
+    } catch (err) {
+      if (isMissingObject(err)) return null;
+      throw err;
+    }
+  };
+
+  const writeTrack = async (key: string, body: string, contentType: string): Promise<string | null> => {
+    const res = await s3Client.send(new PutObjectCommand({
+      Bucket: env.S3_BUCKET,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      // Edited files must be read back at once by the player and the editor.
+      CacheControl: 'no-cache',
+      ACL: 'public-read',
+    }));
+    return etagVersion(res.ETag);
+  };
+
+  /** Version check and write under one per-asset lock. */
+  const guardedWrite = async <T>(
+    connection: MySql2Database,
+    assetId: string,
+    key: string,
+    expected: string | null | undefined,
+    write: () => Promise<T>,
+  ): Promise<T> => {
+    try {
+      // On the connection the asset write holds: a second one from the pool may never come.
+      return await withTextTrackLock(connection, assetId, async () => {
+        if (!versionMatches(expected, await currentTrackVersion(key))) {
+          throw new AppError(409, 'This was changed since you opened it. Load the latest version and save again.', 'version_conflict');
+        }
+        return write();
+      });
+    } catch (err) {
+      if (err instanceof TextTrackLockError) throw new AppError(409, err.message, 'save_in_progress');
+      throw err;
+    }
+  };
+
+  /* Read the transcript (null when the video has none) */
+  app.get<{ Params: { id: string } }>('/v1/assets/:id/transcript', async (request) => {
+    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    const file = await readTrack(trackKey(asset.id, S3_PATHS.AI_TRANSCRIPT));
+    let transcript: unknown = null;
+    if (file) {
+      try { transcript = JSON.parse(file.body); } catch { transcript = null; }
+    }
+    return { data: { transcript, version: file?.version ?? null } };
+  });
+
+  const versionField = z.string().max(200).nullable().optional();
+
   const updateTranscriptBody = z.object({
     transcript: z.object({
       language: z.string(),
@@ -743,37 +986,44 @@ export async function assetRoutes(app: FastifyInstance) {
         words: z.array(z.object({ word: z.string(), start: z.number(), end: z.number() })).optional(),
       })),
     }),
+    /** Version the edit started from (from the GET); omit to skip the check. */
+    version: versionField,
   });
 
   /* Update transcript + regenerate subtitles */
   app.patch<{ Params: { id: string }; Body: z.infer<typeof updateTranscriptBody> }>('/v1/assets/:id/transcript', {
     bodyLimit: TEXT_TRACK_BODY_LIMIT,
   }, async (request) => {
-    const { transcript } = updateTranscriptBody.parse(request.body);
-    return withAssetWrite(request, async (asset) => {
-      const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
+    const { transcript, version } = updateTranscriptBody.parse(request.body);
+    return withAssetWrite(request, async (asset, connection) => {
+      const transcriptKey = trackKey(asset.id, S3_PATHS.AI_TRANSCRIPT);
+      const subtitlesKey = trackKey(asset.id, S3_PATHS.AI_SUBTITLES);
 
-      // Upload updated transcript.json
-      await s3Client.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: `${prefix}/${S3_PATHS.AI_TRANSCRIPT}`,
-        Body: JSON.stringify(transcript, null, 2),
-        ContentType: 'application/json',
-        ACL: 'public-read',
-      }));
+      const nextVersion = await guardedWrite(connection, asset.id, transcriptKey, version, async () => {
+        const written = await writeTrack(transcriptKey, JSON.stringify(transcript, null, 2), 'application/json');
+        // Regenerate the subtitles the player reads (cue text sanitised).
+        await writeTrack(subtitlesKey, generateVttFromSegments(transcript.segments), 'text/vtt');
+        // Under the same lock, so two first saves cannot both record a run.
+        await recordTextTrackPaths(connection, asset.id, { transcriptPath: transcriptKey, subtitlesPath: subtitlesKey });
+        return written;
+      });
 
-      // Regenerate and upload subtitles.vtt
-      const vtt = generateVttFromSegments(transcript.segments);
-      await s3Client.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: `${prefix}/${S3_PATHS.AI_SUBTITLES}`,
-        Body: vtt,
-        ContentType: 'text/vtt',
-        ACL: 'public-read',
-      }));
-
-      return { data: { id: asset.id, updated: ['transcript', 'subtitles'] } };
+      return { data: { id: asset.id, updated: ['transcript', 'subtitles'], version: nextVersion } };
     });
+  });
+
+  /* Read the chapters (an empty list when the video has none) */
+  app.get<{ Params: { id: string } }>('/v1/assets/:id/chapters', async (request) => {
+    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    const file = await readTrack(trackKey(asset.id, S3_PATHS.AI_CHAPTERS));
+    let chapters: unknown[] = [];
+    if (file) {
+      try {
+        const parsed = JSON.parse(file.body) as { chapters?: unknown };
+        if (Array.isArray(parsed?.chapters)) chapters = parsed.chapters;
+      } catch { /* unreadable file: treated as empty */ }
+    }
+    return { data: { chapters, version: file?.version ?? null } };
   });
 
   const updateChaptersBody = z.object({
@@ -782,27 +1032,36 @@ export async function assetRoutes(app: FastifyInstance) {
       startTime: z.number(),
       endTime: z.number(),
     })),
+    /** Version the edit started from (from the GET); omit to skip the check. */
+    version: versionField,
   });
 
   /* Update chapters */
   app.patch<{ Params: { id: string }; Body: z.infer<typeof updateChaptersBody> }>('/v1/assets/:id/chapters', {
     bodyLimit: TEXT_TRACK_BODY_LIMIT,
   }, async (request) => {
-    const { chapters } = updateChaptersBody.parse(request.body);
-    return withAssetWrite(request, async (asset) => {
-      const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
+    const { chapters, version } = updateChaptersBody.parse(request.body);
+    return withAssetWrite(request, async (asset, connection) => {
+      const chaptersKey = trackKey(asset.id, S3_PATHS.AI_CHAPTERS);
 
-      await s3Client.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: `${prefix}/${S3_PATHS.AI_CHAPTERS}`,
-        Body: JSON.stringify({ chapters }, null, 2),
-        ContentType: 'application/json',
-        ACL: 'public-read',
-      }));
+      const nextVersion = await guardedWrite(connection, asset.id, chaptersKey, version, async () => {
+        const written = await writeTrack(chaptersKey, JSON.stringify({ chapters }, null, 2), 'application/json');
+        // Recorded like an AI run's chapters, so the playback endpoint serves them
+        // (also for a video that never went through AI). Under the same lock, so
+        // two first saves cannot both record a run.
+        await recordTextTrackPaths(connection, asset.id, { chaptersPath: chaptersKey });
+        return written;
+      });
 
-      return { data: { id: asset.id, updated: ['chapters'] } };
+      return { data: { id: asset.id, updated: ['chapters'], version: nextVersion } };
     });
   });
+}
+
+/** A storage "no such key" answer (GetObject: NoSuchKey, HeadObject: NotFound / 404). */
+function isMissingObject(err: unknown): boolean {
+  const e = err as { name?: string; $metadata?: { httpStatusCode?: number } } | null;
+  return e?.name === 'NoSuchKey' || e?.name === 'NotFound' || e?.$metadata?.httpStatusCode === 404;
 }
 
 /* ─── Direct upload publication ──────────────────────────── */

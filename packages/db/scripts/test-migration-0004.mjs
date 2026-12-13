@@ -7,6 +7,7 @@
  *   HOVOD_TEST_DATABASE_URL=mysql://root:root@127.0.0.1:33307/mysql node packages/db/scripts/test-migration-0004.mjs
  * Skips (exit 0) when the variable is unset.
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -19,7 +20,7 @@ const { MIGRATIONS_DIR, runMigrations, listMigrationFiles } = await import(path.
 
 const ROOT_URL = process.env.HOVOD_TEST_DATABASE_URL;
 if (!ROOT_URL) {
-  console.log('HOVOD_TEST_DATABASE_URL not set — skipping 0004 docker checks');
+  reportSkipped('0004 docker checks', 'HOVOD_TEST_DATABASE_URL not set');
   process.exit(0);
 }
 

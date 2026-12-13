@@ -68,9 +68,10 @@ function ToastViewport({ toasts, onDismiss }: { toasts: ToastEntry[]; onDismiss:
   const { t } = useT();
   const polite = toasts.filter((x) => x.tone !== 'danger');
   const assertive = toasts.filter((x) => x.tone === 'danger');
-  // Two live regions that always exist, so screen readers pick up new entries.
+  // Two live regions that always exist, so screen readers pick up new entries. `--hv-bottom-bar`
+  // is the height of a bar pinned to the bottom (a save bar), so toasts never cover its buttons.
   return (
-    <section aria-label={t.ui.notifications} className="pointer-events-none fixed inset-x-4 bottom-4 z-[80] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5">
+    <section aria-label={t.ui.notifications} className="pointer-events-none fixed inset-x-4 bottom-[calc(1rem+var(--hv-bottom-bar,0px))] z-[80] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:bottom-[calc(1.25rem+var(--hv-bottom-bar,0px))]">
       <div role="status" aria-live="polite" className="flex flex-col items-end gap-2">
         {polite.map((x) => <ToastItem key={x.id} toast={x} onDismiss={onDismiss} />)}
       </div>

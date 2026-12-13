@@ -69,6 +69,15 @@ export function InlineEdit({ value, onSave, className = '', as: Tag = 'span' }: 
   return (
     <Tag
       onClick={() => setEditing(true)}
+      // Reachable and usable from the keyboard, not only with a pointer.
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setEditing(true);
+        }
+      }}
       className={`${className} group/edit cursor-pointer rounded-md px-1.5 -mx-1.5 transition-all hover:bg-surface-raised/60 text-fg`}
     >
       {value}
@@ -81,7 +90,8 @@ export function InlineEdit({ value, onSave, className = '', as: Tag = 'span' }: 
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
-        className="inline-block ml-2 opacity-0 group-hover/edit:opacity-60 transition-opacity align-middle text-fg-subtle"
+        aria-hidden="true"
+        className="inline-block ml-2 opacity-0 group-hover/edit:opacity-60 group-focus-visible/edit:opacity-60 transition-opacity align-middle text-fg-subtle"
       >
         <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
         <path d="m15 5 4 4" />

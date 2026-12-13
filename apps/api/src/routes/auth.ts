@@ -3,17 +3,17 @@ import type { FastifyInstance } from 'fastify';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { users, organizations, orgMembers, passwordResets, ID_LENGTH, ORG_ROLE, PLAN, TOKEN_TTL, type Plan } from '@hovod/db';
+import { users, organizations, orgMembers, passwordResets, ENTITLEMENT_MODE, ID_LENGTH, ORG_ROLE, PLAN, TOKEN_TTL, type Plan } from '@hovod/db';
 import { db } from '../db.js';
-import { env, isCloud, appUrl, emailEnabled } from '../env.js';
+import { env, isCloud, appUrl, emailEnabled, trialDays } from '../env.js';
 import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
 import { invalidateTokenVersion } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
-import { startCheckout } from '../services/billing.js';
+import { startCheckout, trialEligibleInDb } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
-import { appLocaleSchema, publicLocale, setUserLocale, updateMeBody } from '../services/user-locale.js';
+import { appLocaleSchema, publicLocale, updateMeBody, updateUserProfile } from '../services/user-locale.js';
 
 const signupBody = z.object({
   email: z.string().email().max(255),
@@ -27,7 +27,8 @@ const signupBody = z.object({
 });
 
 const loginBody = z.object({
-  email: z.string().email(),
+  // Legacy migrations create this local account. Signup still requires a public email format.
+  email: z.string().email().or(z.literal('admin@localhost')),
   password: z.string().min(1),
 });
 
@@ -109,6 +110,7 @@ export async function describeOrgForUser(orgId: string, role: string) {
     currentPeriodEnd: organizations.currentPeriodEnd,
     cancelAtPeriodEnd: organizations.cancelAtPeriodEnd,
     graceUntil: organizations.graceUntil,
+    ownerId: organizations.ownerId,
   }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
   if (!org) return null;
   const entitlement = await getOrgEntitlement(orgId);
@@ -124,7 +126,9 @@ export async function describeOrgForUser(orgId: string, role: string) {
       cancelAtPeriodEnd: !!org.cancelAtPeriodEnd,
       graceUntil: org.graceUntil,
       entitlement: entitlement.mode,
+      trial: entitlement.trial,
     },
+    ownerId: org.ownerId,
     entitlement,
   };
 }
@@ -195,14 +199,14 @@ export async function authRoutes(app: FastifyInstance) {
 
     // Cloud: customer + Checkout. The account exists already; a Stripe failure
     // leaves the org pending and the paywall lets the user retry the checkout.
-    const checkoutUrl = await startCheckout(
-      { id: orgId, name: orgName, stripeCustomerId: null },
+    const checkout = await startCheckout(
+      { id: orgId, name: orgName, stripeCustomerId: null, ownerId: userId },
       plan!,
       { email: body.email, name: body.name, userId },
     );
 
     reply.code(201);
-    return { data: { ...base, checkoutUrl } };
+    return { data: { ...base, checkoutUrl: checkout.url, trial: checkout.trial } };
   });
 
   /* ─── Log in ─────────────────────────────────────────────── */
@@ -277,12 +281,17 @@ export async function authRoutes(app: FastifyInstance) {
     const described = await describeOrgForUser(request.orgId!, membership.role);
     if (!described) throw new AppError(404, 'Organization not found');
 
-    const usage = await getUsageSummary(request.orgId!);
+    const usage = await getUsageSummary(request.orgId!, described.entitlement);
+
+    // Whether the paywall's checkout would start with the free trial. Database
+    // check only: Checkout still asks Stripe and may refuse a trial this allowed.
+    const trialAvailable = described.entitlement.mode === ENTITLEMENT_MODE.PENDING && trialDays > 0
+      && await trialEligibleInDb(request.orgId!, [described.ownerId, request.userId]);
 
     return {
       data: {
         user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale), emailVerified: !!user.emailVerifiedAt },
-        org: described.org,
+        org: { ...described.org, trialAvailable },
         cloud: isCloud,
         limits: described.entitlement.limits,
         usage,
@@ -290,15 +299,15 @@ export async function authRoutes(app: FastifyInstance) {
     };
   });
 
-  /* ─── Update the current user (interface language) ──────── */
+  /* ─── Update the current user (display name, interface language) ── */
   app.patch('/v1/auth/me', async (request) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
     const body = updateMeBody.parse(request.body ?? {});
 
-    const saved = await setUserLocale(db, request.userId, body.locale);
+    const saved = await updateUserProfile(db, request.userId, body);
     if (!saved.found) throw new AppError(404, 'User not found');
 
-    return { data: { user: { id: request.userId, locale: saved.locale } } };
+    return { data: { user: { id: request.userId, name: saved.name, locale: saved.locale } } };
   });
 
   /* ─── Change password ──────────────────────────────────── */
@@ -313,7 +322,8 @@ export async function authRoutes(app: FastifyInstance) {
 
     const [user] = await db.select().from(users).where(eq(users.id, request.userId)).limit(1);
     if (!user || !verifyPassword(body.currentPassword, user.passwordHash)) {
-      throw new AppError(401, 'Current password is incorrect');
+      // The code tells the dashboard this 401 is a wrong password, not an expired session.
+      throw new AppError(401, 'Current password is incorrect', 'invalid_password');
     }
 
     // Bumping token_version invalidates every token minted before this call —

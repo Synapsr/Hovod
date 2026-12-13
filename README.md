@@ -210,6 +210,8 @@ docker run -d --name hovod ... -v hovod-data:/data ... synapsr/hovod
 
 Database migrations are versioned SQL files applied automatically at API startup, serialised across replicas with a MySQL advisory lock. An existing install is detected and baselined without re-running anything.
 
+If an upgrade assigned your videos to the default organization, run `docker exec hovod hovod-cli reset-password admin@localhost`. Open the one-time link, set a password and sign in as `admin@localhost`. The upgrade disables the password printed by older versions.
+
 Details: [DOCKER.md → Backups](DOCKER.md#backups) and [→ Upgrading](DOCKER.md#upgrading). Coming from 0.x? Read the [CHANGELOG](CHANGELOG.md#upgrading-from-0x) first.
 
 ---

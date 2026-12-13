@@ -346,6 +346,12 @@ export interface HourPoint {
   views: number;
 }
 
+export interface DatedHourPoint {
+  /** UTC hour bucket `YYYY-MM-DDTHH:00:00Z`, allowing DST-accurate local grouping on the client. */
+  bucket: string;
+  views: number;
+}
+
 export interface AnalyticsSummary {
   /** Sessions that actually started playing (watched >= 1 s or reached >= 1 s). */
   views: number;
@@ -379,16 +385,35 @@ export interface AssetAnalyticsResult {
   /** 10 deciles: % of views whose max position reached 10 %, 20 %, … 100 % of the duration. */
   retentionCurve: number[];
   peakHours: HourPoint[];
+  /** Nonempty dated UTC hourly buckets (`YYYY-MM-DDTHH:00:00Z`) for DST-accurate local-time grouping. */
+  peakHourBuckets: DatedHourPoint[];
   devices: Record<string, number>;
   /** Views per last known rendition height, e.g. `{ "720": 12 }`. */
   qualityDistribution: Record<string, number>;
   topReferrers: Array<{ referrer: string; views: number }>;
 }
 
+export interface AnalyticsDeltas {
+  /** Relative change (%) vs the previous period of equal length (null without a prior baseline). */
+  views: number | null;
+  uniqueViewers: number | null;
+  watchTimeSec: number | null;
+  /** Percentage-point change vs the previous period (null when either period has no views). */
+  avgWatchPercent: number | null;
+  completionRate: number | null;
+  /** Score-point change vs the previous period (null when either period has no views). */
+  engagementScore: number | null;
+  bufferRatio: number | null;
+  /** Relative change (%) vs the previous period (null when prior errors were 0). */
+  errorCount: number | null;
+}
+
 export interface OverviewAnalyticsResult {
   period: AnalyticsPeriod;
   granularity: 'hour' | 'day';
   summary: AnalyticsSummary & { totalAssets: number };
+  /** Period-over-period deltas against the immediately preceding window of equal length (`null` for `all`). */
+  deltas: AnalyticsDeltas | null;
   timeSeries: TimeSeriesPoint[];
   topAssets: Array<{
     assetId: string;
@@ -400,7 +425,10 @@ export interface OverviewAnalyticsResult {
     completionRate: number;
     engagementScore: number;
   }>;
+  topReferrers: Array<{ referrer: string; views: number }>;
   peakHours: HourPoint[];
+  /** Nonempty dated UTC hourly buckets (`YYYY-MM-DDTHH:00:00Z`) for DST-accurate local-time grouping. */
+  peakHourBuckets: DatedHourPoint[];
   devices: Record<string, number>;
 }
 
@@ -419,6 +447,40 @@ function scopeFor(kind: 'asset' | 'org', id: string, period: AnalyticsPeriod, no
   const where = `${col} = ?${start ? ' AND s.started_at >= ?' : ''}`;
   const params: unknown[] = start ? [id, start] : [id];
   return { where, params };
+}
+
+/** Previous period of equal length `[start - days, start)`, or `null` for `all`. */
+function previousScopeFor(kind: 'asset' | 'org', id: string, period: AnalyticsPeriod, now: Date): Scope | null {
+  const days = periodToDays(period);
+  if (!days) return null;
+  const end = new Date(now.getTime() - days * 86_400_000);
+  const start = new Date(end.getTime() - days * 86_400_000);
+  const col = kind === 'asset' ? 's.asset_id' : 's.org_id';
+  return {
+    where: `${col} = ? AND s.started_at >= ? AND s.started_at < ?`,
+    params: [id, start, end],
+  };
+}
+
+const round1 = (v: number): number => Math.round(v * 10) / 10;
+
+function pctDelta(current: number, previous: number): number | null {
+  if (previous <= 0) return null;
+  return round1(((current - previous) / previous) * 100);
+}
+
+export function computeDeltas(current: AnalyticsSummary, previous: AnalyticsSummary): AnalyticsDeltas {
+  const hasRates = current.views > 0 && previous.views > 0;
+  return {
+    views: pctDelta(current.views, previous.views),
+    uniqueViewers: pctDelta(current.uniqueViewers, previous.uniqueViewers),
+    watchTimeSec: pctDelta(current.watchTimeSec, previous.watchTimeSec),
+    avgWatchPercent: hasRates ? round1(current.avgWatchPercent - previous.avgWatchPercent) : null,
+    completionRate: hasRates ? round1(current.completionRate - previous.completionRate) : null,
+    engagementScore: hasRates ? current.engagementScore - previous.engagementScore : null,
+    bufferRatio: hasRates ? round1(current.bufferRatio - previous.bufferRatio) : null,
+    errorCount: pctDelta(current.errorCount, previous.errorCount),
+  };
 }
 
 async function rows(pool: Pool, sqlStr: string, params: unknown[]): Promise<RowDataPacket[]> {
@@ -479,17 +541,32 @@ async function loadSummary(pool: Pool, scope: Scope): Promise<AnalyticsSummary> 
   };
 }
 
-async function loadPeakHours(pool: Pool, scope: Scope): Promise<HourPoint[]> {
+async function loadPeakHours(
+  pool: Pool,
+  scope: Scope,
+): Promise<{ peakHours: HourPoint[]; peakHourBuckets: DatedHourPoint[] }> {
   const r = await rows(
     pool,
-    `SELECT HOUR(s.started_at) AS hour, COUNT(*) AS views
+    `SELECT DATE_FORMAT(s.started_at, '%Y-%m-%dT%H:00:00Z') AS bucket, COUNT(*) AS views
      FROM playback_sessions s
      WHERE ${scope.where} AND ${VIEW_COND}
-     GROUP BY HOUR(s.started_at)`,
+     GROUP BY DATE_FORMAT(s.started_at, '%Y-%m-%dT%H:00:00Z')
+     ORDER BY bucket`,
     scope.params,
   );
-  const byHour = new Map(r.map((x) => [n(x.hour), n(x.views)]));
-  return Array.from({ length: 24 }, (_, hour) => ({ hour, views: byHour.get(hour) ?? 0 }));
+  const byHour = new Map<number, number>();
+  const peakHourBuckets: DatedHourPoint[] = [];
+  for (const x of r) {
+    const bucket = String(x.bucket);
+    const views = n(x.views);
+    const hour = Number(bucket.slice(11, 13));
+    if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
+      byHour.set(hour, (byHour.get(hour) ?? 0) + views);
+    }
+    peakHourBuckets.push({ bucket, views });
+  }
+  const peakHours = Array.from({ length: 24 }, (_, hour) => ({ hour, views: byHour.get(hour) ?? 0 }));
+  return { peakHours, peakHourBuckets };
 }
 
 function peakHourOf(points: HourPoint[]): number | null {
@@ -574,17 +651,29 @@ function bucketKey(d: Date, granularity: 'hour' | 'day'): string {
   return granularity === 'hour' ? `${iso.slice(0, 13)}:00:00Z` : iso.slice(0, 10);
 }
 
-/** Every bucket between `from` and `now` (inclusive), oldest first. */
-function fillBuckets(from: Date, now: Date, granularity: 'hour' | 'day'): string[] {
+const MAX_DENSE_HOUR_BUCKETS = 24 * 31;
+const MAX_DENSE_DAY_BUCKETS = 366 * 3;
+
+/**
+ * Every UTC bucket between `from` and `end` (inclusive), oldest first.
+ * Returns `null` when the span exceeds the dense zero-fill cap so the caller
+ * emits sparse nonempty buckets instead of silently truncating recent history.
+ */
+function fillBuckets(from: Date, end: Date, granularity: 'hour' | 'day'): string[] | null {
   const step = granularity === 'hour' ? 3_600_000 : 86_400_000;
-  const keys: string[] = [];
   const first = granularity === 'hour'
     ? Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), from.getUTCHours())
     : Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
-  const last = now.getTime();
-  // Cap at ~3 years of days / a month of hours so a pathological window cannot explode.
-  const max = granularity === 'hour' ? 24 * 31 : 366 * 3;
-  for (let t = first, i = 0; t <= last && i < max; t += step, i++) {
+  const last = granularity === 'hour'
+    ? Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate(), end.getUTCHours())
+    : Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+  if (last < first) return [];
+  const count = Math.floor((last - first) / step) + 1;
+  const max = granularity === 'hour' ? MAX_DENSE_HOUR_BUCKETS : MAX_DENSE_DAY_BUCKETS;
+  if (count > max) return null;
+
+  const keys: string[] = [];
+  for (let t = first; t <= last; t += step) {
     keys.push(bucketKey(new Date(t), granularity));
   }
   return keys;
@@ -595,8 +684,8 @@ async function loadTimeSeries(
   scope: Scope,
   period: AnalyticsPeriod,
   now: Date,
+  granularity: 'hour' | 'day' = granularityFor(period),
 ): Promise<{ granularity: 'hour' | 'day'; points: TimeSeriesPoint[] }> {
-  const granularity = granularityFor(period);
   const fmt = granularity === 'hour' ? '%Y-%m-%dT%H:00:00Z' : '%Y-%m-%d';
   const r = await rows(
     pool,
@@ -604,7 +693,8 @@ async function loadTimeSeries(
        COUNT(*) AS views,
        COUNT(DISTINCT COALESCE(s.viewer_id, s.id)) AS unique_viewers,
        COALESCE(SUM(s.watched_sec), 0) AS watch_time_sec,
-       MIN(s.started_at) AS first_seen
+       MIN(s.started_at) AS first_seen,
+       MAX(s.started_at) AS last_seen
      FROM playback_sessions s
      WHERE ${scope.where} AND ${VIEW_COND}
      GROUP BY DATE_FORMAT(s.started_at, '${fmt}')
@@ -614,6 +704,7 @@ async function loadTimeSeries(
 
   const byBucket = new Map<string, TimeSeriesPoint>();
   let earliest: Date | null = null;
+  let latest: Date | null = null;
   for (const x of r) {
     byBucket.set(String(x.bucket), {
       date: String(x.bucket),
@@ -621,14 +712,23 @@ async function loadTimeSeries(
       uniqueViewers: n(x.unique_viewers),
       watchTimeSec: n(x.watch_time_sec),
     });
-    const seen = x.first_seen instanceof Date ? x.first_seen : new Date(String(x.first_seen));
-    if (!Number.isNaN(seen.getTime()) && (!earliest || seen < earliest)) earliest = seen;
+    const firstSeen = x.first_seen instanceof Date ? x.first_seen : new Date(String(x.first_seen));
+    if (!Number.isNaN(firstSeen.getTime()) && (!earliest || firstSeen < earliest)) earliest = firstSeen;
+    const lastSeen = x.last_seen instanceof Date ? x.last_seen : new Date(String(x.last_seen));
+    if (!Number.isNaN(lastSeen.getTime()) && (!latest || lastSeen > latest)) latest = lastSeen;
   }
 
   const from = periodStart(period, now) ?? earliest;
   if (!from) return { granularity, points: [] };
 
-  const points = fillBuckets(from, now, granularity).map(
+  const end = latest && latest > now ? latest : now;
+  const filled = fillBuckets(from, end, granularity);
+  if (filled === null) {
+    // Long range (> ~3 years of days): return every nonempty UTC bucket so history is never truncated.
+    return { granularity, points: Array.from(byBucket.values()) };
+  }
+
+  const points = filled.map(
     (date) => byBucket.get(date) ?? { date, views: 0, uniqueViewers: 0, watchTimeSec: 0 },
   );
   return { granularity, points };
@@ -663,7 +763,7 @@ export async function getAssetAnalytics(
 ): Promise<AssetAnalyticsResult> {
   const scope = scopeFor('asset', assetId, period, now);
 
-  const [summary, series, retentionCurve, peakHours, devices, qualityDistribution, topReferrers] =
+  const [summary, series, retentionCurve, peakData, devices, qualityDistribution, topReferrers] =
     await Promise.all([
       loadSummary(pool, scope),
       loadTimeSeries(pool, scope, period, now),
@@ -674,7 +774,7 @@ export async function getAssetAnalytics(
       loadTopReferrers(pool, scope),
     ]);
 
-  summary.peakHour = peakHourOf(peakHours);
+  summary.peakHour = peakHourOf(peakData.peakHours);
 
   return {
     period,
@@ -682,7 +782,8 @@ export async function getAssetAnalytics(
     summary,
     timeSeries: series.points,
     retentionCurve,
-    peakHours,
+    peakHours: peakData.peakHours,
+    peakHourBuckets: peakData.peakHourBuckets,
     devices,
     qualityDistribution,
     topReferrers,
@@ -723,16 +824,20 @@ export async function getOverviewAnalytics(
     [orgId, ASSET_STATUS.DELETED],
   );
 
-  const [summary, series, peakHours, devices, topRows, countRows] = await Promise.all([
+  const prevScope = previousScopeFor('org', orgId, period, now);
+
+  const [summary, prevSummary, series, peakData, devices, topReferrers, topRows, countRows] = await Promise.all([
     loadSummary(pool, scope),
+    prevScope ? loadSummary(pool, prevScope) : Promise.resolve(null),
     loadTimeSeries(pool, scope, period, now),
     loadPeakHours(pool, scope),
     loadDevices(pool, scope),
+    loadTopReferrers(pool, scope),
     topAssetsQuery,
     assetCountQuery,
   ]);
 
-  summary.peakHour = peakHourOf(peakHours);
+  summary.peakHour = peakHourOf(peakData.peakHours);
 
   const topAssets = topRows.map((x) => {
     const views = n(x.views);
@@ -754,9 +859,33 @@ export async function getOverviewAnalytics(
     period,
     granularity: series.granularity,
     summary: { ...summary, totalAssets: n(countRows[0]?.cnt) },
+    deltas: prevSummary ? computeDeltas(summary, prevSummary) : null,
     timeSeries: series.points,
     topAssets,
-    peakHours,
+    topReferrers,
+    peakHours: peakData.peakHours,
+    peakHourBuckets: peakData.peakHourBuckets,
     devices,
   };
+}
+
+/** Daily UTC time series for an organization over `period` (always daily buckets, even for `7d`). */
+export async function getOverviewDailySeries(
+  orgId: string,
+  period: AnalyticsPeriod,
+  pool: Pool = defaultPool,
+  now = new Date(),
+): Promise<TimeSeriesPoint[]> {
+  const scope = scopeFor('org', orgId, period, now);
+  const series = await loadTimeSeries(pool, scope, period, now, 'day');
+  return series.points;
+}
+
+/** Serialise a daily analytics series as RFC 4180 CSV (CRLF line endings, UTC dates). */
+export function formatDailySeriesCsv(points: TimeSeriesPoint[]): string {
+  const lines = ['date,views,unique_viewers,watch_time_sec'];
+  for (const p of points) {
+    lines.push(`${p.date},${p.views},${p.uniqueViewers},${p.watchTimeSec}`);
+  }
+  return `${lines.join('\r\n')}\r\n`;
 }

@@ -10,6 +10,7 @@
  * Skips (exit 0) when HOVOD_TEST_DATABASE_URL is unset. The database must have
  * the migrations applied.
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import assert from 'node:assert/strict';
 import { eq, sql } from 'drizzle-orm';
 import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
@@ -17,7 +18,7 @@ import { createDb, aiJobs, assets, organizations, users, AI_JOB_STATUS, AI_STEP_
 
 const DB_URL = process.env.HOVOD_TEST_DATABASE_URL;
 if (!DB_URL) {
-  console.log('HOVOD_TEST_DATABASE_URL not set — skipping AI failure tests');
+  reportSkipped('AI failure tests', 'HOVOD_TEST_DATABASE_URL not set');
   process.exit(0);
 }
 

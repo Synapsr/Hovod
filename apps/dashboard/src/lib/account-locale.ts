@@ -39,7 +39,11 @@ export function useLanguageChoice() {
       });
     },
     // The language still applies in this browser; the account keeps its previous one.
-    onSaveFailed: (error) => console.warn('[i18n] Could not save the language on the account', error),
+    onSaveFailed: (error) => {
+      console.warn('[i18n] Could not save the language on the account', error);
+      const messages = current.current;
+      toast({ tone: 'danger', title: messages.language.saveFailed, description: messages.language.saveFailedDesc });
+    },
   }, account), [setLocale, toast]);
 }
 

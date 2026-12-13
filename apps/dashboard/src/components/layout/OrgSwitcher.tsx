@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Organization, PlanId } from '../../lib/types.js';
 import { api } from '../../lib/api.js';
 import { getCurrentOrgId, setToken } from '../../lib/auth.js';
+import { confirmLeave, leavePage } from '../../lib/leave-guard.js';
 import { useSettings } from '../../lib/settings-context.js';
 import { useServerConfig } from '../../lib/server-config.js';
 import { formatPlanPrice, resolvePlans } from '../../lib/plans.js';
@@ -115,7 +116,7 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
         body: JSON.stringify({ orgId }),
       });
       setToken(token);
-      window.location.href = '/videos';
+      leavePage('/videos');
     } catch (err) {
       setSwitching(false);
       toast({ tone: 'danger', title: err instanceof Error && err.message ? err.message : t.common.somethingWentWrong });
@@ -169,7 +170,8 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
               <MenuRadioItem
                 key={org.id}
                 checked={org.id === currentOrgId}
-                onSelect={() => { void handleSwitch(org.id); }}
+                // Unsaved edits on the page are confirmed before the new session is stored.
+                onSelect={() => { if (org.id !== currentOrgId) confirmLeave(() => { void handleSwitch(org.id); }); }}
                 icon={<OrgTile name={org.name} small />}
                 hint={cloud ? <PlanChip plan={org.plan} /> : undefined}
                 className="[&>span:first-child]:w-6"
@@ -215,7 +217,7 @@ function CreateOrgModal({ onClose }: { onClose: () => void }) {
       setToken(token);
       // In cloud mode the org exists but is unpaid: dropping the user on /videos
       // would show them a paywall instead of the checkout they just asked for.
-      window.location.href = checkoutUrl ?? '/videos';
+      leavePage(checkoutUrl ?? '/videos');
     } catch (err) {
       setError(err instanceof Error ? err.message : t.orgs.failedCreateOrg);
       setPending(false);
@@ -224,7 +226,8 @@ function CreateOrgModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal title={t.orgs.createOrg} onClose={onClose} dismissible={!pending} size="sm">
-      <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      {/* Unsaved edits on the page are confirmed before the new organization's session is stored. */}
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !pending) confirmLeave(() => { void submit(); }); }}>
         <ModalBody className="space-y-4">
           <Input
             label={t.orgs.orgName}

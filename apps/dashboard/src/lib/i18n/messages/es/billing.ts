@@ -48,6 +48,18 @@ const billing: Messages<'billing'> = {
   notAvailable: 'La facturación no está disponible en esta instalación.',
   backToDashboard: 'Volver al panel',
   selfHostDocs: 'Documentación de autoalojamiento',
+  trialEndsOn: 'La prueba gratuita termina el {date}; después empieza tu plan',
+  trialUsage: 'Las cuotas de la prueba gratuita cuentan para toda la prueba. Las de tu plan se aplican en cuanto empieza.',
+  trialLeft: 'Prueba gratuita · quedan {n} días',
+  trialLeftOne: 'Prueba gratuita · queda 1 día',
+  trialLeftToday: 'Prueba gratuita · termina hoy',
+  trialLeftTitle: 'Tu prueba gratuita termina el {date}. Hasta entonces se aplican cuotas reducidas.',
+  endTrialNow: 'Empezar mi suscripción ahora',
+  failedEndTrial: 'No se pudo iniciar la suscripción. Inténtalo de nuevo.',
+  endTrialConfirm: 'El plan {plan} de {org} empieza ahora: se cobra hoy la tarjeta registrada y se eliminan los límites de la prueba.',
+  endTrialConfirmButton: 'Cobrar y empezar ahora',
+  endTrialPaymentPending: 'El primer pago no se completó. Abre la facturación para actualizar la tarjeta o confirmar el pago.',
+  trialUnavailable: 'La prueba gratuita ya no está disponible para esta cuenta. Elige de nuevo un plan para continuar con una suscripción de pago.',
 };
 
 export default billing;
