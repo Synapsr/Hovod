@@ -41,11 +41,11 @@ Exit **0** means at least one video was saved or reused with no failures, or a d
 - URL imports have no archived original. The script saves the highest-bitrate rendition as `download.mp4` automatically, falling back to the HLS ladder when that MP4 is unavailable. The manifest marks the asset `original: false`. The external source URL is never fetched. If processing has not produced any playable copy, retry after processing.
 - `--mp4` saves `download.mp4` at the highest available bitrate. `--hls` saves the master playlist, variants and MPEG-TS segments under `hls/` for encoded assets. Ensure the instance’s public media URL and signed storage URLs are reachable from your machine.
 
-The library export excludes generated posters and storyboard sprites and VTTs, per-session analytics (including device, country, referrer, quality and buffering), comment emails and reaction session IDs. It also excludes organization branding, name, slug, webhook configuration, members and roles, invitations, API key metadata, credentials, billing and server configuration. For full self-hosted disaster recovery use the [Docker guide](../DOCKER.md).
+The library export excludes generated posters and storyboard sprites and VTTs, per-session analytics (including device, country, referrer, quality and buffering), comment emails and reaction session IDs. It also excludes organization branding, name, slug, webhook configuration, members and roles, invitations, API key metadata, credentials, billing and server configuration. For full self-hosted disaster recovery use the [backup and restore guide](backups.md).
 
 ## Import a video into another Hovod
 
-Make the exported original (or the derived `download.mp4` for a URL import) accessible to the destination worker at a temporary HTTPS URL. Keep it valid through processing. The [URL import restrictions](api-reference.md#4-import-from-a-url) exclude private addresses and embedded credentials. For private transfers use [direct upload](api-reference.md#3-direct-upload-through-the-api) instead.
+Make the exported original (or the derived `download.mp4` for a URL import) accessible to the destination worker at a temporary HTTPS URL. Keep it valid through processing. The [URL import restrictions](uploads.md#4-import-from-a-url) exclude private addresses and embedded credentials. For private transfers use [direct upload](uploads.md#3-direct-upload-through-the-api) instead.
 
 With `jq`, a **write** key for the destination in `DEST_KEY`, and the temporary URL exported as `SOURCE_URL`, run the following for each asset. Set `ASSET` to its export directory.
 

@@ -37,7 +37,7 @@ Honest accounting — these are real trade-offs, not fine print:
 |---|---|
 | **Quotas** | Each plan has monthly encoding minutes, monthly AI minutes, a storage ceiling, an API-key count and a member count. Self-host has none of these: the only limits are your CPU and your disk |
 | **A bill** | A subscription per organization, and a lapsed subscription puts the organization in read-only mode (videos keep playing, nothing new can be uploaded) |
-| **Your data on our servers** | Videos, metadata and analytics live in our EU infrastructure rather than yours. If that is not acceptable, self-host — and see the [100 % local & sovereign setup](../README.md#100-local--sovereign-setup) for a stack that makes zero outbound calls |
+| **Your data on our servers** | Videos, metadata and analytics live in our EU infrastructure rather than yours. If that is not acceptable, self-host — and see the [local setup](ai.md#local-setup) for local transcription and chapters |
 | **Our operational choices** | Storage region, retention policy, upgrade cadence and the encoding ladder are ours to set |
 
 ## Which one should you pick?
@@ -54,7 +54,7 @@ Honest accounting — these are real trade-offs, not fine print:
 
 ## See also
 
-- [README → Quick start](../README.md#quick-start) — self-host in one `docker run`
-- [docs/deployment.md](deployment.md) and [DOCKER.md](../DOCKER.md) — every deployment mode
+- [Quickstart](quickstart.md) — self-host in one `docker run`
+- [Deployment modes](deployment.md) — every deployment mode
 - [docs/cloud.md](cloud.md) — the operator guide for paid mode
 - [docs/configuration.md](configuration.md) — every environment variable

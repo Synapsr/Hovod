@@ -8,7 +8,7 @@
  *   - routes that appear in no documentation file  (undocumented)
  *   - paths documented that no route serves        (stale)
  *
- * Docs scanned: docs/api-reference.md, README.md.
+ * Docs scanned: docs/api-reference.md, docs/uploads.md, README.md.
  *
  * Usage: node scripts/check-endpoint-docs.mjs
  * Exit code 1 when a route is undocumented or a documented path does not exist.
@@ -65,7 +65,7 @@ for (const src of sources) {
   for (const [, method, name] of src.matchAll(CONST_ROUTE_RE)) addRoute(method, constants.get(name));
 }
 
-const docFiles = ['docs/api-reference.md', 'README.md'];
+const docFiles = ['docs/api-reference.md', 'docs/uploads.md', 'README.md'];
 const docs = docFiles.map((f) => readFileSync(path.join(root, f), 'utf8'));
 
 /**

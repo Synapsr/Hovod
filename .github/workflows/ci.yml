@@ -81,6 +81,7 @@ jobs:
           node apps/dashboard/scripts/check-embed-bundle.mjs
           node scripts/check-endpoint-docs.mjs
           node scripts/check-env-docs.mjs
+          node scripts/check-doc-links.mjs
 
       # Translation coverage per locale, for information: missing keys fall back to English.
       - name: Translation report

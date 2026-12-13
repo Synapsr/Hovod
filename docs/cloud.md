@@ -253,22 +253,21 @@ Quota emails (80 % / 100 % of a plan limit) are **not** implemented yet — cust
 
 Streaming is unmetered on Hovod Cloud because R2 charges nothing for egress. The setup:
 
-1. **Bucket** — create `hovod-cloud` in R2 with **jurisdiction EU** (it cannot be changed later). Note the account id: the S3 endpoint is `https://<account-id>.r2.cloudflarestorage.com`.
+1. **Bucket** — create `hovod-cloud` in R2 with **jurisdiction EU** (it cannot be changed later). Set `S3_ENDPOINT` to the S3 API endpoint shown for that jurisdiction.
 2. **Credentials** — an R2 API token scoped to that bucket, Object Read & Write → `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`. `S3_REGION=auto`, `S3_FORCE_PATH_STYLE=true`.
-3. **`S3_PUBLIC_ACL=false`** — **mandatory**. R2 has no per-object ACLs, so the worker's `ACL: public-read` would fail every upload. Public read is granted at the bucket level instead (step 4).
-4. **Custom domain** — attach `cdn.hovod.dev` to the bucket (R2 → Settings → Public access → Custom domain). That makes the bucket publicly readable through Cloudflare only, and gives you cache control. Set `S3_PUBLIC_BASE_URL=https://cdn.hovod.dev`.
+3. **`S3_PUBLIC_ACL=false`** — **mandatory**. R2 has no per-object ACLs, so the worker's `ACL: public-read` would fail every upload. See [R2 storage](storage/cloudflare-r2.md) for the API’s ACL limitations.
+4. **Custom domain** — serve only `playback/*` and `settings/*` publicly through the CDN. Keep the bucket private so originals and staged uploads cannot be fetched anonymously. Set `S3_PUBLIC_BASE_URL=https://cdn.hovod.dev`.
 5. **Cache rules** on `cdn.hovod.dev`:
 
    | Path | Edge TTL | Why |
    |------|----------|-----|
-   | `*/segment*.ts`, `*.m4s`, `*.jpg`, `*.webp` | 1 year, immutable | segments and sprites never change for a given asset |
+   | `*/segment*.ts`, `*.m4s`, `*.jpg`, `*.webp` | 1 year, immutable | long-lived media |
    | `*/master.m3u8`, `*/index.m3u8` | 60 s | short so a re-encode is picked up quickly |
    | `*/ai/*` | 5 min | transcripts and chapters are editable |
 
-   The worker already sets matching `Content-Type` and `Cache-Control` headers per extension; the rules are belt and braces.
-6. **CORS** on the bucket: allow `GET`, `HEAD` from your app origin and `*` for the embeddable player (segments are fetched by hls.js from arbitrary parent pages). Allow `PUT` from `APP_URL` only — that is the presigned upload path.
-7. **Lifecycle** — abort incomplete multipart uploads after 7 days, and expire objects under `uploads/` after 1 day (unconfirmed presigned uploads). The worker's hourly maintenance does both already; the rules are belt and braces.
-8. **Sovereign alternative**: Scaleway Object Storage `fr-par` works the same way (`S3_FORCE_PATH_STYLE=true`, a public bucket policy on `playback/`, `S3_PUBLIC_ACL=false`) but egress is billed — price your plans accordingly before choosing it.
+   The worker sets [cache headers per extension](../apps/worker/src/s3.ts). Purge cached media when reprocessing an existing asset.
+6. **CORS** on the bucket: allow `GET`, `HEAD` from your app origin and `*` for the embeddable player (segments are fetched by hls.js from arbitrary parent pages). Allow `PUT` from `APP_URL` and expose `ETag` for multipart uploads. If you manage CORS yourself, prevent the API from [replacing the bucket rules at startup](configuration.md#s3-storage).
+7. **Lifecycle** — abort incomplete multipart uploads after 7 days, and expire objects under `uploads/` after 1 day (unconfirmed presigned uploads). See [hourly upload cleanup](configuration.md#upload-cleanup) for the worker’s own retention windows.
 
 Uploads go browser → R2 directly (presigned single `PUT` or multipart), so `S3_PUBLIC_ENDPOINT` must be the endpoint the browser can reach; leave it unset when it equals `S3_ENDPOINT`.
 
