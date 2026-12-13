@@ -491,6 +491,17 @@ writeGrants({});
     assert.equal(res.error, null, JSON.stringify(res.error)); assert.equal(res.data.status, 'queued'); assert.ok(res.data.jobId);
     ok('create_video_upload → presigned PUT to storage → finish_video_upload → queued');
 
+    // A retry after the upload was confirmed but processing never started (`uploaded`)
+    // goes straight to processing instead of being refused by the upload confirmation.
+    res = await call(owner, 'create_video_upload', { title: 'Retry film' });
+    assert.equal(res.error, null, JSON.stringify(res.error));
+    const retryId = res.data.videoId;
+    assert.equal((await fetch(res.data.upload.url, { method: 'PUT', headers: res.data.upload.headers, body: randomBytes(4096) })).status, 200);
+    assert.equal((await api(port, 'POST', `/v1/assets/${retryId}/upload-complete`, undefined, ownerToken)).status, 200);
+    res = await call(owner, 'finish_video_upload', { videoId: retryId, captions: false, chapters: false });
+    assert.equal(res.error, null, JSON.stringify(res.error)); assert.equal(res.data.status, 'queued');
+    ok('finish_video_upload on an uploaded video (confirmed, never processed) → queued, no second confirmation');
+
     // The caption, chapter and moderation routes come with the video detail page work.
     const editorRoutes = (await api(port, 'GET', `/v1/assets/${videoId}/transcript`, undefined, ownerToken)).status === 200;
     res = await call(owner, 'get_video', { videoId });

@@ -322,7 +322,12 @@ const finishVideoUpload = defineTool({
           : 'To process it again, use process_video (a ready video needs the user\'s confirmation).',
       });
     }
-    await ctx.api('POST', path(asset.id, '/upload-complete'));
+    // A retry after the upload was confirmed but processing could not start
+    // (the video is `uploaded`) goes straight to processing: confirming again
+    // would be refused, since only a `created` video waits for its source.
+    if (asset.status === ASSET_STATUS.CREATED) {
+      await ctx.api('POST', path(asset.id, '/upload-complete'));
+    }
     const job = await startProcessing(ctx, asset.id, args);
     return {
       data: { videoId: args.videoId, status: job.status, jobId: job.jobId },
