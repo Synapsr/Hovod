@@ -338,10 +338,22 @@ export interface AssetAnalytics {
   topReferrers: Array<{ referrer: string; views: number }>;
 }
 
+export interface AnalyticsDeltas {
+  views: number | null;
+  uniqueViewers: number | null;
+  watchTimeSec: number | null;
+  avgWatchPercent: number | null;
+  completionRate: number | null;
+  engagementScore: number | null;
+  bufferRatio: number | null;
+  errorCount: number | null;
+}
+
 export interface OverviewAnalytics {
   period: AnalyticsPeriod;
   granularity: 'hour' | 'day';
   summary: AnalyticsSummary & { totalAssets: number };
+  deltas?: AnalyticsDeltas | null;
   timeSeries: AnalyticsTimeSeries[];
   topAssets: Array<{
     assetId: string;
@@ -353,6 +365,7 @@ export interface OverviewAnalytics {
     completionRate: number;
     engagementScore: number;
   }>;
+  topReferrers?: Array<{ referrer: string; views: number }>;
   peakHours: AnalyticsHourly[];
   devices: Record<string, number>;
 }

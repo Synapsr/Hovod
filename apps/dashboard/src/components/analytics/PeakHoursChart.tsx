@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -9,22 +10,15 @@ import {
 } from 'recharts';
 import type { AnalyticsHourly } from '../../lib/types.js';
 import { useT } from '../../lib/i18n/index.js';
+import { getLocalTimeZoneLabel, shiftPeakHoursToLocal } from './time.js';
 
-// Fill missing hours with 0
-function fillHours(data: AnalyticsHourly[]): AnalyticsHourly[] {
-  const map = new Map(data.map((d) => [d.hour, d.views]));
-  return Array.from({ length: 24 }, (_, i) => ({
-    hour: i,
-    views: map.get(i) ?? 0,
-  }));
-}
-
-/** Views per UTC hour of the day (the API always returns the 24 buckets). */
+/** Views per hour of the day, shifted from UTC storage into the viewer's local time zone. */
 export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
-  const { t, fmt } = useT();
+  const { t, locale, fmt } = useT();
   // Follows the theme and the organization accent (src/theme.css).
   const color = 'var(--hv-accent-text)';
-  const filled = fillHours(data);
+  const buckets = useMemo(() => shiftPeakHoursToLocal(data, locale), [data, locale]);
+  const tzLabel = useMemo(() => getLocalTimeZoneLabel(locale), [locale]);
 
   if (data.length === 0 || data.every((d) => d.views === 0)) {
     return (
@@ -37,20 +31,20 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
   return (
     <div className="h-40">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={filled} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+        <BarChart data={buckets} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="var(--hv-border)"
             vertical={false}
           />
           <XAxis
-            dataKey="hour"
+            dataKey="axisLabel"
             stroke="var(--hv-fg-faint)"
             fontSize={10}
             tickLine={false}
             axisLine={false}
-            tickFormatter={(h: number) => `${h}h`}
-            interval={2}
+            interval="preserveStartEnd"
+            minTickGap={24}
           />
           <YAxis
             stroke="var(--hv-fg-faint)"
@@ -61,13 +55,17 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: 'var(--hv-surface)',
+              backgroundColor: 'var(--hv-surface-raised)',
               border: '1px solid var(--hv-border-strong)',
               borderRadius: '8px',
               fontSize: '12px',
               color: 'var(--hv-fg)',
             }}
-            labelFormatter={(label: unknown) => `${label}:00 – ${label}:59 UTC`}
+            labelFormatter={(_label, payload) => {
+              const range = payload?.[0]?.payload?.rangeLabel as string | undefined;
+              if (!range) return String(_label);
+              return tzLabel ? `${range} (${tzLabel})` : range;
+            }}
             formatter={(value: unknown) => [fmt.integer(Number(value)), t.analytics.totalViews]}
           />
           <Bar
@@ -75,6 +73,7 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
             fill={color}
             radius={[3, 3, 0, 0]}
             maxBarSize={16}
+            isAnimationActive={false}
           />
         </BarChart>
       </ResponsiveContainer>

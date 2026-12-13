@@ -46,7 +46,7 @@ export function DevicesChart({ data }: { data: Record<string, number> }) {
             </div>
             <div className="h-1.5 rounded-full bg-surface-raised overflow-hidden">
               <div
-                className="h-full rounded-full transition-[width] duration-300"
+                className="h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none"
                 style={{ width: `${pctValue}%`, backgroundColor: color }}
               />
             </div>
