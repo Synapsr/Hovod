@@ -8,6 +8,7 @@
  * HOVOD_TEST_* variables as test-cloud-integration.mjs (HOVOD_TEST_STACK=1 to enable;
  * HOVOD_TEST_PORT + 2 is used). Stripe is never reached successfully (fake key).
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -16,16 +17,17 @@ import path from 'node:path';
 import mysql from 'mysql2/promise';
 import { ASSET_STATUS, SOURCE_ARCHIVE } from '@hovod/db';
 
-if (!process.env.HOVOD_TEST_STACK) {
-  console.log('HOVOD_TEST_STACK not set — skipping cloud worker tests');
+if (process.env.HOVOD_TEST_STACK !== '1') {
+  reportSkipped('cloud worker tests', 'requires HOVOD_TEST_STACK=1');
   process.exit(0);
 }
-if (spawnSync('ffmpeg', ['-version']).status !== 0) {
-  console.log('ffmpeg not found — skipping cloud worker tests');
-  process.exit(0);
+for (const tool of ['ffmpeg', 'ffprobe']) {
+  if (spawnSync(tool, ['-version']).status !== 0) {
+    throw new Error(`HOVOD_TEST_STACK=1 requires ${tool} on PATH for cloud worker tests`);
+  }
 }
 
-const WT = process.cwd();
+const repoRoot = new URL('../../../', import.meta.url);
 const ROOT = process.env.HOVOD_TEST_MYSQL_ROOT_URL ?? 'mysql://root:root@127.0.0.1:33307/mysql';
 const DB = ROOT.replace(/\/[^/?]*(\?.*)?$/, '/hovod_it_worker$1');
 const S3_ENDPOINT = process.env.HOVOD_TEST_S3_ENDPOINT ?? 'http://127.0.0.1:9000';
@@ -51,6 +53,7 @@ const ENV = {
   STRIPE_SECRET_KEY: 'sk_test_placeholder', STRIPE_WEBHOOK_SECRET: 'whsec_x',
   STRIPE_PRICE_PRO: 'price_pro_placeholder', STRIPE_PRICE_BUSINESS: 'price_biz_placeholder',
   RESEND_API_KEY: 're_placeholder', EMAIL_FROM: 'Hovod <no-reply@example.test>',
+  WEBHOOK_URL: 'https://127.0.0.1/hook/webhook-secret?key=query-secret',
   WORKER_CONCURRENCY: '1', AI_ENABLED: 'false',
 };
 
@@ -60,7 +63,7 @@ const video = readFileSync(`${SCRATCH}/test.mp4`);
 console.log(`test video: ${video.length} bytes`);
 
 function run(name, args, port) {
-  const child = spawn('node', args, { cwd: WT, env: { ...ENV, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('node', args, { cwd: repoRoot, env: { ...ENV, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
@@ -96,7 +99,7 @@ try {
   // Signup reaches Stripe with the fake key (502) but leaves the account + pending org behind;
   // activate the org directly in the DB since Stripe is not reachable.
   let r = await api('POST', '/v1/auth/signup', { email: 'active@example.test', password: 'password123', name: 'Active', plan: 'business' });
-  assert.equal(r.status, 502, JSON.stringify(r.json));
+  assert.equal(r.status, 502);
   const [[org]] = await c.query("SELECT o.id FROM organizations o JOIN users u ON u.id = o.owner_id WHERE u.email = 'active@example.test'");
   await c.query("UPDATE organizations SET subscription_status = 'active', activated_at = NOW() WHERE id = ?", [org.id]);
   r = await api('POST', '/v1/auth/login', { email: 'active@example.test', password: 'password123' });
@@ -135,7 +138,7 @@ try {
 
   async function processOne(title) {
     let r = await api('POST', '/v1/assets', { title }, token);
-    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(r.status, 201);
     const id = r.json.data.id;
     r = await api('PUT', `/v1/assets/${id}/upload`, video, token, { 'content-type': 'video/mp4' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -143,7 +146,7 @@ try {
     assert.equal(r.status, 404, JSON.stringify(r.json));
     assert.match(r.json.error, /source file not found/i);
     r = await api('POST', `/v1/assets/${id}/process`, {}, token);
-    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.status, 200);
     for (let i = 0; i < 240; i++) {
       r = await api('GET', `/v1/assets/${id}`, undefined, token);
       if (r.json.data.status === 'ready' || r.json.data.status === 'error') return r.json.data;
@@ -195,6 +198,10 @@ try {
   assert.equal(Number(u3.encoding_sec), 2000 * 60 - 3); ok('refused job does not consume usage');
   const [[j]] = await c.query('SELECT status, error_message FROM jobs WHERE asset_id = ?', [a3.id]);
   assert.equal(j.status, 'failed'); ok('job row failed with the quota message');
+
+  assert.ok(workerProc.log().includes('to 127.0.0.1 failed: blocked target'), 'worker rejected the private target');
+  assert.ok(!/webhook-secret|query-secret/.test(workerProc.log()), 'webhook URL must stay out of worker logs');
+  ok('worker logs refused webhook targets by host only');
 
   await c.end();
 } finally {

@@ -16,23 +16,25 @@
  * Stripe is contacted with the fake key (expected: 502 from signup / checkout, 500 from
  * subscription webhooks) — no real Stripe account is touched.
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
 import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Redis } from 'ioredis';
 
-if (!process.env.HOVOD_TEST_STACK) {
-  console.log('HOVOD_TEST_STACK not set — skipping cloud integration tests');
+if (process.env.HOVOD_TEST_STACK !== '1') {
+  reportSkipped('cloud integration tests', 'requires HOVOD_TEST_STACK=1');
   process.exit(0);
 }
 
-const WT = process.cwd();
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const ROOT = process.env.HOVOD_TEST_MYSQL_ROOT_URL ?? 'mysql://root:root@127.0.0.1:33307/mysql';
 /** Same server/credentials as ROOT, another database. */
 const dbUrl = (name) => ROOT.replace(/\/[^/?]*(\?.*)?$/, `/${name}$1`);
@@ -68,9 +70,21 @@ async function resetDb(name) {
   await c.end();
 }
 
+async function cliResetToken(email) {
+  const cli = spawn('node', ['apps/api/dist/cli.js', 'reset-password', email], {
+    cwd: repoRoot, env: { ...BASE_ENV, DATABASE_URL: dbUrl('hovod_it_selfhost') },
+  });
+  let output = '';
+  cli.stdout.on('data', (d) => { output += d; });
+  assert.equal(await new Promise((resolve) => cli.on('close', resolve)), 0);
+  const token = output.match(/https?:\/\/\S+\/reset-password\/([\w-]+)/)?.[1];
+  assert.ok(token, 'CLI should issue a reset link');
+  return token;
+}
+
 function boot(env, port, nodeArgs = []) {
   const child = spawn('node', [...nodeArgs, 'apps/api/dist/index.js'], {
-    cwd: WT, env: { ...BASE_ENV, ...env, PORT: String(port), DATABASE_URL: dbUrl(env.DB) },
+    cwd: repoRoot, env: { ...BASE_ENV, ...env, PORT: String(port), DATABASE_URL: dbUrl(env.DB) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -247,7 +261,7 @@ await resetDb('hovod_it_selfhost');
     // API keys are unlimited in self-host (old cap was 100; the old tier table had 1/5/20)
     for (let i = 0; i < 6; i++) {
       r = await api(port, 'POST', `/v1/orgs/${orgId}/api-keys`, { name: `k${i}` }, token);
-      assert.equal(r.status, 201, JSON.stringify(r.json));
+      assert.equal(r.status, 201);
     }
     ok('6 API keys created (no plan cap in self-host)');
     const apiKey = r.json.data.key;
@@ -260,8 +274,8 @@ await resetDb('hovod_it_selfhost');
 
     // Invitations (email not configured → link only)
     r = await api(port, 'POST', `/v1/orgs/${orgId}/members/invite`, { email: 'Invitee@Example.test', role: 'member' }, token);
-    assert.equal(r.status, 201); assert.equal(r.json.data.emailSent, false); assert.match(r.json.data.inviteUrl, /^http:\/\/localhost:3000\/invite\//);
-    ok(`invite → 201 { inviteUrl, emailSent:false } (${r.json.data.inviteUrl.slice(0, 40)}…)`);
+    assert.equal(r.status, 201); assert.equal(r.json.data.emailSent, false); assert.ok(r.json.data.inviteUrl.startsWith('http://localhost:3000/invite/'));
+    ok('invite → 201 { inviteUrl, emailSent:false }');
     const inviteToken = r.json.data.inviteUrl.split('/invite/')[1];
     r = await api(port, 'GET', `/v1/orgs/${orgId}/invitations`, undefined, token);
     assert.equal(r.json.data.length, 1); ok('pending invitations listed');
@@ -299,14 +313,8 @@ await resetDb('hovod_it_selfhost');
     r = await api(port, 'POST', '/v1/auth/forgot-password', { email: 'nobody@example.test' });
     assert.equal(r.status, 200); assert.equal(r.json.data.sent, true); assert.equal(r.json.data.emailEnabled, false);
     ok('forgot-password → 200 { sent:true, emailEnabled:false } even for unknown email');
-    const cli = spawn('node', ['apps/api/dist/cli.js', 'reset-password', 'owner@example.test'], { cwd: WT, env: { ...BASE_ENV, DATABASE_URL: dbUrl('hovod_it_selfhost') } });
-    let cliOut = '';
-    cli.stdout.on('data', (d) => { cliOut += d; });
-    const cliCode = await new Promise((res) => cli.on('exit', res));
-    assert.equal(cliCode, 0);
-    const resetUrl = cliOut.match(/https?:\/\/\S+/)[0];
-    assert.match(resetUrl, /\/reset-password\//); ok(`hovod-cli reset-password prints a link (${resetUrl.slice(0, 45)}…)`);
-    const resetToken = resetUrl.split('/reset-password/')[1];
+    const resetToken = await cliResetToken('owner@example.test');
+    ok('hovod-cli reset-password prints a link');
     r = await api(port, 'POST', '/v1/auth/reset-password', { token: resetToken, password: 'newpassword1' });
     assert.equal(r.status, 200); assert.ok(r.json.data.token); ok('reset-password → 200 { token }');
     r = await api(port, 'POST', '/v1/auth/reset-password', { token: resetToken, password: 'newpassword2' });
@@ -400,9 +408,68 @@ await resetDb('hovod_it_selfhost');
 
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');
+    for (const secret of [inviteToken, t2, resetToken, token, apiKey]) {
+      assert.ok(!p.log().includes(secret), 'credentials must stay out of API logs');
+    }
     assert.ok(!/"statusCode":402/.test(p.log()), 'no 402 anywhere');
     assert.ok(/self-host \(unlimited\)/.test(p.log())); ok('banner shows self-host (unlimited)');
   } finally {
+    p.child.kill('SIGTERM');
+    await p.exited;
+  }
+}
+
+// Simulate an upgrade with an asset that predates organizations.
+{
+  const c = await mysql.createConnection(dbUrl('hovod_it_selfhost'));
+  await c.query('ALTER TABLE assets MODIFY org_id VARCHAR(36) NULL');
+  await c.query("INSERT INTO assets (id, title, playback_id) VALUES ('legacy', 'Legacy', 'legacy')");
+  await c.end();
+
+  const p = boot({ DB: 'hovod_it_selfhost' }, BASE_PORT);
+  try {
+    await waitReady(BASE_PORT, p.exited);
+    assert.ok(p.log().includes('hovod-cli reset-password admin@localhost'));
+    assert.ok(!p.log().includes('Password:'), 'bootstrap must not print a password');
+  } finally {
+    p.child.kill('SIGTERM');
+    await p.exited;
+  }
+}
+
+// Reproduce the state left by a release that printed the bootstrap password.
+{
+  const { hashPassword } = await import('../dist/services/cloud.js');
+  const email = 'admin@localhost';
+  const oldPassword = 'legacy-printed-password';
+  const c = await mysql.createConnection(dbUrl('hovod_it_selfhost'));
+  const otherUsers = () => c.query('SELECT id, password_hash, token_version FROM users WHERE email <> ? ORDER BY id', [email]);
+  const [before] = await otherUsers();
+  await c.query('UPDATE users SET password_hash = ?, token_version = 3 WHERE email = ?', [hashPassword(oldPassword), email]);
+  await c.query("DELETE FROM schema_migrations WHERE name = '0007_disable_legacy_admin_password.sql'");
+
+  const p = boot({ DB: 'hovod_it_selfhost' }, BASE_PORT);
+  try {
+    await waitReady(BASE_PORT, p.exited);
+    const [[admin]] = await c.query('SELECT password_hash, token_version FROM users WHERE email = ?', [email]);
+    assert.equal(admin.password_hash, '!');
+    assert.equal(admin.token_version, 4);
+    const [after] = await otherUsers();
+    assert.deepEqual(after, before);
+    const denied = await api(BASE_PORT, 'POST', '/v1/auth/login', { email, password: oldPassword });
+    assert.equal(denied.status, 401);
+    ok('upgrade disables the printed admin password and invalidates only admin sessions');
+
+    const password = 'new-admin-password';
+    const token = await cliResetToken(email);
+    const reset = await api(BASE_PORT, 'POST', '/v1/auth/reset-password', { token, password });
+    assert.equal(reset.status, 200);
+    const login = await api(BASE_PORT, 'POST', '/v1/auth/login', { email, password });
+    assert.equal(login.status, 200);
+    assert.ok(!p.log().includes(token) && !p.log().includes(password) && !p.log().includes(oldPassword));
+    ok('legacy admin can reset via CLI and sign back in without logging credentials');
+  } finally {
+    await c.end();
     p.child.kill('SIGTERM');
     await p.exited;
   }
@@ -418,7 +485,7 @@ await resetDb('hovod_it_faults');
   const faultFile = path.join(faultDir, 'faults.json');
   const setFaults = (faults) => writeFileSync(faultFile, JSON.stringify(faults));
   setFaults({});
-  const preload = path.join(WT, 'apps/api/scripts/fault-injection.mjs');
+  const preload = path.join(repoRoot, 'apps/api/scripts/fault-injection.mjs');
   const start = async () => {
     const proc = boot({ DB: 'hovod_it_faults', HOVOD_TEST_FAULTS_FILE: faultFile }, port, ['--import', preload]);
     await waitReady(port, proc.exited);
@@ -780,7 +847,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     // members limit (business: 10) — fill with pending invitations
     for (let i = 0; i < 9; i++) {
       r = await api(port, 'POST', `/v1/orgs/${o2.id}/members/invite`, { email: `m${i}@example.test` }, tokenA);
-      assert.equal(r.status, 201, JSON.stringify(r.json));
+      assert.equal(r.status, 201);
     }
     r = await api(port, 'POST', `/v1/orgs/${o2.id}/members/invite`, { email: 'm9@example.test' }, tokenA);
     assert.equal(r.status, 402); assert.equal(r.json.code, 'members_limit'); ok('11th seat (1 member + 9 invitations + 1) → 402 members_limit');
@@ -790,7 +857,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 200); ok('revoke invitation → 200');
     for (let i = 0; i < 20; i++) {
       r = await api(port, 'POST', `/v1/orgs/${o2.id}/api-keys`, { name: `k${i}` }, tokenA);
-      assert.equal(r.status, 201, JSON.stringify(r.json));
+      assert.equal(r.status, 201);
     }
     r = await api(port, 'POST', `/v1/orgs/${o2.id}/api-keys`, { name: 'k20' }, tokenA);
     assert.equal(r.status, 402); assert.equal(r.json.code, 'api_keys_limit'); ok('21st API key on business → 402 api_keys_limit');
@@ -818,6 +885,13 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 500); ok('subscription event → syncSubscription → Stripe unreachable with fake key → 500 (Stripe retries)');
     r = await api(port, 'POST', '/v1/billing/webhook', p2, undefined, { 'stripe-signature': sign(p2) });
     assert.equal(r.status, 500); assert.notEqual(r.json?.duplicate, true); ok('retry of the failed event is processed again (row released), not treated as duplicate');
+
+    const failed = p.log().split('\n').find((line) => line.includes('"msg":"stripe webhook failed"'));
+    assert.ok(failed, 'failed webhook should log an error');
+    const { err } = JSON.parse(failed);
+    assert.ok(err.message && err.stack.includes('    at '));
+    assert.ok(!failed.includes(CLOUD_ENV.STRIPE_SECRET_KEY));
+    ok('failed Stripe webhook logs a message and stack without the API key');
 
     assert.ok(/cloud \(Stripe, plan limits\)/.test(p.log())); ok('banner shows cloud mode');
     assert.ok(/\[reconcile\] scheduled/.test(p.log())); ok('reconcile scheduler started');

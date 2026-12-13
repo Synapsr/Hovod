@@ -21,6 +21,7 @@
  * HOVOD_ANALYTICS_TEST_CONTAINER (fixed container name; a stale container of that name is
  * replaced), HOVOD_ANALYTICS_TEST_IMAGE (default mysql:8.4), HOVOD_ANALYTICS_TEST_URL.
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -50,7 +51,7 @@ function publishedPort(container: string): number {
 let serverUrl = EXTERNAL ?? '';
 if (!EXTERNAL) {
   if (sh('docker', ['version', '--format', '{{.Server.Version}}']).code !== 0) {
-    console.log('docker CLI unavailable and HOVOD_ANALYTICS_TEST_URL not set — nothing to test against');
+    reportSkipped('analytics tests', 'docker CLI unavailable and HOVOD_ANALYTICS_TEST_URL not set');
     process.exit(0);
   }
   // An explicit HOVOD_ANALYTICS_TEST_CONTAINER name is the caller's own: replace a stale one.

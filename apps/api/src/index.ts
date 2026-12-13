@@ -1,13 +1,12 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Fastify from 'fastify';
+import { createServer } from './server.js';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
-import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
 import { configureBucketCors } from './bucket-cors.js';
 import { s3Client } from './s3.js';
@@ -29,10 +28,7 @@ import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RAT
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
 
-const app = Fastify({
-  logger: loggerOptions,
-  bodyLimit: 1_048_576, // 1 MB max JSON body
-});
+const app = createServer();
 
 /* ─── Security Middleware ────────────────────────────────── */
 
@@ -111,8 +107,6 @@ app.register(cors, {
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key'],
 });
-
-registerErrorHandler(app);
 
 // Runs once helmet/rate-limit/cors are loaded and before the route plugins are,
 // so the hooks below are instance-level and execute in this exact order:

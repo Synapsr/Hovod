@@ -26,6 +26,7 @@
  * HOVOD_MIG_TEST_CONTAINER (fixed container name; a stale container of that name is replaced),
  * HOVOD_MIG_TEST_IMAGE (default mysql:8.4).
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, readdir, writeFile, cp, rm } from 'node:fs/promises';
@@ -499,7 +500,7 @@ async function dockerTests() {
 if (STATIC_ONLY) {
   console.log('\nDocker checks skipped (--static)');
 } else if (!dockerAvailable()) {
-  console.log('\nDocker checks skipped (docker CLI unavailable)');
+  reportSkipped('migration Docker checks', 'docker CLI unavailable');
 } else {
   await dockerTests();
 }

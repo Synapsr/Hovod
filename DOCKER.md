@@ -562,6 +562,14 @@ Restoring into a **fresh** container (disaster recovery): start the new containe
 
 With Compose: `docker compose pull && docker compose up -d`.
 
+**Recover the default organization.** Upgrades from versions without accounts assign existing videos to `admin@localhost`. Migration 0007 disables that account’s previous password and signs out existing sessions. To set a password, run this command in the all-in-one or API container:
+
+```bash
+docker exec hovod hovod-cli reset-password admin@localhost
+```
+
+Open the one-time link within an hour and set a new password. Keep the link private. The login form accepts `admin@localhost` with the new password.
+
 Always upgrade **one major version at a time** and read the [CHANGELOG](CHANGELOG.md). To roll back, stop the container, start the previous image tag with the same volume, and `hovod-restore` the backup taken in step 1 if the schema changed.
 
 Pin a version in production (`synapsr/hovod:1`, `synapsr/hovod:1.0`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
