@@ -1,0 +1,47 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Učitavanje...',
+  videoNotFound: 'Videozapis nije pronađen',
+  videoNotFoundHint: 'Poveznica je možda netočna ili je videozapis uklonjen odnosno još nije spreman.',
+  chapters: 'Poglavlja',
+  chapterCount: {
+    one: '{count} poglavlje',
+    few: '{count} poglavlja',
+    other: '{count} poglavlja',
+  },
+  currentChapter: 'Trenutačno se reproducira',
+  transcript: 'Transkript',
+  search: 'Pretraži...',
+  noResults: 'Nema rezultata',
+  poweredBy: 'Pokreće',
+  lightMode: 'Prebaci na svijetli način',
+  darkMode: 'Prebaci na tamni način',
+  showMore: 'Prikaži više',
+  showLess: 'Prikaži manje',
+  download: 'Preuzmi',
+  downloadFailed: 'Preuzimanje se nije moglo pokrenuti. Pokušajte ponovno za trenutak.',
+  share: 'Podijeli',
+  shareTitle: 'Podijeli ovaj videozapis',
+  shareLink: 'Poveznica',
+  shareStartAt: 'Započni na {time}',
+  shareEmbed: 'Kod za ugradnju',
+  shareNative: 'Podijeli aplikacijom…',
+  publishedOn: 'Objavljeno {date}',
+  reactions: 'Reakcije',
+  moreReactions: 'Više reakcija',
+  reactionCount: {
+    one: '{label}: {count} reakcija',
+    few: '{label}: {count} reakcije',
+    other: '{label}: {count} reakcija',
+  },
+  reactionFailed: 'Vaša reakcija nije spremljena. Pokušajte ponovno.',
+  reactionHeart: 'Sviđa mi se',
+  reactionFire: 'Odlično',
+  reactionClap: 'Pljesak',
+  reactionLaugh: 'Smiješno',
+  reactionMindblown: 'Nevjerojatno',
+  reactionSad: 'Tužno',
+};
+
+export default watch;
