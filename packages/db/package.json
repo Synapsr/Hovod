@@ -16,7 +16,7 @@
     "lint": "echo 'No lint configured for @hovod/db'"
   },
   "dependencies": {
-    "drizzle-orm": "^0.36.4",
+    "drizzle-orm": "^0.45.4",
     "mysql2": "^3.11.3"
   },
   "devDependencies": {
