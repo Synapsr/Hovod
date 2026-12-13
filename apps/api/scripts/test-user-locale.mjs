@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import mysql from 'mysql2/promise';
-import { APP_LOCALES, createDb, runMigrations } from '@hovod/db';
+import { APP_LOCALES, MIGRATIONS_TABLE, MigrationError, createDb, runMigrations } from '@hovod/db';
 import { publicLocale, setUserLocale, updateMeBody } from '../dist/services/user-locale.js';
 
 test('the body accepts each interface language and null, nothing else', () => {
@@ -62,6 +62,43 @@ test('the preference is stored, cleared and isolated per user', {
 
     assert.deepEqual(await setUserLocale(db, 'u1', null), { found: true, locale: null });
     assert.deepEqual(await setUserLocale(db, 'missing', 'fr'), { found: false, locale: null });
+  } finally {
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS \`${database}\``);
+    await admin.end();
+  }
+});
+
+test('a boot interrupted after adding the column (before recording 0008) recovers and keeps the values', {
+  skip: !process.env.HOVOD_TEST_DATABASE_URL,
+}, async () => {
+  const rootUrl = process.env.HOVOD_TEST_DATABASE_URL;
+  const database = `hovod_locale_${randomUUID().replaceAll('-', '')}`;
+  const url = new URL(rootUrl);
+  url.pathname = `/${database}`;
+  const admin = await mysql.createConnection(rootUrl);
+  await admin.query(`CREATE DATABASE \`${database}\``);
+  const { pool } = createDb(url.toString(), { connectionLimit: 2 });
+  const logger = { info() {}, warn() {} };
+  const MIGRATION = '0008_user_locale.sql';
+  try {
+    await runMigrations(pool, { logger });
+    await pool.query(`INSERT INTO users (id, email, password_hash, name, locale) VALUES ('u1', 'one@example.test', 'x', 'One', 'nl')`);
+
+    // The column exists but the journal does not know: the next boot must not fail on it.
+    await pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = ?`, [MIGRATION]);
+    const recovered = await runMigrations(pool, { logger });
+    assert.deepEqual(recovered.applied, [MIGRATION]);
+    const [[row]] = await pool.query(`SELECT locale FROM users WHERE id = 'u1'`);
+    assert.equal(row.locale, 'nl', 'the saved language survives');
+    const [recorded] = await pool.query(`SELECT name FROM ${MIGRATIONS_TABLE} WHERE name = ?`, [MIGRATION]);
+    assert.equal(recorded.length, 1, 'recorded again');
+    assert.deepEqual((await runMigrations(pool, { logger })).applied, [], 'a normal boot applies nothing');
+
+    // A `locale` column of another shape is not silently reused.
+    await pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = ?`, [MIGRATION]);
+    await pool.query('ALTER TABLE `users` MODIFY COLUMN `locale` VARCHAR(8) NULL');
+    await assert.rejects(runMigrations(pool, { logger }), (err) => err instanceof MigrationError && err.file === MIGRATION);
   } finally {
     await pool.end();
     await admin.query(`DROP DATABASE IF EXISTS \`${database}\``);

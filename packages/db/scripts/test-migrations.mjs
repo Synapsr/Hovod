@@ -80,11 +80,16 @@ eq(files[0], BASELINE_MIGRATION, 'first migration is the baseline');
 const sorted = [...files].sort();
 eq(files, sorted, 'files are in lexical order');
 
-// Numbers are reserved by branches that may merge in any order, so a gap is
-// allowed; the runner applies every file not yet recorded, in lexical order.
+// A number may be reserved by a branch that has not merged yet (the runner
+// applies every file not yet recorded, in lexical order, so it can land after a
+// higher one). Only the numbers listed here may be missing: any other gap is a
+// deleted or renamed migration. Remove a number once its file is merged.
+const RESERVED_SEQS = new Set([7]);
 const seqs = files.map((f) => Number(f.slice(0, 4)));
-eq(seqs[0], 1, 'sequence numbers start at 0001');
-ok(seqs.every((n, i) => i === 0 || n > seqs[i - 1]), 'sequence numbers strictly increase');
+const present = new Set(seqs);
+const expectedSeqs = [];
+for (let n = 1; n <= Math.max(...seqs); n += 1) if (!RESERVED_SEQS.has(n) || present.has(n)) expectedSeqs.push(n);
+eq(seqs, expectedSeqs, `sequence numbers are contiguous from 0001 (reserved: ${[...RESERVED_SEQS].join(', ') || 'none'})`);
 
 const allEntries = (await readdir(MIGRATIONS_DIR)).filter((n) => !n.startsWith('.'));
 eq(allEntries.length, files.length, 'no stray files in migrations dir');
@@ -152,7 +157,8 @@ for (const t of finalTables) {
 
 // The migrations cover every column of schema.ts: the CREATE TABLE that finally
 // defines each table (baseline or a later migration) plus the columns later files
-// add with ALTER TABLE ... ADD COLUMN.
+// add with ALTER TABLE ... ADD COLUMN (directly, or as the text of a prepared
+// statement in a re-runnable migration).
 
 /** table name → columns added by migrations after the baseline. */
 const addedColumns = new Map();
@@ -160,7 +166,7 @@ for (const file of files) {
   if (file === BASELINE_MIGRATION) continue;
   for (const stmt of parseMigrationSql(await readFile(path.join(MIGRATIONS_DIR, file), 'utf8'))) {
     const code = stmt.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim();
-    const target = /^ALTER\s+TABLE\s+`?([a-z0-9_]+)`?/i.exec(code)?.[1];
+    const target = /(?:^|')ALTER\s+TABLE\s+`?([a-z0-9_]+)`?/i.exec(code)?.[1];
     if (!target) continue;
     const list = addedColumns.get(target) ?? [];
     for (const m of code.matchAll(/ADD\s+COLUMN\s+`([a-z0-9_]+)`/gi)) list.push(m[1]);
