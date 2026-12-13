@@ -6,6 +6,8 @@ const language: Messages<'language'> = {
   noResults: 'Nicio limbă găsită',
   changed: 'Limba a fost schimbată în {language}',
   loadFailed: 'Nu s-a putut trece la {language}',
+  saveFailed: 'Limba nu a putut fi salvată în contul dvs.',
+  saveFailedDesc: 'Se aplică doar în acest browser. Alegeți-o din nou mai târziu pentru a o folosi și pe celelalte dispozitive.',
   trigger: 'Limbă: {language}',
 };
 
