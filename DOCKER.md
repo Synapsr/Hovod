@@ -403,6 +403,7 @@ Asset deletion requires `s3:ListBucket` and `s3:DeleteObject`. To clean up unfin
 | `S3_FORCE_PATH_STYLE` | `true` | Path-style S3 URLs (set `false` for AWS S3) |
 | `S3_PUBLIC_ENDPOINT` | same as `S3_ENDPOINT` | Public S3 endpoint used for browser uploads (pre-signed URLs) |
 | `CORS_ORIGIN` | `*` | Allowed CORS origins (comma-separated) |
+| `PUBLIC_PAGES_INDEXABLE` | `false` | By default every response carries `X-Robots-Tag: noindex, nofollow` and `/robots.txt` disallows everything, so "unlisted" watch pages stay out of search engines. Set `true` to let search engines index `/watch/*` only; the dashboard and the API stay excluded. Embedding in iframes is unaffected either way |
 | `APP_URL` | `http://localhost:3000` | Public base URL of the deployment — embed/share links, invitation and password-reset emails, billing return URLs. Set it to the URL your users actually type. `DASHBOARD_URL` is kept as a deprecated alias |
 | `API_KEY_SECRET` | = `JWT_SECRET` | Separate pepper for API-key hashes, so `JWT_SECRET` can be rotated without invalidating every issued key. Changing this value invalidates all existing keys |
 | `S3_PUBLIC_ACL` | `true` | Worker sets `ACL: public-read` on playback objects. Set `false` for Cloudflare R2 or any bucket with ACLs disabled, and grant public read on the `playback/` prefix at the bucket level instead |

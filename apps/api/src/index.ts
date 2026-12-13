@@ -5,8 +5,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import fastifyStatic from '@fastify/static';
-import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors } from './env.js';
+import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
 import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
@@ -23,6 +22,8 @@ import { orgRoutes } from './routes/orgs.js';
 import { commentRoutes } from './routes/comments.js';
 import { invitationRoutes } from './routes/invitations.js';
 import { billingRoutes } from './routes/billing.js';
+import { registerRobotsPolicy } from './robots.js';
+import { registerDashboard } from './dashboard.js';
 import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
@@ -80,6 +81,8 @@ app.addHook('onSend', async (request, reply) => {
     reply.header('Content-Security-Policy', CSP_SAME_ORIGIN);
   }
 });
+
+registerRobotsPolicy(app, { indexable: publicPagesIndexable });
 
 /* ─── Rate limiting ──────────────────────────────────────── */
 
@@ -184,37 +187,7 @@ if (isCloud) {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardDir = path.resolve(__dirname, '../../dashboard/dist');
 
-if (existsSync(dashboardDir)) {
-  app.register(fastifyStatic, {
-    root: dashboardDir,
-    wildcard: false,
-    // Hashed assets (js/css) are immutable — cache forever
-    // index.html must always be revalidated to pick up new deploys
-    setHeaders(res, filePath) {
-      if (filePath.endsWith('.html')) {
-        res.setHeader('Cache-Control', 'no-cache');
-      } else {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-    },
-  });
-
-  // The embed player ships as its own lightweight entry (embed.html) so third-party pages
-  // do not download the dashboard bundle. Fall back to the SPA when it is missing.
-  const hasEmbedEntry = existsSync(path.join(dashboardDir, 'embed.html'));
-
-  app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith('/v1/') || request.url.startsWith('/health/')) {
-      reply.code(404);
-      return { error: 'Not found' };
-    }
-    reply.header('Cache-Control', 'no-cache');
-    if (hasEmbedEntry && request.url.startsWith('/embed/')) {
-      return reply.sendFile('embed.html');
-    }
-    return reply.sendFile('index.html');
-  });
-}
+registerDashboard(app, dashboardDir, { indexable: publicPagesIndexable });
 
 /* ─── Graceful shutdown ──────────────────────────────────── */
 
