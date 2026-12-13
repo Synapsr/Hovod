@@ -81,8 +81,13 @@ export function getPlaybackUrls(assetId: string, playbackId: string) {
   };
 }
 
-export function getSourceKey(assetId: string): string {
-  return `${S3_PATHS.SOURCES_PREFIX}/${assetId}/input.mp4`;
+/**
+ * Source object key. A direct upload passes its attempt id so every attempt
+ * writes its own file (`input.<attempt>.mp4`); the key committed with the
+ * `uploaded` status names the only file the worker will read.
+ */
+export function getSourceKey(assetId: string, attemptId?: string): string {
+  return `${S3_PATHS.SOURCES_PREFIX}/${assetId}/${attemptId ? `input.${attemptId}.mp4` : 'input.mp4'}`;
 }
 
 /* ─── Keyset pagination ──────────────────────────────────── */

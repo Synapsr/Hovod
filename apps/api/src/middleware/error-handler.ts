@@ -39,6 +39,11 @@ export class NotFoundError extends AppError {
 
 export function registerErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((error, request, reply) => {
+    const status = (error as { statusCode?: unknown }).statusCode;
+    // The rest of an oversized body is never read: close the connection instead
+    // of keeping it alive behind bytes the client is still sending.
+    if (status === 413) reply.header('connection', 'close');
+
     if (error instanceof AppError) {
       return reply.code(error.statusCode).send(
         error.code ? { error: error.message, code: error.code } : { error: error.message },
@@ -57,9 +62,9 @@ export function registerErrorHandler(app: FastifyInstance) {
 
     // Framework/plugin errors carry their own status (429 rate limit, 413 body too large,
     // 400 malformed JSON, 415 unsupported media type) — surface them instead of a 500.
-    const statusCode = (error as { statusCode?: unknown }).statusCode;
-    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
-      return reply.code(statusCode).send({ error: (error as Error).message || 'Request failed' });
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      const message = (error as Error).message || 'Request failed';
+      return reply.code(status).send(status === 413 ? { error: message, code: 'payload_too_large' } : { error: message });
     }
 
     request.log.error(unwrapDbError(error));

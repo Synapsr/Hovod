@@ -41,7 +41,9 @@ List endpoints add a `pagination` block next to `data`:
 | `404` | Not found — also returned for a resource owned by another organization |
 | `409` | Conflict with the resource's current state |
 | `410` | Gone (invitation expired or already accepted) |
-| `413` | Request body too large |
+| `413` | Request body too large — `code: payload_too_large`, see [upload errors](#upload-errors) |
+| `415` | Unsupported image type — see [upload errors](#upload-errors) |
+| `422` | Image dimensions above the pixel cap — see [upload errors](#upload-errors) |
 | `429` | Rate limit exceeded (see `Retry-After`) |
 | `500` | Internal server error |
 | `502` | Storage operation failed |
@@ -58,6 +60,27 @@ Only ever returned when the server runs in cloud mode (`HOVOD_CLOUD=true`). A se
 | `ai_limit` | The plan's monthly AI minutes are exhausted |
 | `api_keys_limit` | The plan's API-key ceiling is reached |
 | `members_limit` | The plan's member ceiling (members + open invitations) is reached |
+
+### Upload errors
+
+Raw-body endpoints enforce their size limit while the body is read, whether or not the client sends `Content-Length`: the request is answered as soon as the limit is crossed and the connection is closed.
+
+| Endpoint | Limit |
+|----------|-------|
+| `PUT /v1/assets/:id/upload` | 5 GiB (5,368,709,120 bytes) |
+| `PUT /v1/assets/:id/thumbnail` | 10 MiB |
+| `PUT /v1/settings/logo` | 5 MiB |
+| `POST /v1/billing/webhook` | 2 MiB |
+
+Images (thumbnail, logo) are identified from their content, not from the `Content-Type` header, and stored with the detected type. Every replacement is stored under a new object key, so the public URL changes with each upload. Accepted: PNG, JPEG and WebP, at most 16,384 px per side and 50 megapixels. SVG and any other format are refused.
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| `413` | `payload_too_large` | The body exceeds the endpoint's limit |
+| `415` | `unsupported_image_type` | The file is not a PNG, JPEG or WebP image (SVG included) |
+| `400` | `invalid_image` | The image is empty or its header is unreadable |
+| `422` | `image_too_large` | The image dimensions exceed the pixel cap |
+| `409` | — | Logo: the logo kept changing while this one was being saved; retry |
 
 ---
 
@@ -460,7 +483,7 @@ The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 pa
 PUT /v1/assets/:id/upload      (raw file body, up to 5 GB)
 ```
 
-Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint.
+Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). Every request writes its own file (`input.<attempt>.mp4`), and the asset becomes `uploaded` only once that complete file is in place, in the same transaction that records its name as `sourceKey`: until then the asset reads as `created` and cannot be processed, a concurrent upload of the same asset answers `409`, and any failure leaves the asset `created` with no file of this request left behind. The worker reads only the file named by `sourceKey`, so a failed attempt can never replace the committed source. If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint. A body above 5 GB is refused with `413 payload_too_large` — up front when `Content-Length` says so, otherwise as soon as the 5 GB mark is crossed — with the same cleanup, so the asset can be retried (use the multipart upload for larger files).
 
 ### 4. Import from a URL
 
@@ -503,7 +526,7 @@ Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on t
 
 ### `PUT /v1/assets/:id/thumbnail`
 
-Raw image body (`image/jpeg`, `image/png` or `image/webp`, ≤ 10 MB). Each upload gets a unique key so the public URL changes and caches do not serve the old one; the previous custom thumbnail is deleted.
+Raw image body: PNG, JPEG or WebP, ≤ 10 MB, detected from the file content (see [upload errors](#upload-errors) for `413` / `415` / `422`). Each upload gets a unique key so the public URL changes and caches do not serve the old one; the previous custom thumbnail is deleted.
 
 ```json
 { "data": { "thumbnailUrl": "https://cdn.example.com/playback/a1…/custom-thumbnail-x1y2z3.jpg", "hasCustomThumbnail": true } }
@@ -747,8 +770,8 @@ Branding and AI defaults, per organization.
 | `/v1/settings/public` | `GET` | public | `primaryColor`, `theme`, `logoUrl` of the instance defaults — used by the public pages |
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
 | `/v1/settings` | `PATCH` | member | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
-| `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG, SVG or WebP, ≤ 5 MB) → `{ logoUrl }` |
-| `/v1/settings/logo` | `DELETE` | member | → `{ deleted: true \| false }` |
+| `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
+| `/v1/settings/logo` | `DELETE` | member | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
 
 ---
 
@@ -761,7 +784,7 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 | `/v1/billing/checkout` | `POST` | any member | `{ plan }` → `{ checkoutUrl, url }`. The paywall's retry path. `409` `already_subscribed` when the org is `active`, `trialing` or `past_due` — use the portal instead |
 | `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan }`. Called on the Checkout return so activation does not wait for the webhook. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
-| `/v1/billing/webhook` | `POST` | Stripe | Raw body, signature-verified with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
+| `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
 Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 

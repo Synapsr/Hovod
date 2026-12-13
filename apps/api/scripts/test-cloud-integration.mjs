@@ -3,22 +3,29 @@
  * Cloud-mode integration: boots the built API (apps/api/dist) in self-host mode
  * and in cloud mode with placeholder Stripe keys against a real MySQL / Redis / S3
  * and exercises the HTTP contracts (signup, /me, entitlement 402s, plan limits,
- * invitations, password reset + CLI, signed-webhook dedupe, boot refusal).
+ * invitations, password reset + CLI, signed-webhook dedupe, upload size and image
+ * type limits, boot refusal).
  *
  * Needs `npm run build -w @hovod/api` and a test stack. Enable with HOVOD_TEST_STACK=1
  * (skips otherwise); override the defaults with:
  *   HOVOD_TEST_MYSQL_ROOT_URL  (default mysql://root:root@127.0.0.1:33307/mysql — must allow CREATE DATABASE)
  *   HOVOD_TEST_REDIS_URL       (default redis://127.0.0.1:63790)
  *   HOVOD_TEST_S3_ENDPOINT / HOVOD_TEST_S3_KEY / HOVOD_TEST_S3_SECRET / HOVOD_TEST_S3_BUCKET
- *   HOVOD_TEST_PORT            (default 3456; the cloud boot uses PORT + 1)
+ *   HOVOD_TEST_PORT            (default 3456; the cloud boot uses PORT + 1, the fault-injection boot PORT + 2)
  *
  * Stripe is contacted with the fake key (expected: 502 from signup / checkout, 500 from
  * subscription webhooks) — no real Stripe account is touched.
  */
 import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
+import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { Redis } from 'ioredis';
 
 if (!process.env.HOVOD_TEST_STACK) {
   console.log('HOVOD_TEST_STACK not set — skipping cloud integration tests');
@@ -32,7 +39,10 @@ const dbUrl = (name) => ROOT.replace(/\/[^/?]*(\?.*)?$/, `/${name}$1`);
 const S3_ENDPOINT = process.env.HOVOD_TEST_S3_ENDPOINT ?? 'http://127.0.0.1:9000';
 const S3_BUCKET = process.env.HOVOD_TEST_S3_BUCKET ?? 'hovod-vod';
 const BASE_PORT = Number(process.env.HOVOD_TEST_PORT ?? 3456);
+const UPLOAD_DIR = mkdtempSync(path.join(os.tmpdir(), 'hovod-it-uploads-'));
+process.on('exit', () => rmSync(UPLOAD_DIR, { recursive: true, force: true }));
 const BASE_ENV = {
+  UPLOAD_DIR,
   PATH: process.env.PATH,
   REDIS_URL: process.env.HOVOD_TEST_REDIS_URL ?? 'redis://127.0.0.1:63790',
   S3_ENDPOINT, S3_REGION: 'us-east-1', S3_BUCKET,
@@ -58,8 +68,8 @@ async function resetDb(name) {
   await c.end();
 }
 
-function boot(env, port) {
-  const child = spawn('node', ['apps/api/dist/index.js'], {
+function boot(env, port, nodeArgs = []) {
+  const child = spawn('node', [...nodeArgs, 'apps/api/dist/index.js'], {
     cwd: WT, env: { ...BASE_ENV, ...env, PORT: String(port), DATABASE_URL: dbUrl(env.DB) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -92,6 +102,86 @@ async function api(port, method, path, body, token, headers = {}) {
   let json = null;
   try { json = await r.json(); } catch {}
   return { status: r.status, json };
+}
+
+/** Raw request through node:http: chunked unless a content-length header is given. */
+function rawSend(port, method, path, chunks, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path, headers });
+    let answered = false;
+    req.on('response', (res) => {
+      answered = true;
+      let raw = '';
+      res.on('data', (d) => { raw += d; });
+      res.on('end', () => {
+        let json = null;
+        try { json = JSON.parse(raw); } catch {}
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on('error', (err) => { if (!answered) reject(err); });
+    for (const c of chunks) req.write(c);
+    req.end();
+  });
+}
+
+/** Minimal PNG header (signature + IHDR) — enough for the type and dimension checks. */
+function tinyPng(width, height) {
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0); ihdr.write('IHDR', 4, 'latin1');
+  ihdr.writeUInt32BE(width, 8); ihdr.writeUInt32BE(height, 12); ihdr.set([8, 6, 0, 0, 0], 16);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.alloc(16)]);
+}
+
+/** Minimal baseline JPEG (SOI, SOF0 with the dimensions, SOS, EOI). */
+function tinyJpeg(width, height) {
+  const frame = Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), frame, Buffer.from([0xff, 0xda, 0x00, 0x08]), Buffer.alloc(32), Buffer.from([0xff, 0xd9])]);
+}
+
+const s3 = new S3Client({
+  endpoint: S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true,
+  credentials: { accessKeyId: BASE_ENV.S3_ACCESS_KEY_ID, secretAccessKey: BASE_ENV.S3_SECRET_ACCESS_KEY },
+});
+const keyOf = (url) => url.slice(`${BASE_ENV.S3_PUBLIC_BASE_URL}/`.length);
+async function listKeys(prefix) {
+  const r = await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix: prefix }));
+  return (r.Contents ?? []).map((o) => o.Key).sort();
+}
+async function objectExists(key) {
+  try { await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key })); return true; } catch { return false; }
+}
+
+/** Start an upload, send `bytes`, then drop the connection after `delayMs`. */
+function abortedUpload(port, assetPath, headers, bytes, delayMs) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'PUT', path: assetPath, headers });
+    req.on('error', () => {});
+    req.write(bytes, () => setTimeout(() => { req.destroy(); resolve(); }, delayMs));
+  });
+}
+async function mysqlExec(url, sql, params) {
+  const c = await mysql.createConnection(url);
+  try { await c.execute(sql, params); } finally { await c.end(); }
+}
+/** Text protocol (CREATE TRIGGER cannot be prepared). */
+async function mysqlQuery(url, sql, params) {
+  const c = await mysql.createConnection(url);
+  try { const [rows] = await c.query(sql, params); return rows; } finally { await c.end(); }
+}
+const uploadFiles = (assetId) => { try { return readdirSync(path.join(UPLOAD_DIR, assetId)).sort(); } catch { return []; } };
+/** The file a direct upload published: the name recorded in its source key, unique to the attempt. */
+const sourceFile = (sourceKey) => {
+  const name = path.posix.basename(sourceKey);
+  assert.match(name, /^input\.[\w-]{12}\.mp4$/);
+  return name;
+};
+async function waitUntil(cond, label, timeout = 5000) {
+  const start = Date.now();
+  while (!(await cond())) {
+    if (Date.now() - start > timeout) assert.fail(label);
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
 /* ═══ 1. Self-host ═══════════════════════════════════════════ */
@@ -205,6 +295,87 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.status, 200); ok('login with the new password → 200');
     const freshToken = r.json.data.token;
 
+    // Upload limits and image validation on the real routes
+    const auth = { authorization: `Bearer ${freshToken}` };
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [svg], { ...auth, 'content-type': 'image/svg+xml' });
+    assert.equal(r.status, 415); assert.equal(r.json.code, 'unsupported_image_type'); ok('SVG logo → 415 unsupported_image_type');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [Buffer.from('<html><script>alert(1)</script></html>')], { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 415); ok('HTML sent as image/png → 415 (type read from the bytes)');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/svg+xml' });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.match(r.json.data.logoUrl, /\/logo-[\w-]{8}\.png$/); ok('PNG logo (whatever the header says) → 200, stored as .png under a new key');
+    const logoPrefix = `${path.posix.dirname(keyOf(r.json.data.logoUrl))}/`;
+    let previousLogo = keyOf(r.json.data.logoUrl);
+    for (let round = 0; round < 5; round++) {
+      const [a, b] = await Promise.all([
+        rawSend(port, 'PUT', '/v1/settings/logo', [tinyJpeg(120, 40)], { ...auth, 'content-type': 'image/jpeg' }),
+        rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/png' }),
+      ]);
+      assert.equal(a.status, 200, JSON.stringify(a.json)); assert.equal(b.status, 200, JSON.stringify(b.json));
+      const current = await api(port, 'GET', '/v1/settings', undefined, freshToken);
+      const currentKey = keyOf(current.json.data.logoUrl);
+      assert.ok([keyOf(a.json.data.logoUrl), keyOf(b.json.data.logoUrl)].includes(currentKey), 'the stored logo is one of the two uploads');
+      assert.ok(await objectExists(currentKey), `round ${round}: the stored logo object exists`);
+      assert.deepEqual(await listKeys(logoPrefix), [currentKey], `round ${round}: displaced logos removed, nothing else`);
+      assert.notEqual(currentKey, previousLogo);
+      previousLogo = currentKey;
+    }
+    ok('two concurrent logo replacements (×5) → both 200, the stored logo exists, displaced objects removed');
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.equal(r.status, 200); assert.equal(r.json.data.deleted, true);
+    assert.deepEqual(await listKeys(logoPrefix), []);
+    r = await api(port, 'GET', '/v1/settings', undefined, freshToken);
+    assert.equal(r.json.data.logoUrl, null); ok('DELETE logo → row cleared, object removed');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', Array.from({ length: 6 }, () => Buffer.alloc(1024 * 1024)), auth);
+    assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('6 MiB chunked logo (no Content-Length) → 413 payload_too_large');
+
+    r = await api(port, 'POST', '/v1/assets', { title: 'Limits' }, freshToken);
+    const limitsAsset = r.json.data.id;
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/thumbnail`, [tinyPng(40000, 20)], { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 422); assert.equal(r.json.code, 'image_too_large'); ok('thumbnail above the pixel cap → 422 image_too_large');
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/thumbnail`, Array.from({ length: 11 }, () => Buffer.alloc(1024 * 1024)), { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 413); ok('11 MiB chunked thumbnail → 413');
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/upload`, [], { ...auth, 'content-type': 'video/mp4', 'content-length': String(6 * 1024 ** 3) });
+    assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('direct upload declaring 6 GiB → 413 before reading');
+    r = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
+    assert.equal(r.json.data.status, 'created'); ok('asset still `created` (retryable)');
+
+    // Disconnects on the real route leave nothing behind and the asset retryable
+    const videoHeaders = { ...auth, 'content-type': 'video/mp4' };
+    const interrupted = async (label) => {
+      await waitUntil(async () => {
+        const a = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
+        return /interrupted/.test(a.json.data.errorMessage ?? '') && uploadFiles(limitsAsset).length === 0;
+      }, label);
+      const a = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
+      assert.equal(a.json.data.status, 'created');
+    };
+    await abortedUpload(port, `/v1/assets/${limitsAsset}/upload`, videoHeaders, Buffer.alloc(16), 0);
+    await interrupted('disconnect right after the headers is noticed');
+    ok('direct upload dropped right away → nothing left on disk, asset still `created`');
+    await mysqlExec(dbUrl('hovod_it_selfhost'), 'UPDATE assets SET error_message = NULL WHERE id = ?', [limitsAsset]);
+    await abortedUpload(port, `/v1/assets/${limitsAsset}/upload`, videoHeaders, Buffer.alloc(256 * 1024, 1), 300);
+    await interrupted('disconnect during the copy is noticed');
+    ok('direct upload dropped mid-copy → partial file removed, asset still `created`');
+    const source = Buffer.alloc(4096, 9);
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/upload`, [source], { ...videoHeaders, 'content-length': String(source.length) });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.data.status, 'uploaded');
+    const limitsFile = sourceFile(r.json.data.sourceKey);
+    assert.deepEqual(uploadFiles(limitsAsset), [limitsFile]);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, limitsAsset, limitsFile)).equals(source)); ok('retry → 200 uploaded, exact file in place under the recorded name');
+
+    r = await api(port, 'POST', '/v1/assets', { title: 'Race' }, freshToken);
+    const raceAsset = r.json.data.id;
+    const bodies = [Buffer.alloc(200_000, 1), Buffer.alloc(300_000, 2)];
+    const results = await Promise.all(bodies.map((b) => rawSend(port, 'PUT', `/v1/assets/${raceAsset}/upload`, [b], { ...videoHeaders, 'content-length': String(b.length) })));
+    const winners = results.map((x, i) => (x.status === 200 ? i : -1)).filter((i) => i >= 0);
+    assert.equal(winners.length, 1, JSON.stringify(results.map((x) => x.status)));
+    assert.equal(results[1 - winners[0]].status, 409);
+    const raceFile = sourceFile(results[winners[0]].json.data.sourceKey);
+    assert.deepEqual(uploadFiles(raceAsset), [raceFile]);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, raceAsset, raceFile)).equals(bodies[winners[0]]));
+    ok('two concurrent direct uploads → one 200 and one 409, the winner\'s bytes in place, no staging file left');
+
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');
     assert.ok(!/"statusCode":402/.test(p.log()), 'no 402 anywhere');
@@ -212,6 +383,265 @@ await resetDb('hovod_it_selfhost');
   } finally {
     p.child.kill('SIGTERM');
     await p.exited;
+  }
+}
+
+/* ═══ 1b. Self-host: publication failure paths ═══════════════ */
+console.log('\n[1b] publication failure paths (temporary triggers, injected storage and connection faults)');
+await resetDb('hovod_it_faults');
+{
+  const port = BASE_PORT + 2;
+  const db = dbUrl('hovod_it_faults');
+  const faultDir = mkdtempSync(path.join(os.tmpdir(), 'hovod-it-faults-'));
+  const faultFile = path.join(faultDir, 'faults.json');
+  const setFaults = (faults) => writeFileSync(faultFile, JSON.stringify(faults));
+  setFaults({});
+  const preload = path.join(WT, 'apps/api/scripts/fault-injection.mjs');
+  const start = async () => {
+    const proc = boot({ DB: 'hovod_it_faults', HOVOD_TEST_FAULTS_FILE: faultFile }, port, ['--import', preload]);
+    await waitReady(port, proc.exited);
+    return proc;
+  };
+  const stop = async (proc) => { proc.child.kill('SIGTERM'); await proc.exited; };
+  const redis = new Redis(BASE_ENV.REDIS_URL, { maxRetriesPerRequest: 3 });
+  const RECONCILE_LOCK = 'hovod:logo-reconcile';
+  const { reconcileLogoObjects, listObjectPages, deleteObjectKeys } = await import('../dist/services/logo-reconcile.js');
+  let p = await start();
+  try {
+    let r = await api(port, 'POST', '/v1/auth/signup', { email: 'faults@example.test', password: 'password123', name: 'Faults' });
+    assert.equal(r.status, 201);
+    const token = r.json.data.token;
+    const auth = { authorization: `Bearer ${token}` };
+    const videoHeaders = { ...auth, 'content-type': 'video/mp4' };
+    const newAsset = async (title) => (await api(port, 'POST', '/v1/assets', { title }, token)).json.data.id;
+    const statusOf = async (id) => (await api(port, 'GET', `/v1/assets/${id}`, undefined, token)).json.data.status;
+    const upload = (id, body) => rawSend(port, 'PUT', `/v1/assets/${id}/upload`, [body], { ...videoHeaders, 'content-length': String(body.length) });
+    const committedFile = async (id) => sourceFile((await api(port, 'GET', `/v1/assets/${id}`, undefined, token)).json.data.sourceKey);
+    const bytesOf = (id, name) => readFileSync(path.join(UPLOAD_DIR, id, name));
+    const source = Buffer.alloc(4096, 7);
+
+    // A rejected claim removes the request's staging file; a retry then publishes cleanly
+    const rejected = await newAsset('Rejected claim');
+    await mysqlQuery(db, `CREATE TRIGGER hovod_it_reject_claim BEFORE UPDATE ON assets FOR EACH ROW
+      BEGIN IF NEW.id = '${rejected}' AND NEW.status = 'uploaded' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected claim failure'; END IF; END`);
+    try {
+      r = await upload(rejected, source);
+      assert.equal(r.status, 500, JSON.stringify(r.json));
+      assert.deepEqual(uploadFiles(rejected), [], 'no staging file left after a rejected claim');
+      assert.equal(await statusOf(rejected), 'created');
+    } finally {
+      await mysqlQuery(db, 'DROP TRIGGER IF EXISTS hovod_it_reject_claim');
+    }
+    r = await upload(rejected, source);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(uploadFiles(rejected), [sourceFile(r.json.data.sourceKey)]);
+    ok('rejected claim → 500, staging file removed, asset `created`; retry → 200 with only its own file');
+
+    // While the file is being published the asset is not `uploaded`, so it cannot be queued
+    const held = await newAsset('Held rename');
+    const marker = path.join(faultDir, 'rename-held');
+    setFaults({ holdRename: { marker } });
+    const pending = upload(held, source);
+    await waitUntil(() => existsSync(marker), 'the upload reaches the rename');
+    assert.equal(await statusOf(held), 'created', 'not exposed as uploaded before the file exists');
+    r = await api(port, 'POST', `/v1/assets/${held}/process`, {}, token);
+    assert.equal(r.status, 409, JSON.stringify(r.json));
+    const rival = upload(held, Buffer.alloc(2048, 3));
+    setFaults({ failRename: true });
+    const [first, second] = await Promise.all([pending, rival]);
+    assert.equal(first.status, 500, JSON.stringify(first.json));
+    setFaults({});
+    assert.ok([200, 409, 500].includes(second.status), JSON.stringify(second.json));
+    if (second.status === 200) {
+      assert.equal(await statusOf(held), 'uploaded');
+      const name = sourceFile(second.json.data.sourceKey);
+      assert.deepEqual(uploadFiles(held), [name]);
+      assert.ok(bytesOf(held, name).equals(Buffer.alloc(2048, 3)));
+    } else {
+      assert.equal(await statusOf(held), 'created');
+      assert.deepEqual(uploadFiles(held), []);
+      r = await upload(held, source);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.deepEqual(uploadFiles(held), [sourceFile(r.json.data.sourceKey)]);
+    }
+    r = await api(port, 'GET', `/v1/assets/${held}`, undefined, token);
+    assert.equal(r.json.data.status, 'uploaded');
+    ok(`held rename → asset stays \`created\`, process → 409; failed rename → 500 and rolled back (rival ${second.status}), the published file matches the status`);
+
+    const waited = await newAsset('Held then published');
+    rmSync(marker, { force: true });
+    setFaults({ holdRename: { marker } });
+    const winner = upload(waited, source);
+    await waitUntil(() => existsSync(marker), 'the upload reaches the rename');
+    const loser = upload(waited, Buffer.alloc(2048, 4));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    setFaults({});
+    const [won, lostRace] = await Promise.all([winner, loser]);
+    assert.equal(won.status, 200, JSON.stringify(won.json));
+    assert.equal(lostRace.status, 409, JSON.stringify(lostRace.json));
+    assert.equal(await statusOf(waited), 'uploaded');
+    assert.deepEqual(uploadFiles(waited), [sourceFile(won.json.data.sourceKey)]);
+    assert.ok(bytesOf(waited, await committedFile(waited)).equals(source));
+    ok('upload waiting on a held publication → 409 once it commits, only the winner\'s bytes in place');
+
+    const crashed = await newAsset('Crash while publishing');
+    rmSync(marker, { force: true });
+    setFaults({ holdRename: { marker } });
+    upload(crashed, source).catch(() => {});
+    await waitUntil(() => existsSync(marker), 'the upload reaches the rename');
+    p.child.kill('SIGKILL');
+    await p.exited;
+    setFaults({});
+    p = await start();
+    assert.equal(await statusOf(crashed), 'created', 'the server rolled the claim back');
+    r = await upload(crashed, source);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(await committedFile(crashed), sourceFile(r.json.data.sourceKey));
+    assert.ok(uploadFiles(crashed).includes(sourceFile(r.json.data.sourceKey)));
+    ok('API killed while publishing → claim rolled back by the database, retry → 200');
+
+    // The database drops the session of upload A just before A moves its file:
+    // upload B then claims the asset; A's late move must not replace B's bytes.
+    const dropped = await newAsset('Session dropped before the move');
+    rmSync(marker, { force: true });
+    setFaults({ holdRename: { marker } });
+    const uploadA = upload(dropped, Buffer.alloc(4096, 0xa));
+    await waitUntil(() => existsSync(marker), 'upload A reaches the rename');
+    const [trx] = await mysqlQuery(db, 'SELECT trx_mysql_thread_id AS id FROM information_schema.innodb_trx');
+    await mysqlQuery(db, `KILL ${Number(trx.id)}`);
+    const resultB = await upload(dropped, Buffer.alloc(2048, 0xb));
+    assert.equal(resultB.status, 200, JSON.stringify(resultB.json));
+    const fileB = sourceFile(resultB.json.data.sourceKey);
+    rmSync(marker, { force: true }); // release A
+    const resultA = await uploadA;
+    setFaults({});
+    assert.equal(resultA.status, 500, JSON.stringify(resultA.json));
+    assert.equal(await statusOf(dropped), 'uploaded');
+    assert.equal(await committedFile(dropped), fileB);
+    assert.deepEqual(uploadFiles(dropped), [fileB], 'A removed only its own file');
+    assert.ok(bytesOf(dropped, fileB).equals(Buffer.alloc(2048, 0xb)), 'the committed source holds B\'s bytes');
+    ok('session of upload A killed before its move, B → 200, A → 500: the recorded file holds B\'s bytes, A\'s file removed');
+
+    // Commit outcome: applied but unacknowledged keeps the file, failed removes it
+    const lost = await newAsset('Lost commit');
+    setFaults({ commit: 'lost' });
+    r = await upload(lost, source);
+    setFaults({});
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(await statusOf(lost), 'uploaded');
+    assert.equal(await committedFile(lost), sourceFile(r.json.data.sourceKey));
+    assert.deepEqual(uploadFiles(lost), [sourceFile(r.json.data.sourceKey)]);
+    ok('commit applied but unacknowledged → confirmed by a read-back, 200 with its file kept');
+    const failed = await newAsset('Failed commit');
+    setFaults({ commit: 'fail' });
+    r = await upload(failed, source);
+    setFaults({});
+    assert.equal(r.status, 500, JSON.stringify(r.json));
+    assert.equal(await statusOf(failed), 'created');
+    assert.deepEqual(uploadFiles(failed), [], 'an unclaimed source is not left behind');
+    r = await upload(failed, source);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(uploadFiles(failed), [sourceFile(r.json.data.sourceKey)]);
+    ok('commit failed → 500, asset `created`, no file left; retry → 200');
+
+    // Logo: a rejected settings write deletes the new object and keeps the current logo
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const pngKey = keyOf(r.json.data.logoUrl);
+    const prefix = `${path.posix.dirname(pngKey)}/`;
+    const currentLogo = async () => {
+      const s = await api(port, 'GET', '/v1/settings', undefined, token);
+      return s.json.data.logoUrl ? keyOf(s.json.data.logoUrl) : null;
+    };
+    // The reconcile pass of the API, listing only `listPrefix` (this org's by default), with an age override
+    const reconcile = async (minAgeMs, listPrefix = prefix) => reconcileLogoObjects({
+      prefix: 'settings/',
+      listPages: () => listObjectPages(s3, S3_BUCKET, listPrefix),
+      knownSettingsIds: async (ids) => new Set((await mysqlQuery(db, 'SELECT id FROM settings WHERE id IN (?)', [ids])).map((row) => row.id)),
+      referenced: async (keys) => new Set((await mysqlQuery(db, 'SELECT logo_key FROM settings WHERE logo_key IN (?)', [keys])).map((row) => row.logo_key)),
+      deleteKeys: (keys) => deleteObjectKeys(s3, S3_BUCKET, keys, (key, reason) => { throw new Error(`${key}: ${reason}`); }),
+      now: () => Date.now(),
+      minAgeMs,
+    });
+    await mysqlQuery(db, `CREATE TRIGGER hovod_it_reject_logo BEFORE UPDATE ON settings FOR EACH ROW
+      BEGIN IF NEW.logo_key LIKE '%.jpg' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected settings failure'; END IF; END`);
+    try {
+      r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyJpeg(120, 40)], { ...auth, 'content-type': 'image/jpeg' });
+      assert.equal(r.status, 500, JSON.stringify(r.json));
+    } finally {
+      await mysqlQuery(db, 'DROP TRIGGER IF EXISTS hovod_it_reject_logo');
+    }
+    assert.equal(await currentLogo(), pngKey);
+    assert.deepEqual(await listKeys(prefix), [pngKey], 'the rejected upload is deleted');
+    ok('rejected logo write → 500, current logo kept, rejected object deleted');
+
+    // Lost response, confirmed by a re-read: the swap is treated as done
+    setFaults({ logoUpdate: 'lost' });
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyJpeg(120, 40)], { ...auth, 'content-type': 'image/jpeg' });
+    setFaults({});
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const jpgKey = keyOf(r.json.data.logoUrl);
+    assert.equal(await currentLogo(), jpgKey);
+    assert.deepEqual(await listKeys(prefix), [jpgKey]);
+    ok('logo write applied but unacknowledged, confirmed by a re-read → 200, displaced object deleted');
+
+    // Lost response and an unreachable database: nothing is deleted on the spot, the
+    // boot reconcile of a new replica leaves young objects alone, and a pass past the
+    // age guard keeps the referenced logo and deletes the other (applied and not applied)
+    for (const mode of ['lost', 'dropped']) {
+      const before = await currentLogo();
+      setFaults({ logoUpdate: mode, logoRead: 'fail' });
+      r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/png' });
+      setFaults({});
+      assert.equal(r.status, 500, JSON.stringify(r.json));
+      const keys = await listKeys(prefix);
+      assert.equal(keys.length, 2, JSON.stringify(keys));
+      const after = await currentLogo();
+      const expected = mode === 'lost' ? keys.find((k) => k !== before) : before;
+      assert.equal(after, expected);
+      await redis.del(RECONCILE_LOCK);
+      await stop(p);
+      p = await start();
+      await waitUntil(() => /"msg":"logo reconcile pass"/.test(p.log()), 'the boot reconcile runs', 10_000);
+      assert.deepEqual(await listKeys(prefix), keys, 'objects younger than a day are kept');
+      assert.deepEqual(await reconcile(0), { listed: 2, deleted: 1 });
+      assert.deepEqual(await listKeys(prefix), [expected], 'only the referenced logo remains');
+      assert.equal(await currentLogo(), expected);
+    }
+    ok('logo write outcome unknown and database unreachable → 500, nothing deleted; boot reconcile keeps young objects; past the age guard only the referenced logo remains (applied and not applied)');
+
+    // DELETE whose storage deletion fails: the logo is removed from the settings and the
+    // file is left to the reconcile
+    const lastLogo = await currentLogo();
+    setFaults({ s3Delete: 'fail' });
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(r.json.data, { deleted: true });
+    assert.equal(await currentLogo(), null);
+    assert.deepEqual(await listKeys(prefix), [lastLogo]);
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.deepEqual(r.json.data, { deleted: false });
+    setFaults({});
+    assert.deepEqual(await reconcile(24 * 60 * 60 * 1000), { listed: 1, deleted: 0 }, 'not a day old yet');
+    assert.deepEqual(await reconcile(0), { listed: 1, deleted: 1 });
+    assert.deepEqual(await listKeys(prefix), []);
+    ok('DELETE logo with a failed storage deletion → { deleted:true }, then { deleted:false }; the reconcile reclaims the file once old enough');
+
+    // Another installation sharing the bucket: its settings id is not a row here
+    const foreignPrefix = `settings/other${Date.now().toString(36)}/`;
+    const foreignKey = `${foreignPrefix}logo-live.png`;
+    await s3.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: foreignKey, Body: tinyPng(10, 10), ContentType: 'image/png' }));
+    try {
+      assert.deepEqual(await reconcile(0, foreignPrefix), { listed: 1, deleted: 0 });
+      assert.deepEqual(await listKeys(foreignPrefix), [foreignKey]);
+    } finally {
+      await deleteObjectKeys(s3, S3_BUCKET, [foreignKey], () => {});
+    }
+    ok("a logo under another installation's settings id → never deleted, even past the age guard");
+  } finally {
+    await stop(p);
+    redis.disconnect();
+    rmSync(faultDir, { recursive: true, force: true });
   }
 }
 
@@ -329,6 +759,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     r = await api(port, 'POST', '/v1/billing/webhook', evt('evt_1', 'customer.created', { id: 'cus_1' }));
     assert.equal(r.status, 400); ok('webhook without signature → 400');
     const p1 = evt('evt_1', 'customer.created', { id: 'cus_1' });
+    r = await rawSend(port, 'POST', '/v1/billing/webhook', [Buffer.alloc(1024 * 1024, 0x20), Buffer.alloc(1024 * 1024 + 1, 0x20)], { 'content-type': 'application/json', 'stripe-signature': sign(p1) });
+    assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('webhook body above 2 MiB (chunked) → 413');
     r = await api(port, 'POST', '/v1/billing/webhook', p1, undefined, { 'stripe-signature': 't=1,v1=deadbeef' });
     assert.equal(r.status, 400); ok('webhook with a bad signature → 400');
     r = await api(port, 'POST', '/v1/billing/webhook', p1, undefined, { 'stripe-signature': sign(p1) });

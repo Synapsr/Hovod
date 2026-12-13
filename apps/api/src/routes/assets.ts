@@ -1,9 +1,8 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -22,6 +21,8 @@ import { reverifyCredential } from '../middleware/auth.js';
 import { generateVttFromSegments } from '../services/vtt.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { assertCanStartEncoding } from '../services/usage.js';
+import { BODY_LIMITS, PayloadTooLargeError, assertContentLengthWithin, formatBytes, streamWithLimit, useRawBufferParser } from '../services/body-limit.js';
+import { inspectImage } from '../services/image-sniff.js';
 import { LIST_DEFAULT_LIMIT, parseAssetListQuery, metadataFilterConditions, hasAssetListFilters } from '../services/asset-list.js';
 
 const customMetadataSchema = z.record(
@@ -353,28 +354,43 @@ export async function assetRoutes(app: FastifyInstance) {
     });
 
     scope.put<{ Params: { id: string } }>('/v1/assets/:id/upload', {
-      bodyLimit: 5_368_709_120, // 5 GB
+      bodyLimit: BODY_LIMITS.VIDEO_UPLOAD,
     }, async (request, reply) => {
-      // Publish the file under the same lock as DELETE, then release
-      // the connection before streaming the body.
-      const { asset, uploadDir, filePath } = await withAssetWrite(request, async (asset) => {
+      // Every attempt writes and publishes its own files. The name committed in
+      // `source_key` with the `uploaded` status is the only one the worker
+      // reads, so an attempt that loses (or whose session dies before it moves
+      // its file) can never overwrite or stand in for the committed source.
+      // The staging file is created under the same lock as DELETE, which then
+      // sees the upload in progress; the connection is released before the
+      // body is streamed.
+      const attemptId = nanoid(12);
+      const { asset, sourceKey, filePath, stagingPath } = await withAssetWrite(request, async (asset) => {
         if (asset.status !== ASSET_STATUS.CREATED) throw new AppError(409, 'Asset already has a source');
-
+        // The streamed body bypasses Fastify's own accounting: check the declared
+        // size here and count the bytes actually received below.
+        assertContentLengthWithin(request.headers['content-length'], BODY_LIMITS.VIDEO_UPLOAD);
+        const sourceKey = getSourceKey(asset.id, attemptId);
         const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
         await mkdir(uploadDir, { recursive: true });
-        const filePath = path.join(uploadDir, 'input.mp4');
-        await writeFile(filePath, '');
-        return { asset, uploadDir, filePath };
+        const filePath = path.join(uploadDir, path.posix.basename(sourceKey));
+        const stagingPath = path.join(uploadDir, `input.${attemptId}.part`);
+        await writeFile(stagingPath, '', { flag: 'wx' });
+        return { asset, sourceKey, filePath, stagingPath };
       });
+      const removeStaging = () => rm(stagingPath, { force: true })
+        .catch((err) => request.log.warn({ err, assetId: asset.id }, 'could not remove staged upload'));
 
       try {
-        await pipeline(request.body as Readable, createWriteStream(filePath, { flags: 'r+' }));
+        // `r+` never recreates a staging file that a deletion has removed
+        await streamWithLimit(request.body as Readable | undefined, BODY_LIMITS.VIDEO_UPLOAD, createWriteStream(stagingPath, { flags: 'r+' }));
       } catch (err) {
-        // A client that disconnects mid-upload (or blows the body limit) used to
-        // leave a truncated input.mp4 behind that the worker would happily try to
+        // A client that disconnects (before or during the copy) or blows the body
+        // limit must not leave a truncated source the worker would try to
         // transcode. Drop it and leave the asset in `created` so it can be retried.
-        await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
-        const hint = 'Upload was interrupted before the file was complete — please retry';
+        await removeStaging();
+        const hint = err instanceof PayloadTooLargeError
+          ? `File exceeds the ${formatBytes(BODY_LIMITS.VIDEO_UPLOAD)} direct upload limit — use the multipart upload instead`
+          : 'Upload was interrupted before the file was complete — please retry';
         await db.update(assets)
           .set({ status: ASSET_STATUS.CREATED, sourceKey: null, errorMessage: hint })
           .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)))
@@ -389,19 +405,43 @@ export async function assetRoutes(app: FastifyInstance) {
       try {
         await reverifyCredential(request);
       } catch (err) {
-        await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
+        await removeStaging();
         throw err;
       }
 
-      const sourceKey = getSourceKey(asset.id);
-      const updateResult = await db.update(assets)
-        .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
-        .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
-
-      if (updateResult[0].affectedRows === 0) {
-        return reply.code(409).send({ error: 'Asset was modified concurrently' });
+      // Claim and publish in one transaction: the conditional update locks the row
+      // and records this attempt's file name, the file is moved into place, and
+      // only then is `uploaded` committed. Until that commit every other reader
+      // (a process request included) still sees `created`, a concurrent upload
+      // waits on the row lock and then finds the asset taken, and any failure
+      // rolls the claim back on the server side, even if this process dies.
+      let published = false;
+      let claimed = false;
+      try {
+        claimed = await db.transaction(async (tx) => {
+          const [result] = await tx.update(assets)
+            .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
+            .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
+          if (result.affectedRows === 0) return false;
+          await rename(stagingPath, filePath);
+          published = true;
+          return true;
+        });
+      } catch (err) {
+        // The file is in place but the commit failed or was not acknowledged:
+        // keep it only if the database recorded this very attempt.
+        if (published && await settleUnacknowledgedSource(asset.id, sourceKey, filePath, request.log)) {
+          claimed = true;
+        } else if (!isLockContention(err)) {
+          throw err;
+        }
+      } finally {
+        // This request's own staging file, on every outcome (already gone once
+        // renamed), removed before anything is answered
+        await removeStaging();
       }
 
+      if (!claimed) return reply.code(409).send({ error: 'Asset was modified concurrently' });
       return { data: { id: asset.id, sourceKey, status: ASSET_STATUS.UPLOADED } };
     });
   });
@@ -511,16 +551,13 @@ export async function assetRoutes(app: FastifyInstance) {
   /* Delete asset (hard delete: DB + S3) */
   app.delete<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
     const asset = await withAssetWrite(request, async (asset, db) => {
-      const localSource = path.join(env.UPLOAD_DIR, asset.id, 'input.mp4');
+      const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       const uploading = new AppError(409, 'An upload is in progress. Finish it or retry after expiry.', 'asset_busy');
       const redis = await transcodeQueue.client;
       if (await redis.exists(uploadMarker(asset.id))) throw uploading;
       if (asset.status === ASSET_STATUS.CREATED) {
         const cutoff = Date.now() - 3_600_000;
-        const file = await stat(localSource).catch((err: NodeJS.ErrnoException) => {
-          if (err.code !== 'ENOENT') throw err;
-        });
-        if (file && file.mtimeMs >= cutoff) throw uploading;
+        if (await hasFileWrittenSince(uploadDir, cutoff)) throw uploading;
       }
 
       const pending = await db.select({ id: jobs.id, status: jobs.status, updatedAt: jobs.updatedAt }).from(jobs)
@@ -587,8 +624,8 @@ export async function assetRoutes(app: FastifyInstance) {
           request.log.error({ assetId: asset.id, failures }, 'Asset objects remain after deletion retries');
           throw new AppError(502, `Could not delete ${failures.length} object(s). Retry deletion.`, 'asset_delete_incomplete');
         }
-        await rm(localSource, { force: true });
-        await rmdir(path.dirname(localSource)).catch(() => {}); // Best effort, only if empty
+        // The committed source and any staged attempt (`input.<attempt>.part`)
+        await rm(uploadDir, { recursive: true, force: true });
       } catch (err) {
         if (err instanceof AppError) throw err;
         request.log.error({ err, assetId: asset.id }, 'Asset storage cleanup failed');
@@ -639,41 +676,32 @@ export async function assetRoutes(app: FastifyInstance) {
 
   /* Upload custom thumbnail */
   app.register(async function thumbnailUpload(scope) {
-    scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('*', function (_req, payload, done) {
-      done(null, payload);
-    });
+    useRawBufferParser(scope);
 
-    scope.put<{ Params: { id: string }; Body: AsyncIterable<Buffer> }>('/v1/assets/:id/thumbnail', {
-      bodyLimit: 10_485_760, // 10 MB
+    scope.put<{ Params: { id: string }; Body: Buffer }>('/v1/assets/:id/thumbnail', {
+      bodyLimit: BODY_LIMITS.THUMBNAIL,
     }, async (request) => {
-      const contentType = (request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      const extMap: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
-      const ext = extMap[contentType];
-      if (!ext) throw new AppError(400, 'Unsupported image type — use JPG, PNG, or WebP');
-      const chunks: Buffer[] = [];
-      for await (const chunk of request.body) {
-        chunks.push(chunk);
-      }
-      const buffer = Buffer.concat(chunks);
-      if (buffer.length === 0) throw new AppError(400, 'Empty image file');
-      await reverifyCredential(request); // the sender must still have access once the body is in
+      // Type and dimensions come from the file itself, never from the Content-Type header.
+      // The body is buffered, so the access recheck after its arrival already ran.
+      const image = inspectImage(request.body);
 
       return withAssetWrite(request, async (asset, db) => {
         // Unique key per upload so the public URL changes on every replacement (cache-bust by design)
-        const thumbnailKey = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/custom-thumbnail-${nanoid(8)}.${ext}`;
+        const thumbnailKey = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/custom-thumbnail-${nanoid(8)}.${image.ext}`;
 
         await s3Client.send(new PutObjectCommand({
           Bucket: env.S3_BUCKET,
           Key: thumbnailKey,
-          Body: buffer,
-          ContentType: contentType,
+          Body: request.body,
+          ContentType: image.mime,
           ACL: 'public-read',
         }));
 
         // Remove the previous custom thumbnail to avoid orphaned objects
         if (asset.customThumbnailKey && asset.customThumbnailKey !== thumbnailKey) {
-          await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.customThumbnailKey })).catch(() => {});
+          const previousKey = asset.customThumbnailKey;
+          await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: previousKey }))
+            .catch((err) => request.log.warn({ key: previousKey, reason: (err as Error).message }, 'could not delete a replaced thumbnail object'));
         }
 
         await db.update(assets).set({ customThumbnailKey: thumbnailKey }).where(eq(assets.id, asset.id));
@@ -814,4 +842,57 @@ export async function assetRoutes(app: FastifyInstance) {
       return { data: { id: asset.id, updated: ['chapters'] } };
     });
   });
+}
+
+/* ─── Direct upload publication ──────────────────────────── */
+
+/**
+ * Whether a direct upload is still writing into the asset's upload directory:
+ * each attempt stages into its own `input.<attempt>.part` file (older uploads
+ * wrote `input.mp4`), so any file modified since `cutoff` counts.
+ */
+async function hasFileWrittenSince(dir: string, cutoff: number): Promise<boolean> {
+  const names = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err;
+    return [] as string[];
+  });
+  for (const name of names) {
+    const file = await stat(path.join(dir, name)).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err;
+    });
+    if (file && file.mtimeMs >= cutoff) return true;
+  }
+  return false;
+}
+
+/** Lock wait timeout or deadlock: another request holds the asset row. */
+function isLockContention(err: unknown): boolean {
+  const errno = (err as { errno?: unknown })?.errno;
+  return errno === 1205 || errno === 1213;
+}
+
+/**
+ * After a failed or unacknowledged commit, read back which attempt the asset
+ * records. The read is a locking one, so it waits for a commit of this attempt
+ * still in flight on the server; once it gets the row, this attempt's
+ * transaction has either committed (the upload succeeded) or rolled back. In the
+ * second case the file belongs to no claim and is removed: its name is unique to
+ * this attempt, so the committed source (another attempt's file) is never
+ * touched. If the database cannot be read the file is left in place; the worker
+ * never reads a file the asset does not name, and the asset's upload directory
+ * is removed once it has been processed.
+ */
+async function settleUnacknowledgedSource(assetId: string, sourceKey: string, filePath: string, log: FastifyBaseLogger): Promise<boolean> {
+  try {
+    const [row] = await db.select({ status: assets.status, sourceKey: assets.sourceKey })
+      .from(assets)
+      .where(eq(assets.id, assetId))
+      .for('update');
+    if (row && row.status !== ASSET_STATUS.CREATED && row.sourceKey === sourceKey) return true;
+    await rm(filePath, { force: true });
+    return false;
+  } catch (err) {
+    log.warn({ err, assetId, sourceKey }, 'could not settle an unacknowledged upload; its file is never read and goes with the upload directory');
+    return false;
+  }
 }

@@ -27,6 +27,7 @@ import { registerDashboard } from './dashboard.js';
 import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
+import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
 
 const app = Fastify({
   logger: loggerOptions,
@@ -192,10 +193,12 @@ registerDashboard(app, dashboardDir, { indexable: publicPagesIndexable });
 /* ─── Graceful shutdown ──────────────────────────────────── */
 
 let reconcile: ReconcileScheduler | null = null;
+let logoReconcile: LogoReconcileScheduler | null = null;
 
 async function shutdown(signal: string) {
   app.log.info(`Received ${signal}, shutting down...`);
   await reconcile?.stop();
+  await logoReconcile?.stop();
   await app.close();
   process.exit(0);
 }
@@ -223,6 +226,7 @@ const start = async () => {
   await scheduleAnalyticsJobs();
   await app.listen({ port: env.PORT, host: '0.0.0.0' });
   reconcile = startReconcileScheduler(app.log);
+  logoReconcile = startLogoReconcile(app.log);
 
   const dashboardMode = existsSync(dashboardDir) ? `built-in (:${env.PORT})` : appUrl;
   const lines: [string, string][] = [
