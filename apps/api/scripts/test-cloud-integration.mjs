@@ -431,16 +431,45 @@ await resetDb('hovod_it_selfhost');
     await waitReady(BASE_PORT, p.exited);
     assert.ok(p.log().includes('hovod-cli reset-password admin@localhost'));
     assert.ok(!p.log().includes('Password:'), 'bootstrap must not print a password');
-    const email = 'admin@localhost';
+  } finally {
+    p.child.kill('SIGTERM');
+    await p.exited;
+  }
+}
+
+// Reproduce the state left by a release that printed the bootstrap password.
+{
+  const { hashPassword } = await import('../dist/services/cloud.js');
+  const email = 'admin@localhost';
+  const oldPassword = 'legacy-printed-password';
+  const c = await mysql.createConnection(dbUrl('hovod_it_selfhost'));
+  const otherUsers = () => c.query('SELECT id, password_hash, token_version FROM users WHERE email <> ? ORDER BY id', [email]);
+  const [before] = await otherUsers();
+  await c.query('UPDATE users SET password_hash = ?, token_version = 3 WHERE email = ?', [hashPassword(oldPassword), email]);
+  await c.query("DELETE FROM schema_migrations WHERE name = '0007_disable_legacy_admin_password.sql'");
+
+  const p = boot({ DB: 'hovod_it_selfhost' }, BASE_PORT);
+  try {
+    await waitReady(BASE_PORT, p.exited);
+    const [[admin]] = await c.query('SELECT password_hash, token_version FROM users WHERE email = ?', [email]);
+    assert.equal(admin.password_hash, '!');
+    assert.equal(admin.token_version, 4);
+    const [after] = await otherUsers();
+    assert.deepEqual(after, before);
+    const denied = await api(BASE_PORT, 'POST', '/v1/auth/login', { email, password: oldPassword });
+    assert.equal(denied.status, 401);
+    ok('upgrade disables the printed admin password and invalidates only admin sessions');
+
     const password = 'new-admin-password';
     const token = await cliResetToken(email);
     const reset = await api(BASE_PORT, 'POST', '/v1/auth/reset-password', { token, password });
     assert.equal(reset.status, 200);
     const login = await api(BASE_PORT, 'POST', '/v1/auth/login', { email, password });
     assert.equal(login.status, 200);
-    assert.ok(!p.log().includes(token) && !p.log().includes(password));
+    assert.ok(!p.log().includes(token) && !p.log().includes(password) && !p.log().includes(oldPassword));
     ok('legacy admin can reset via CLI and sign back in without logging credentials');
   } finally {
+    await c.end();
     p.child.kill('SIGTERM');
     await p.exited;
   }
@@ -856,6 +885,13 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 500); ok('subscription event → syncSubscription → Stripe unreachable with fake key → 500 (Stripe retries)');
     r = await api(port, 'POST', '/v1/billing/webhook', p2, undefined, { 'stripe-signature': sign(p2) });
     assert.equal(r.status, 500); assert.notEqual(r.json?.duplicate, true); ok('retry of the failed event is processed again (row released), not treated as duplicate');
+
+    const failed = p.log().split('\n').find((line) => line.includes('"msg":"stripe webhook failed"'));
+    assert.ok(failed, 'failed webhook should log an error');
+    const { err } = JSON.parse(failed);
+    assert.ok(err.message && err.stack.includes('    at '));
+    assert.ok(!failed.includes(CLOUD_ENV.STRIPE_SECRET_KEY));
+    ok('failed Stripe webhook logs a message and stack without the API key');
 
     assert.ok(/cloud \(Stripe, plan limits\)/.test(p.log())); ok('banner shows cloud mode');
     assert.ok(/\[reconcile\] scheduled/.test(p.log())); ok('reconcile scheduler started');

@@ -84,12 +84,6 @@ jobs:
         run: npm run i18n:report -w @hovod/dashboard
         continue-on-error: true
 
-      - name: Run cloud suites or report missing stack in the job summary
-        working-directory: apps/api
-        run: |
-          node scripts/test-cloud-integration.mjs
-          node scripts/test-cloud-worker.mjs
-
       - name: Asset filters, JSON repair, org access and account language (MySQL and MariaDB)
         run: |
           for port in 33306 33307; do
@@ -176,10 +170,29 @@ jobs:
     name: Smoke test (all-in-one + MinIO)
     runs-on: ubuntu-24.04
     needs: docker
+    # Keep the cloud suites isolated from the all-in-one database and queues.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 33307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 63790:6379
     env:
       HOVOD_PORT: 3000
       S3_BUCKET: hovod-vod
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           name: hovod-image
@@ -196,7 +209,7 @@ jobs:
           minio_fixture="$RUNNER_TEMP/minio-fixture"
           docker network create hovod-ci
           # Reuse the tested runtime image; bypass Hovod's service supervisor.
-          docker run -d --name minio --network hovod-ci --no-healthcheck \
+          docker run -d --name minio --network hovod-ci --no-healthcheck -p 127.0.0.1:9000:9000 \
             -v "$minio_fixture/minio:/usr/local/bin/minio:ro" \
             -v "$minio_fixture/mc:/usr/local/bin/mc:ro" \
             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
@@ -213,6 +226,17 @@ jobs:
           echo '::error::MinIO bucket setup did not succeed'
           docker logs minio
           exit 1
+
+      - name: Cloud API and worker integration tests
+        run: |
+          # Use the built API, worker, FFmpeg and dependencies from the release image.
+          docker run --rm --network host --no-healthcheck --entrypoint /bin/sh \
+            -v "$PWD/apps/api/scripts:/app/apps/api/scripts:ro" \
+            -v "$PWD/scripts:/app/scripts:ro" \
+            -e HOVOD_TEST_STACK=1 hovod:ci -ec '
+              node apps/api/scripts/test-cloud-integration.mjs
+              node apps/api/scripts/test-cloud-worker.mjs
+            '
 
       - name: Start Hovod (all-in-one, embedded MariaDB + Redis)
         run: |
