@@ -357,7 +357,7 @@ console.log('\n[B] ingestion → read model');
   ok('all-time on the deleted asset counts the 2020 session', () => assert.equal(statsDAll.summary.views, 1));
 
   const over = await svc.getOverviewAnalytics('orgX', '7d', pool, readNow);
-  ok('overview: org totals + top assets exclude deleted, totalAssets excludes deleted', () => {
+  ok('overview: org totals + top assets + top referrers exclude deleted, totalAssets excludes deleted', () => {
     assert.equal(over.summary.views, 3);
     assert.equal(over.summary.uniqueViewers, 3);
     assert.equal(over.summary.watchTimeSec, 201);
@@ -366,11 +366,84 @@ console.log('\n[B] ingestion → read model');
     assert.deepEqual(over.topAssets.map((a) => a.assetId), ['assetR']);
     assert.equal(over.topAssets[0].views, 3);
     assert.equal(over.topAssets[0].engagementScore, 63);
+    assert.deepEqual(over.topReferrers, [{ referrer: 'example.com', views: 3 }]);
+    // No views in the previous 7d window -> deltas present with null baselines
+    assert.deepEqual(over.deltas, {
+      views: null,
+      uniqueViewers: null,
+      watchTimeSec: null,
+      avgWatchPercent: null,
+      completionRate: null,
+      engagementScore: null,
+      bufferRatio: null,
+      errorCount: null,
+    });
     assert.equal(over.granularity, 'hour');
   });
+
+  // Previous-period deltas (equal-length window [now-14d, now-7d) with same VIEW_COND) + daily CSV
+  {
+    const prevTime = new Date(readNow.getTime() - 10 * 86_400_000); // inside previous 7d window
+    const tooOld = new Date(readNow.getTime() - 15 * 86_400_000); // before previous 7d window
+    // 2 valid views in previous 7d: watched 50s (50%, not completed, 1 error) and 100s (100%, completed, 0 errors),
+    // plus 1 unstarted session (watched 0, max_position 0 -> must NOT count as a view), plus 1 session outside the prior window.
+    await pool.query(
+      `INSERT INTO playback_sessions
+        (id, asset_id, org_id, playback_id, viewer_id, device_type, referrer, started_at, last_seen_at,
+         watched_sec, max_position_sec, duration_sec, error_count, buffer_count, buffer_ms, completed)
+       VALUES
+        ('prevSess00000001', 'assetR', 'orgX', 'pbReady', 'prevViewer000001', 'desktop', NULL, ?, ?, 50, 50, 100, 1, 0, 0, 0),
+        ('prevSess00000002', 'assetR', 'orgX', 'pbReady', 'prevViewer000002', 'mobile', 'https://docs.hovod.dev/guide', ?, ?, 100, 100, 100, 0, 0, 0, 1),
+        ('prevSessUnstart1', 'assetR', 'orgX', 'pbReady', 'prevViewer000003', 'desktop', NULL, ?, ?, 0, 0, 100, 0, 0, 0, 0),
+        ('prevSessTooOld01', 'assetR', 'orgX', 'pbReady', 'prevViewer000004', 'desktop', NULL, ?, ?, 80, 80, 100, 0, 0, 0, 0)`,
+      [prevTime, prevTime, prevTime, prevTime, prevTime, prevTime, tooOld, tooOld],
+    );
+
+    const overWithPrev = await svc.getOverviewAnalytics('orgX', '7d', pool, readNow);
+    ok('overview 7d deltas compare against previous 7d with the same view definition', () => {
+      // Current: views=3, uniqueViewers=3, watchTime=201, avgWatch=72.5, completion=33.3, engagement=63, bufferRatio=0.9, errorCount=0
+      // Previous: views=2, uniqueViewers=2, watchTime=150, avgWatch=75.0, completion=50.0, engagement=65 (0.6*75+0.3*50+0.1*50), bufferRatio=0, errorCount=1
+      assert.deepEqual(overWithPrev.deltas, {
+        views: 50,
+        uniqueViewers: 50,
+        watchTimeSec: 34,
+        avgWatchPercent: -2.5,
+        completionRate: -16.7,
+        engagementScore: -2,
+        bufferRatio: 0.9,
+        errorCount: -100,
+      });
+    });
+
+    const over30 = await svc.getOverviewAnalytics('orgX', '30d', pool, readNow);
+    ok('overview 30d topReferrers groups hosts and direct sessions across the org', () => {
+      assert.deepEqual(over30.topReferrers, [
+        { referrer: 'example.com', views: 3 },
+        { referrer: '(direct)', views: 2 },
+        { referrer: 'docs.hovod.dev', views: 1 },
+      ]);
+    });
+
+    const daily7 = await svc.getOverviewDailySeries('orgX', '7d', pool, readNow);
+    const csv7 = svc.formatDailySeriesCsv(daily7);
+    ok('daily series export for 7d produces UTC YYYY-MM-DD rows and valid CSV', () => {
+      assert.ok(daily7.length >= 7 && daily7.length <= 8, String(daily7.length));
+      assert.ok(daily7.every((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.date)));
+      const nonZero = daily7.filter((p) => p.views > 0);
+      assert.deepEqual(nonZero, [{ date: '2026-09-04', views: 3, uniqueViewers: 3, watchTimeSec: 201 }]);
+      const lines = csv7.trim().split('\n');
+      assert.equal(lines[0], 'date,views,unique_viewers,watch_time_sec');
+      assert.equal(lines.length, daily7.length + 1);
+      assert.ok(lines.includes('2026-09-04,3,3,201'));
+    });
+
+    await pool.query("DELETE FROM playback_sessions WHERE id IN ('prevSess00000001', 'prevSess00000002', 'prevSessUnstart1', 'prevSessTooOld01')");
+  }
+
   const overAll = await svc.getOverviewAnalytics('orgX', 'all', pool, readNow);
-  ok('overview all-time: deleted asset sessions count in totals but not in top assets', () => {
+  ok('overview all-time: deleted asset sessions count in totals but not in top assets, deltas is null', () => {
     assert.equal(overAll.summary.views, 4);
+    assert.equal(overAll.deltas, null);
     assert.deepEqual(overAll.topAssets.map((a) => a.assetId), ['assetR']);
     assert.equal(overAll.granularity, 'day');
   });
@@ -407,6 +480,37 @@ console.log('\n[B] ingestion → read model');
   const [[tz]] = await pool.query<mysql.RowDataPacket[]>('SELECT @@session.time_zone AS tz');
   ok("pool session time_zone is '+00:00'", () => assert.equal(tz.tz, '+00:00'));
 
+  // HTTP route checks for overview (deltas + topReferrers) and CSV export
+  const { default: Fastify } = await import('fastify');
+  const { analyticsRoutes } = await import('../src/routes/analytics.js');
+  const { pool: defaultPool } = await import('../src/db.js');
+  const app = Fastify();
+  app.addHook('preHandler', async (request) => {
+    request.orgId = 'orgX';
+  });
+  await app.register(analyticsRoutes);
+
+  const overviewRes = await app.inject({ method: 'GET', url: '/v1/analytics/overview?period=all' });
+  ok('GET /v1/analytics/overview returns deltas and topReferrers', () => {
+    assert.equal(overviewRes.statusCode, 200);
+    const body = overviewRes.json() as { data: { summary: { views: number }; deltas: unknown; topReferrers: Array<{ referrer: string; views: number }> } };
+    assert.equal(body.data.summary.views, 3);
+    assert.equal(body.data.deltas, null);
+    assert.deepEqual(body.data.topReferrers, [{ referrer: 'example.com', views: 3 }]);
+  });
+
+  const csvRes = await app.inject({ method: 'GET', url: '/v1/analytics/overview/export?period=all' });
+  ok('GET /v1/analytics/overview/export returns text/csv daily series', () => {
+    assert.equal(csvRes.statusCode, 200);
+    assert.match(String(csvRes.headers['content-type']), /^text\/csv/);
+    assert.match(String(csvRes.headers['content-disposition']), /hovod-analytics-all\.csv/);
+    const lines = csvRes.body.trim().split('\n');
+    assert.equal(lines[0], 'date,views,unique_viewers,watch_time_sec');
+    assert.ok(lines.includes('2026-09-04,3,3,201'));
+  });
+
+  await app.close();
+  await defaultPool.end();
   await pool.end();
 }
 

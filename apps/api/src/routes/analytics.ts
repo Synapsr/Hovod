@@ -7,6 +7,8 @@ import {
   getAssetAnalytics,
   getDailySessions,
   getOverviewAnalytics,
+  getOverviewDailySeries,
+  formatDailySeriesCsv,
   type IngestEvent,
 } from '../services/analytics.js';
 
@@ -120,6 +122,20 @@ export async function analyticsRoutes(app: FastifyInstance) {
       const period = periodSchema.parse(request.query.period);
       const data = await getOverviewAnalytics(request.orgId!, period);
       return { data };
+    },
+  );
+
+  /* Organization daily series CSV export */
+  app.get<{ Querystring: { period?: string } }>(
+    '/v1/analytics/overview/export',
+    async (request, reply) => {
+      const period = periodSchema.parse(request.query.period);
+      const points = await getOverviewDailySeries(request.orgId!, period);
+      reply
+        .header('Content-Type', 'text/csv; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="hovod-analytics-${period}.csv"`)
+        .header('Cache-Control', 'no-store');
+      return formatDailySeriesCsv(points);
     },
   );
 }
