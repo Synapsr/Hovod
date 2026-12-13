@@ -1,4 +1,4 @@
-import { writeFile, mkdir, unlink } from 'node:fs/promises';
+import { writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
@@ -30,6 +30,8 @@ export interface AiProcessOptions {
   aiOptions?: { transcription?: boolean; subtitles?: boolean; chapters?: boolean };
 }
 
+type Track = typeof S3_PATHS.AI_TRANSCRIPT | typeof S3_PATHS.AI_SUBTITLES | typeof S3_PATHS.AI_CHAPTERS;
+
 /**
  * Runs the full AI processing pipeline:
  * 1. Extract audio from video (FFmpeg)
@@ -40,25 +42,29 @@ export interface AiProcessOptions {
  * Each step updates its status independently. Failures are non-fatal —
  * the asset remains READY regardless of AI outcome.
  *
- * Resolves to `true` when the pipeline ran (outputs may exist in `<outputDir>/ai`)
- * and `false` when it was skipped.
+ * Returns only fully written tracks, including any completed before a later failure.
  */
-export async function processAi(opts: AiProcessOptions): Promise<boolean> {
+export async function processAi(opts: AiProcessOptions): Promise<Track[]> {
   const { assetId, aiJobId, sourcePath, outputDir, durationSec, audioStreamIndex, db, aiOptions } = opts;
 
   if (!isAiConfigured() || aiOptions?.transcription === false) {
     await db.update(aiJobs).set({ status: AI_JOB_STATUS.SKIPPED }).where(eq(aiJobs.id, aiJobId));
-    return false;
+    return [];
   }
 
   if (audioStreamIndex === null) {
     console.log('[ai] Source has no audio stream, skipping transcription');
     await db.update(aiJobs).set({ status: AI_JOB_STATUS.SKIPPED, errorMessage: 'Source has no audio stream' }).where(eq(aiJobs.id, aiJobId));
-    return false;
+    return [];
   }
 
-  const aiDir = path.join(outputDir, 'ai');
-  await mkdir(aiDir, { recursive: true });
+  await mkdir(path.join(outputDir, S3_PATHS.AI_DIR), { recursive: true });
+  const tracks: Track[] = [];
+  const saveTrack = async (track: Track, content: string) => {
+    await writeFile(path.join(outputDir, track), content, 'utf-8');
+    tracks.push(track);
+  };
+  let audioDir: string | undefined;
 
   const s3Prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`;
 
@@ -67,20 +73,18 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
 
     /* Step 1: Extract audio (chunked to stay under the Whisper upload limit) */
     console.log('[ai] Extracting audio...');
-    const audioChunks = await extractAudio(sourcePath, aiDir, { durationSec, audioStreamIndex });
+    audioDir = await mkdtemp(path.join(outputDir, 'audio-'));
+    const audioChunks = await extractAudio(sourcePath, audioDir, { durationSec, audioStreamIndex });
 
     /* Step 2: Transcribe */
     console.log(`[ai] Transcribing (${audioChunks.length} chunk${audioChunks.length === 1 ? '' : 's'})...`);
     await db.update(aiJobs).set({ transcriptionStatus: AI_STEP_STATUS.PROCESSING }).where(eq(aiJobs.id, aiJobId));
 
     const whisper = createWhisper();
-    const transcript = await transcribeChunks(whisper, audioChunks, AUDIO_CHUNK_SECONDS).finally(
-      // Audio chunks are never uploaded — remove them regardless of outcome
-      () => Promise.all(audioChunks.map((p) => unlink(p).catch(() => {}))),
-    );
+    const transcript = await transcribeChunks(whisper, audioChunks, AUDIO_CHUNK_SECONDS);
 
     const transcriptJson = JSON.stringify(transcript, null, 2);
-    await writeFile(path.join(aiDir, 'transcript.json'), transcriptJson, 'utf-8');
+    await saveTrack(S3_PATHS.AI_TRANSCRIPT, transcriptJson);
 
     await db.update(aiJobs).set({
       transcriptionStatus: AI_STEP_STATUS.COMPLETED,
@@ -94,7 +98,7 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
       await db.update(aiJobs).set({ subtitlesStatus: AI_STEP_STATUS.PROCESSING }).where(eq(aiJobs.id, aiJobId));
 
       const vtt = generateVtt(transcript);
-      await writeFile(path.join(aiDir, 'subtitles.vtt'), vtt, 'utf-8');
+      await saveTrack(S3_PATHS.AI_SUBTITLES, vtt);
 
       await db.update(aiJobs).set({
         subtitlesStatus: AI_STEP_STATUS.COMPLETED,
@@ -112,7 +116,7 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
       const llm = createLlm();
       const chapters = await llm.generateChapters(transcript.text, durationSec);
       const chaptersJson = JSON.stringify({ chapters }, null, 2);
-      await writeFile(path.join(aiDir, 'chapters.json'), chaptersJson, 'utf-8');
+      await saveTrack(S3_PATHS.AI_CHAPTERS, chaptersJson);
 
       await db.update(aiJobs).set({
         chaptersStatus: AI_STEP_STATUS.COMPLETED,
@@ -125,7 +129,6 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
     /* Done */
     await db.update(aiJobs).set({ status: AI_JOB_STATUS.COMPLETED }).where(eq(aiJobs.id, aiJobId));
     console.log(`[ai] Completed for asset ${assetId}`);
-    return true;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown AI error';
     console.error(`[ai] Failed for asset ${assetId}:`, message);
@@ -140,6 +143,12 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
       subtitlesStatus: failIfRunning(aiJobs.subtitlesStatus),
       chaptersStatus: failIfRunning(aiJobs.chaptersStatus),
     }).where(eq(aiJobs.id, aiJobId)).catch(() => {});
-    return true;
+  } finally {
+    if (audioDir) {
+      await rm(audioDir, { recursive: true, force: true }).catch((err) => {
+        console.warn(`[worker] Failed to remove audio chunks for ${assetId}: ${err.message}`);
+      });
+    }
   }
+  return tracks;
 }

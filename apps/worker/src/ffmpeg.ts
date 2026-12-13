@@ -1,4 +1,8 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const capture = promisify(execFile);
+const LOCAL_INPUT = ['-protocol_whitelist', 'file'];
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour default
 const STDERR_RING_SIZE = 40;
@@ -46,7 +50,7 @@ export async function runFfmpeg(args: string[], timeoutMsOrOptions?: number | Ru
 
   return new Promise<void>((resolve, reject) => {
     // warnings/errors only (kept in the ring buffer for error reporting) + periodic progress stats
-    const proc = spawn('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'warning', '-stats', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'warning', '-stats', ...LOCAL_INPUT, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     let killed = false;
     let killTimer: NodeJS.Timeout | null = null;
     const ring: string[] = [];
@@ -85,7 +89,6 @@ export async function runFfmpeg(args: string[], timeoutMsOrOptions?: number | Ru
       proc.kill('SIGTERM');
       // Force kill after 5s if SIGTERM doesn't work
       killTimer = setTimeout(() => proc.kill('SIGKILL'), 5000);
-      reject(new Error(`FFmpeg process timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
 
     proc.on('error', (err) => {
@@ -98,7 +101,7 @@ export async function runFfmpeg(args: string[], timeoutMsOrOptions?: number | Ru
       clearTimeout(timeout);
       if (killTimer) clearTimeout(killTimer);
       if (partial) pushLine(partial);
-      if (killed) return; // Already rejected by timeout
+      if (killed) return reject(new Error(`FFmpeg process timed out after ${Math.round(timeoutMs / 1000)}s`));
       if (code === 0) return resolve();
 
       const detail = pickErrorLine(ring);
@@ -171,26 +174,29 @@ function parseRotation(stream: FfprobeStream): number {
   return rotation;
 }
 
-function runFfprobe(args: string[]): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn('ffprobe', ['-v', 'error', '-of', 'json', ...args]);
-    let stdout = '';
-    let stderr = '';
-    proc.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
-    proc.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
-    proc.on('error', (err) => reject(new Error(`Failed to start ffprobe: ${err.message}`)));
-    proc.on('close', (code) => {
-      if (code !== 0) {
-        const detail = stderr.trim().split('\n').filter(Boolean).pop();
-        return reject(new Error(`ffprobe exited with code ${code}${detail ? `: ${detail.slice(0, 300)}` : ''}`));
-      }
-      try {
-        resolve(JSON.parse(stdout || '{}'));
-      } catch {
-        reject(new Error('Failed to parse ffprobe output'));
-      }
+// execFile caps each pipe independently and waits for close after killing the child.
+export async function runProbe(cmd: string, args: string[], timeoutMs = 30_000): Promise<string> {
+  try {
+    const { stdout } = await capture(cmd, args, {
+      timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, killSignal: 'SIGKILL',
     });
-  });
+    return stdout;
+  } catch (err) {
+    const error = err as { code?: string | number; killed?: boolean; stderr?: string };
+    if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error(`${cmd} output limit exceeded`);
+    if (error.killed) throw new Error(`${cmd} timed out after ${timeoutMs}ms`);
+    const detail = error.stderr?.trim().split('\n').pop()?.slice(0, 300);
+    throw new Error(`${cmd} failed (${error.code})${detail ? `: ${detail}` : ''}`);
+  }
+}
+
+async function runFfprobe(args: string[]): Promise<Record<string, unknown>> {
+  const stdout = await runProbe('ffprobe', ['-v', 'error', '-of', 'json', ...LOCAL_INPUT, ...args]);
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    throw new Error('Failed to parse ffprobe output');
+  }
 }
 
 /**
@@ -266,17 +272,6 @@ export interface FfmpegCapabilities {
 
 let capabilitiesPromise: Promise<FfmpegCapabilities> | null = null;
 
-function runCapture(cmd: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    proc.stdout.on('data', (d: Buffer) => { out += d.toString(); });
-    proc.stderr.on('data', (d: Buffer) => { out += d.toString(); });
-    proc.on('error', reject);
-    proc.on('close', () => resolve(out));
-  });
-}
-
 /**
  * Detects which filters the runtime FFmpeg build provides. Runs once and is
  * cached for the lifetime of the process.
@@ -287,12 +282,12 @@ export function getFfmpegCapabilities(): Promise<FfmpegCapabilities> {
       let filters = '';
       let version = 'unknown';
       try {
-        filters = await runCapture('ffmpeg', ['-hide_banner', '-filters']);
+        filters = await runProbe('ffmpeg', ['-hide_banner', '-filters'], 5_000);
       } catch (err) {
         console.warn(`[ffmpeg] Capability probe failed: ${(err as Error).message}`);
       }
       try {
-        const v = await runCapture('ffmpeg', ['-version']);
+        const v = await runProbe('ffmpeg', ['-version'], 5_000);
         version = v.match(/ffmpeg version (\S+)/)?.[1] ?? 'unknown';
       } catch { /* ignore */ }
 

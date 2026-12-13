@@ -10,7 +10,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
@@ -107,6 +107,9 @@ try {
     const id = r.json.data.id;
     r = await api('PUT', `/v1/assets/${id}/upload`, video, token, { 'content-type': 'video/mp4' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
+    r = await api('GET', `/v1/assets/${id}/download`, undefined, token);
+    assert.equal(r.status, 404, JSON.stringify(r.json));
+    assert.match(r.json.error, /source file not found/i);
     r = await api('POST', `/v1/assets/${id}/process`, {}, token);
     assert.equal(r.status, 200, JSON.stringify(r.json));
     for (let i = 0; i < 240; i++) {
@@ -120,6 +123,17 @@ try {
   const a1 = await processOne('e2e-ok');
   assert.equal(a1.status, 'ready', a1.errorMessage); ok(`asset transcoded (${a1.durationSec}s, ${a1.renditions.length} rendition)`);
   assert.equal(a1.durationSec, 6);
+  for (let i = 0; i < 50; i++) {
+    r = await api('GET', `/v1/assets/${a1.id}/download`, undefined, token);
+    if (r.status !== 409) break;
+    assert.equal(r.json.code, 'archive_pending');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.data.fileSizeBytes, video.length);
+  assert.deepEqual(Buffer.from(await (await fetch(r.json.data.downloadUrl)).arrayBuffer()), video);
+  assert.equal(existsSync(`${SCRATCH}/uploads/${a1.id}/input.mp4`), false);
+  ok('original download is unavailable before archival and returns the verified upload afterward');
   const [[row]] = await c.query('SELECT storage_bytes FROM assets WHERE id = ?', [a1.id]);
   assert.ok(Number(row.storage_bytes) > video.length, `storage_bytes ${row.storage_bytes} > source ${video.length}`);
   ok(`assets.storage_bytes = ${row.storage_bytes} (source ${video.length} + renditions/thumbnails)`);

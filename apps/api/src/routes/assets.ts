@@ -14,6 +14,7 @@ import { env } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
 import { findAssetOrFail, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
+import { sourceDownload } from '../services/source-download.js';
 import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { generateVttFromSegments } from '../services/vtt.js';
@@ -667,19 +668,7 @@ export async function assetRoutes(app: FastifyInstance) {
       throw new NotFoundError('Rendition download not available');
     }
 
-    // Download original source
-    if (!asset.sourceKey) throw new NotFoundError('No source file available');
-
-    const [headResult, downloadUrl] = await Promise.all([
-      s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.sourceKey })).catch(() => null),
-      getSignedUrl(s3PublicClient, new GetObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: asset.sourceKey,
-        ResponseContentDisposition: `attachment; filename="${encodeURIComponent(asset.title)}.mp4"`,
-      }), { expiresIn: 3600 }),
-    ]);
-
-    return { data: { downloadUrl, fileSizeBytes: headResult?.ContentLength ?? null } };
+    return { data: await sourceDownload(asset) };
   });
 
   const updateTranscriptBody = z.object({
