@@ -3,7 +3,7 @@ import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { DrizzleQueryError, and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
@@ -828,7 +828,8 @@ async function hasFileWrittenSince(dir: string, cutoff: number): Promise<boolean
 
 /** Lock wait timeout or deadlock: another request holds the asset row. */
 function isLockContention(err: unknown): boolean {
-  const errno = (err as { errno?: unknown })?.errno;
+  // Drizzle wraps the driver error: its diagnostics are on the cause
+  const errno = ((err instanceof DrizzleQueryError ? err.cause : err) as { errno?: unknown } | null)?.errno;
   return errno === 1205 || errno === 1213;
 }
 

@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
-import { and, eq, isNull, type SQL } from 'drizzle-orm';
+import { DrizzleQueryError, and, eq, isNull, type SQL } from 'drizzle-orm';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -169,7 +169,8 @@ class LogoWriteError extends Error {
  * nothing was applied. A lost connection or a timeout says nothing about it.
  */
 function outcomeUnknown(err: unknown): boolean {
-  const e = err as { sqlState?: unknown; fatal?: unknown } | null;
+  // Drizzle wraps the driver error: its diagnostics are on the cause
+  const e = (err instanceof DrizzleQueryError ? err.cause : err) as { sqlState?: unknown; fatal?: unknown } | null;
   return !(typeof e?.sqlState === 'string' && e.fatal !== true);
 }
 
