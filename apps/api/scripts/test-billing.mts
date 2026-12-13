@@ -38,7 +38,7 @@ globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
 }) as typeof fetch;
 
 const { db, pool } = await import('../src/db.js');
-const { users, organizations, usageMonthly, usageReservations, assets, trialClaims, checkoutReservations, GRACE_DAYS, PLAN_LIMITS, reserveUsage, settleUsage, releaseUsage, reserveStorage, commitUploadedSource, sweepExpiredUsageReservations, RESERVATION_SWEEP_AFTER_MS } = await import('@hovod/db');
+const { users, organizations, usageMonthly, usageReservations, assets, trialClaims, checkoutReservations, GRACE_DAYS, PLAN_LIMITS, reserveUsage, settleUsage, releaseUsage, reserveStorage, commitUploadedSource, orgWriteRefusal, sweepExpiredUsageReservations, RESERVATION_SWEEP_AFTER_MS } = await import('@hovod/db');
 const { eq } = await import('drizzle-orm');
 const billing = await import('../src/services/billing.js');
 const { getOrgEntitlement, clearEntitlementCache, LimitError } = await import('../src/services/entitlements.js');
@@ -701,8 +701,8 @@ await db.insert(usageMonthly).values([
   { orgId: 'bt_o40', month: thisMonth, encodingSec: 20 * 60 - 6, aiSec: 0 },
 ]);
 const admitted = await Promise.all([
-  reserveUsage(db, { id: 'encoding:bt_j1', orgId: 'bt_o40', kind: 'encoding', seconds: 6 }),
-  reserveUsage(db, { id: 'encoding:bt_j2', orgId: 'bt_o40', kind: 'encoding', seconds: 6 }),
+  reserveUsage(db, { id: 'encoding:bt_j1', orgId: 'bt_o40', kind: 'encoding', seconds: 6, cloud: true }),
+  reserveUsage(db, { id: 'encoding:bt_j2', orgId: 'bt_o40', kind: 'encoding', seconds: 6, cloud: true }),
 ]);
 assert.equal(admitted.filter((a) => a.ok).length, 1);
 const refused = admitted.find((a) => !a.ok) as { message: string };
@@ -716,19 +716,19 @@ assert.equal(Number(u40.s), 120 * 60);
 ok('a reservation is settled exactly once (7200 / 7200 s)');
 
 await db.update(usageMonthly).set({ encodingSec: 0 }).where(eq(usageMonthly.orgId, 'bt_o40'));
-const held = await reserveUsage(db, { id: 'encoding:bt_j3', orgId: 'bt_o40', kind: 'encoding', seconds: 120 * 60 });
+const held = await reserveUsage(db, { id: 'encoding:bt_j3', orgId: 'bt_o40', kind: 'encoding', seconds: 120 * 60, cloud: true });
 assert.equal(held.ok, true);
-assert.equal((await reserveUsage(db, { id: 'encoding:bt_j4', orgId: 'bt_o40', kind: 'encoding', seconds: 1 })).ok, false);
+assert.equal((await reserveUsage(db, { id: 'encoding:bt_j4', orgId: 'bt_o40', kind: 'encoding', seconds: 1, cloud: true })).ok, false);
 await releaseUsage(db, 'encoding:bt_j3');
-assert.equal((await reserveUsage(db, { id: 'encoding:bt_j4', orgId: 'bt_o40', kind: 'encoding', seconds: 1 })).ok, true);
+assert.equal((await reserveUsage(db, { id: 'encoding:bt_j4', orgId: 'bt_o40', kind: 'encoding', seconds: 1, cloud: true })).ok, true);
 await releaseUsage(db, 'encoding:bt_j4');
 ok('a released reservation (failed job) gives its minutes back');
 
 await db.update(organizations).set({ subscriptionStatus: 'canceled' }).where(eq(organizations.id, 'bt_o40'));
-let refusal = await reserveUsage(db, { id: 'encoding:bt_j5', orgId: 'bt_o40', kind: 'encoding', seconds: 1 });
+let refusal = await reserveUsage(db, { id: 'encoding:bt_j5', orgId: 'bt_o40', kind: 'encoding', seconds: 1, cloud: true });
 assert.equal(refusal.ok, false); assert.equal((refusal as { reason: string }).reason, 'inactive');
 await db.update(organizations).set({ subscriptionStatus: 'trialing', currentPeriodEnd: new Date(NOW.getTime() - 3 * 86_400_000) }).where(eq(organizations.id, 'bt_o40'));
-refusal = await reserveUsage(db, { id: 'encoding:bt_j5', orgId: 'bt_o40', kind: 'encoding', seconds: 1 });
+refusal = await reserveUsage(db, { id: 'encoding:bt_j5', orgId: 'bt_o40', kind: 'encoding', seconds: 1, cloud: true });
 assert.equal(refusal.ok, false); assert.equal((refusal as { reason: string }).reason, 'inactive');
 ok('a canceled org, or a trial mirror days past its end, gets no new processing');
 await db.update(organizations).set({ currentPeriodEnd: new Date(TRIAL_END * 1000) }).where(eq(organizations.id, 'bt_o40'));
@@ -737,13 +737,13 @@ const limitBytes = PLAN_LIMITS.trial.storageGb * 1_000_000_000;
 const asset = (id: string, storageBytes: number) => ({ id, orgId: 'bt_o40', title: id, playbackId: `pb_${id}`, storageBytes });
 await db.insert(assets).values([asset('bt_a1', limitBytes - 1000), asset('bt_a2', 0), asset('bt_a3', 0)]);
 const claims = await Promise.all([
-  reserveStorage(db, { orgId: 'bt_o40', assetId: 'bt_a2', bytes: 600 }),
-  reserveStorage(db, { orgId: 'bt_o40', assetId: 'bt_a3', bytes: 600 }),
+  reserveStorage(db, { orgId: 'bt_o40', assetId: 'bt_a2', bytes: 600, cloud: true }),
+  reserveStorage(db, { orgId: 'bt_o40', assetId: 'bt_a3', bytes: 600, cloud: true }),
 ]);
 assert.equal(claims.filter((c) => c.ok).length, 1);
 ok('two outputs published together cannot both take the last bytes');
 const [a3Before] = await db.select().from(assets).where(eq(assets.id, 'bt_a3'));
-const tooBig = await commitUploadedSource(db, { orgId: 'bt_o40', assetId: 'bt_a3', sourceKey: 'sources/bt_a3/input.x.mp4', bytes: 2000 });
+const tooBig = await commitUploadedSource(db, { orgId: 'bt_o40', assetId: 'bt_a3', sourceKey: 'sources/bt_a3/input.x.mp4', bytes: 2000, cloud: true });
 assert.equal(tooBig.ok, false); assert.equal((tooBig as { reason: string }).reason, 'storage');
 const [a3] = await db.select().from(assets).where(eq(assets.id, 'bt_a3'));
 assert.equal(a3.status, 'created'); assert.equal(a3.storageBytes, a3Before.storageBytes); assert.equal(a3.sourceKey, null);
@@ -898,9 +898,9 @@ ok('confirming the plan Stripe reports converts it');
 
 /* 22. A source is committed once: a replay never lowers the recorded bytes */
 await db.insert(assets).values({ id: 'bt_a9', orgId: 'bt_o54', title: 'a9', playbackId: 'pb_bt_a9' });
-assert.equal((await commitUploadedSource(db, { orgId: 'bt_o54', assetId: 'bt_a9', sourceKey: 'sources/bt_a9/input.one.mp4', bytes: 86_111 })).ok, true);
+assert.equal((await commitUploadedSource(db, { orgId: 'bt_o54', assetId: 'bt_a9', sourceKey: 'sources/bt_a9/input.one.mp4', bytes: 86_111, cloud: true })).ok, true);
 await db.update(assets).set({ status: 'ready', storageBytes: 392_030 }).where(eq(assets.id, 'bt_a9'));
-const replay9 = await commitUploadedSource(db, { orgId: 'bt_o54', assetId: 'bt_a9', sourceKey: 'sources/bt_a9/input.two.mp4', bytes: 86_111 });
+const replay9 = await commitUploadedSource(db, { orgId: 'bt_o54', assetId: 'bt_a9', sourceKey: 'sources/bt_a9/input.two.mp4', bytes: 86_111, cloud: true });
 assert.equal(replay9.ok, false); assert.equal((replay9 as { reason: string }).reason, 'state');
 const [a9] = await db.select().from(assets).where(eq(assets.id, 'bt_a9'));
 assert.equal(a9.status, 'ready'); assert.equal(a9.storageBytes, 392_030); assert.equal(a9.sourceKey, 'sources/bt_a9/input.one.mp4');
@@ -921,7 +921,7 @@ for (let batch = 0; batch < 3; batch++) {
   await pool.query('DELETE FROM api_keys WHERE org_id LIKE ?', ['bt_c%']);
   await db.insert(assets).values(cOrgs.map((c, i) => ({ id: `bt_ca${batch}${i}`, orgId: c.id, title: 'c', playbackId: `pb_bt_ca${batch}${i}` })));
 
-  const admitted = await Promise.all(cOrgs.map((c, i) => reserveUsage(db, { id: `encoding:bt_cj${batch}${i}`, orgId: c.id, kind: 'encoding', seconds: 1 }).catch(recordFailure('admission'))));
+  const admitted = await Promise.all(cOrgs.map((c, i) => reserveUsage(db, { id: `encoding:bt_cj${batch}${i}`, orgId: c.id, kind: 'encoding', seconds: 1, cloud: true }).catch(recordFailure('admission'))));
   admitted.forEach((a) => { if (a && !a.ok) failures.push(`admission refused: ${a.message}`); });
   const settled = await Promise.all(cOrgs.map((c, i) => settleUsage(db, { id: `encoding:bt_cj${batch}${i}`, orgId: c.id, kind: 'encoding', seconds: 1, reserved: true }).catch(recordFailure('settle'))));
   settled.forEach((x) => { if (x === false) failures.push('settle recorded nothing'); });
@@ -929,7 +929,7 @@ for (let batch = 0; batch < 3; batch++) {
   invited.forEach((x) => { if (x.statusCode !== 201) failures.push(`invite ${x.statusCode}: ${x.body}`); });
   const keyed = await Promise.all(cOrgs.map((c) => app.inject({ method: 'POST', url: `/v1/orgs/${c.id}/api-keys`, payload: { name: `k${batch}` }, headers: asOwner(c) })));
   keyed.forEach((x) => { if (x.statusCode !== 201) failures.push(`api key ${x.statusCode}: ${x.body}`); });
-  const committed = await Promise.all(cOrgs.map((c, i) => commitUploadedSource(db, { orgId: c.id, assetId: `bt_ca${batch}${i}`, sourceKey: `sources/bt_ca${batch}${i}/input.x.mp4`, bytes: 1000 }).catch(recordFailure('source commit'))));
+  const committed = await Promise.all(cOrgs.map((c, i) => commitUploadedSource(db, { orgId: c.id, assetId: `bt_ca${batch}${i}`, sourceKey: `sources/bt_ca${batch}${i}/input.x.mp4`, bytes: 1000, cloud: true }).catch(recordFailure('source commit'))));
   committed.forEach((x) => { if (x && !x.ok) failures.push(`source commit refused: ${x.reason}`); });
 }
 assert.deepEqual(failures, []);
@@ -942,7 +942,7 @@ await db.insert(usageReservations).values([
   { id: 'bt_sweep_old', orgId: 'bt_c0', kind: 'encoding', month: thisMonth, seconds: 5, expiresAt: new Date(Date.now() - RESERVATION_SWEEP_AFTER_MS - 3_600_000) },
   { id: 'bt_sweep_recent', orgId: 'bt_c0', kind: 'encoding', month: thisMonth, seconds: 5, expiresAt: new Date(Date.now() - 3_600_000) },
 ]);
-assert.equal((await reserveUsage(db, { id: 'encoding:bt_sweep_job', orgId: 'bt_c0', kind: 'encoding', seconds: 1 })).ok, true);
+assert.equal((await reserveUsage(db, { id: 'encoding:bt_sweep_job', orgId: 'bt_c0', kind: 'encoding', seconds: 1, cloud: true })).ok, true);
 const reservationIds = async () => (await db.select({ id: usageReservations.id }).from(usageReservations).where(eq(usageReservations.orgId, 'bt_c0'))).map((x) => x.id).sort();
 assert.deepEqual(await reservationIds(), ['bt_sweep_old', 'bt_sweep_recent', 'encoding:bt_sweep_job']);
 assert.equal(await sweepExpiredUsageReservations(db), 1);
@@ -973,6 +973,44 @@ const [[seats]] = await pool.query('SELECT (SELECT COUNT(*) FROM org_members WHE
 assert.equal(Number(late.n), 0);
 assert.equal(Number(seats.members), 1); assert.equal(Number(seats.pending), 1);
 ok('an invitation that expired while waiting for the lock → 410, no account, no member (owner + 1 pending on a 2-seat trial)');
+
+/* 26. Self-host: a plan value left on the org row enforces nothing */
+// Migration 0004 copied the old tier into organizations.plan, so an upgraded
+// self-host install can carry `pro` / `business` without any subscription.
+await db.insert(users).values({ id: 'bt_u70', email: 'seventy@example.test', passwordHash: 'h' });
+await db.insert(organizations).values([
+  { id: 'bt_o70', name: 'Legacy', slug: 'bt-legacy', ownerId: 'bt_u70', plan: 'pro' },
+  { id: 'bt_o71', name: 'Legacy canceled', slug: 'bt-legacy-canceled', ownerId: 'bt_u70', plan: 'business', subscriptionStatus: 'canceled' },
+]);
+await db.insert(assets).values([
+  { id: 'bt_a70', orgId: 'bt_o70', title: 'full', playbackId: 'pb_bt_a70', status: 'ready', storageBytes: 50 * 1024 ** 3 },
+  { id: 'bt_a71', orgId: 'bt_o70', title: 'new', playbackId: 'pb_bt_a71' },
+  { id: 'bt_a72', orgId: 'bt_o71', title: 'new', playbackId: 'pb_bt_a72' },
+  { id: 'bt_a73', orgId: 'bt_o70', title: 'cloud', playbackId: 'pb_bt_a73' },
+]);
+await db.insert(usageMonthly).values([
+  { orgId: 'bt_o70', month: thisMonth, encodingSec: 100_000 * 60, aiSec: 100_000 * 60 },
+  { orgId: 'bt_o71', month: thisMonth, encodingSec: 100_000 * 60, aiSec: 100_000 * 60 },
+]);
+for (const [orgId, assetId] of [['bt_o70', 'bt_a71'], ['bt_o71', 'bt_a72']] as const) {
+  assert.equal(await orgWriteRefusal(db, orgId, { cloud: false }), null);
+  assert.deepEqual(await reserveUsage(db, { id: `encoding:${assetId}`, orgId, kind: 'encoding', seconds: 3_600, cloud: false }), { ok: true, reserved: false });
+  assert.deepEqual(await reserveUsage(db, { id: `ai:${assetId}`, orgId, kind: 'ai', seconds: 3_600, cloud: false }), { ok: true, reserved: false });
+  assert.deepEqual(await commitUploadedSource(db, { orgId, assetId, sourceKey: `sources/${assetId}/input.selfhost.mp4`, bytes: 2 * 1024 ** 3, cloud: false }), { ok: true });
+  assert.deepEqual(await reserveStorage(db, { orgId, assetId, bytes: 300 * 1024 ** 3, cloud: false }), { ok: true });
+}
+const [[legacyHeld]] = await pool.query("SELECT COUNT(*) AS n FROM usage_reservations WHERE org_id IN ('bt_o70', 'bt_o71')") as never as [[{ n: number }]];
+assert.equal(Number(legacyHeld.n), 0);
+const [a71] = await db.select().from(assets).where(eq(assets.id, 'bt_a71'));
+assert.equal(a71.status, 'uploaded'); assert.equal(a71.storageBytes, 300 * 1024 ** 3);
+ok('self-host, legacy pro / business plan values (one canceled), 50 GiB stored, minutes exhausted: writes, minutes, source commits and storage all admitted, nothing reserved');
+// The same rows in cloud mode are refused: the fixture really is past every limit.
+assert.notEqual(await orgWriteRefusal(db, 'bt_o71', { cloud: true }), null);
+assert.equal((await reserveUsage(db, { id: 'encoding:bt_a73', orgId: 'bt_o70', kind: 'encoding', seconds: 1, cloud: true })).ok, false);
+await db.update(organizations).set({ subscriptionStatus: 'active' }).where(eq(organizations.id, 'bt_o70'));
+const cloud73 = await commitUploadedSource(db, { orgId: 'bt_o70', assetId: 'bt_a73', sourceKey: 'sources/bt_a73/input.cloud.mp4', bytes: 1, cloud: true });
+assert.equal(cloud73.ok, false); assert.equal((cloud73 as { reason: string }).reason, 'storage');
+ok('…while cloud mode refuses the same organizations');
 
 await app.close();
 

@@ -10,7 +10,7 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, type SourceCommit } from '@hovod/db';
 import { db } from '../db.js';
-import { env } from '../env.js';
+import { env, isCloud } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
 import { findAssetOrFail, getThumbnailUrl, getSourceKey, getUploadStagingKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
@@ -98,7 +98,7 @@ async function deleteStoredObjects(keys: (string | null | undefined)[]): Promise
 
 /**
  * Commit an uploaded source: the asset must still be `created`, its measured
- * size must fit the org's storage, and both are checked, counted and the asset
+ * size must fit the org's storage (cloud mode), and both are checked, counted and the asset
  * moved to `uploaded` in one locked transaction ({@link commitUploadedSource}),
  * so a replay or a concurrent completion never changes what was recorded.
  * When the commit is refused, `discard` removes this attempt's objects (never
@@ -110,7 +110,7 @@ async function commitSourceOrDiscard(
   bytes: number,
   discard: () => Promise<unknown>,
 ): Promise<void> {
-  const outcome = await commitUploadedSource(db, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes });
+  const outcome = await commitUploadedSource(db, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes, cloud: isCloud });
   if (outcome.ok) return;
   if (outcome.reason === 'state') {
     if (outcome.sourceKey !== sourceKey) await discard().catch(() => {});
@@ -476,7 +476,7 @@ export async function assetRoutes(app: FastifyInstance) {
       let published = false;
       let outcome: SourceCommit | null = null;
       try {
-        outcome = await commitUploadedSource(db, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes: size }, {
+        outcome = await commitUploadedSource(db, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes: size, cloud: isCloud }, {
           publish: async () => {
             if (published) return; // already moved by an attempt retried after a deadlock
             await rename(stagingPath, filePath);

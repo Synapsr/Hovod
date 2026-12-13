@@ -379,6 +379,39 @@ await resetDb('hovod_it_selfhost');
     assert.ok(readFileSync(path.join(UPLOAD_DIR, raceAsset, raceFile)).equals(bodies[winners[0]]));
     ok('two concurrent direct uploads → one 200 and one 409, the winner\'s bytes in place, no staging file left');
 
+    // An install upgraded from an older version keeps the old tier in
+    // organizations.plan (migration 0004) and has no subscription: no plan limit
+    // may apply in self-host, whatever is stored.
+    await mysqlExec(dbUrl('hovod_it_selfhost'), "UPDATE organizations SET plan = 'pro' WHERE id = ?", [orgId]);
+    await mysqlExec(dbUrl('hovod_it_selfhost'), "INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itlegacyfull', ?, 'full', 'itlegacyfullpb', 'ready', ?)", [orgId, 50 * 1024 ** 3]);
+    await mysqlExec(dbUrl('hovod_it_selfhost'), 'INSERT INTO usage_monthly (org_id, month, encoding_sec, ai_sec) VALUES (?, ?, ?, ?)', [orgId, new Date().toISOString().slice(0, 7), 100_000 * 60, 100_000 * 60]);
+    r = await api(port, 'GET', '/v1/auth/me', undefined, freshToken);
+    assert.equal(r.json.data.org.plan, 'pro'); assert.equal(r.json.data.org.entitlement, 'selfhost'); assert.equal(r.json.data.limits, null);
+    r = await api(port, 'POST', '/v1/assets', { title: 'Legacy direct' }, freshToken);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    const legacyDirect = r.json.data.id;
+    r = await rawSend(port, 'PUT', `/v1/assets/${legacyDirect}/upload`, [source], { ...videoHeaders, 'content-length': String(source.length) });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.data.status, 'uploaded');
+    r = await api(port, 'POST', '/v1/assets', { title: 'Legacy presigned' }, freshToken);
+    const legacyPresigned = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${legacyPresigned}/upload-url`, {}, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal((await fetch(r.json.data.uploadUrl, { method: 'PUT', body: new Uint8Array(4096), headers: { 'content-type': 'video/mp4' } })).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${legacyPresigned}/upload-complete`, {}, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const [legacyRow] = await mysqlQuery(dbUrl('hovod_it_selfhost'), 'SELECT status, storage_bytes FROM assets WHERE id = ?', [legacyPresigned]);
+    assert.equal(legacyRow.status, 'uploaded'); assert.equal(Number(legacyRow.storage_bytes), 4096);
+    r = await api(port, 'POST', '/v1/assets', { title: 'Legacy multipart' }, freshToken);
+    const legacyMp = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/create`, {}, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const legacyUploadId = r.json.data.uploadId;
+    r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/part-url`, { uploadId: legacyUploadId, partNumber: 1 }, freshToken);
+    const legacyPart = await fetch(r.json.data.url, { method: 'PUT', body: new Uint8Array(2048) });
+    r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/complete`, { uploadId: legacyUploadId, parts: [{ PartNumber: 1, ETag: legacyPart.headers.get('etag') }] }, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    ok('legacy `pro` plan value, 50 GiB stored, minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
+
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');
     assert.ok(!/"statusCode":402/.test(p.log()), 'no 402 anywhere');

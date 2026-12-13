@@ -153,7 +153,7 @@ interface MinutesTicket {
 async function admitMinutes(orgId: string | null, jobKey: string, kind: UsageKind, seconds: number): Promise<{ ticket: MinutesTicket | null; refusal: string | null }> {
   if (!env.HOVOD_CLOUD || !orgId) return { ticket: null, refusal: null };
   const id = `${kind}:${jobKey}`;
-  const admission = await reserveUsage(db, { id, orgId, kind, seconds });
+  const admission = await reserveUsage(db, { id, orgId, kind, seconds, cloud: env.HOVOD_CLOUD });
   if (!admission.ok) return { ticket: null, refusal: admission.message };
   return { ticket: { id, orgId, kind, seconds, reserved: admission.reserved }, refusal: null };
 }
@@ -188,7 +188,7 @@ async function claimStorage(orgId: string | null, assetId: string, bytes: number
     await writeStorageBytes(assetId, bytes);
     return null;
   }
-  const outcome = await reserveStorage(db, { orgId, assetId, bytes });
+  const outcome = await reserveStorage(db, { orgId, assetId, bytes, cloud: env.HOVOD_CLOUD });
   return outcome.ok ? null : outcome.message;
 }
 
@@ -668,7 +668,7 @@ async function processTranscodeJob(job: Job): Promise<void> {
   // Cloud: a canceled / read-only / pending org gets no new processing, even for a
   // job queued while it was still active (same state machine as the API guard).
   if (env.HOVOD_CLOUD && asset.orgId) {
-    const inactive = await orgWriteRefusal(db, asset.orgId);
+    const inactive = await orgWriteRefusal(db, asset.orgId, { cloud: env.HOVOD_CLOUD });
     if (inactive) {
       await markAssetFailed(assetId, jobId, inactive);
       throw new UnrecoverableError(inactive);

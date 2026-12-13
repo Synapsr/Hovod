@@ -1,11 +1,16 @@
 /**
- * Atomic quota bookkeeping shared by the API and the worker (cloud mode).
+ * Atomic quota bookkeeping shared by the API and the worker.
  *
  * Every admission decision locks the organization row (`SELECT … FOR UPDATE`)
  * and reads the recorded usage *plus* what other jobs already reserved, so two
  * jobs running side by side can never both fit in the same remaining minutes or
- * bytes. Callers only use these in cloud mode: a self-host org has no
- * subscription and would read as `pending`.
+ * bytes.
+ *
+ * Plans only exist in cloud mode. Every entry point takes `cloud` (the caller's
+ * `HOVOD_CLOUD`) and, without it, enforces nothing and takes no org lock,
+ * whatever the org row says: a self-host install upgraded from an older version
+ * can still carry a `pro` / `business` value in `organizations.plan`, and no
+ * subscription (which would read as `pending`).
  */
 import { and, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
@@ -60,10 +65,12 @@ async function lockOrg(tx: Tx, orgId: string) {
 
 /**
  * Why the org may not start new work right now, or `null` when it may (same
- * state machine as the API's entitlement guard). Not locking: a cheap check
- * before downloading or probing a source.
+ * state machine as the API's entitlement guard; always `null` outside cloud
+ * mode). Not locking: a cheap check before downloading or probing a source.
  */
-export async function orgWriteRefusal(db: HovodDb, orgId: string, now: Date = new Date()): Promise<string | null> {
+export async function orgWriteRefusal(db: HovodDb, orgId: string, opts: { cloud: boolean; now?: Date }): Promise<string | null> {
+  if (!opts.cloud) return null;
+  const now = opts.now ?? new Date();
   const [org] = await db
     .select({
       subscriptionStatus: organizations.subscriptionStatus,
@@ -83,11 +90,13 @@ export async function orgWriteRefusal(db: HovodDb, orgId: string, now: Date = ne
  * reservations + `seconds` would cross the ceiling (the trial counts every
  * month, a paid plan the current UTC month). Otherwise records a reservation
  * under `id` — deterministic per job, so a retried job replaces its own.
+ * Outside cloud mode every job is admitted without a reservation.
  */
 export async function reserveUsage(
   db: HovodDb,
-  input: { id: string; orgId: string; kind: UsageKind; seconds: number; now?: Date },
+  input: { id: string; orgId: string; kind: UsageKind; seconds: number; cloud: boolean; now?: Date },
 ): Promise<Admission> {
+  if (!input.cloud) return { ok: true, reserved: false };
   const now = input.now ?? new Date();
   const seconds = Math.max(0, Math.round(input.seconds));
   return withDeadlockRetry(() => db.transaction(async (tx) => {
@@ -211,15 +220,15 @@ export async function sweepExpiredUsageReservations(db: HovodDb, now: Date = new
  * other assets plus `bytes` would cross its storage ceiling. Atomic with every
  * other storage decision of the org (lock on the organization row), so two
  * uploads or jobs finishing together cannot both take the last gigabytes.
- * Orgs without a plan (self-host) are never refused.
+ * Outside cloud mode, and for an org without a plan, never refused.
  */
 export async function reserveStorage(
   db: HovodDb,
-  input: { orgId: string; assetId: string; bytes: number },
+  input: { orgId: string; assetId: string; bytes: number; cloud: boolean },
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const bytes = Math.max(0, Math.round(input.bytes));
   return withDeadlockRetry(() => db.transaction(async (tx) => {
-    const refusal = await storageRefusal(tx, input.orgId, input.assetId, bytes);
+    const refusal = input.cloud ? await storageRefusal(tx, input.orgId, input.assetId, bytes) : null;
     if (refusal) return { ok: false, message: refusal } as const;
     await tx.update(assets).set({ storageBytes: bytes }).where(eq(assets.id, input.assetId));
     return { ok: true } as const;
@@ -227,9 +236,9 @@ export async function reserveStorage(
 }
 
 /**
- * Under the org lock (taken here): why `bytes` for `assetId` would cross the
- * org's storage ceiling given every other asset, or `null` when it fits (always
- * for an org without a plan, i.e. self-host).
+ * Cloud mode only. Under the org lock (taken here): why `bytes` for `assetId`
+ * would cross the org's storage ceiling given every other asset, or `null`
+ * when it fits (always for an org without a plan).
  */
 async function storageRefusal(tx: Tx, orgId: string, assetId: string, bytes: number): Promise<string | null> {
   const org = await lockOrg(tx, orgId);
@@ -258,9 +267,10 @@ export type SourceCommit =
 
 /**
  * Commit an uploaded source in one transaction: lock the org (storage
- * decisions) then the asset, check the asset is still `created`, check the
- * measured size fits the org's storage, and only then record the size and the
- * source key and move the asset to `uploaded`. A repeated or concurrent
+ * decisions, cloud mode only) then the asset, check the asset is still
+ * `created`, check the measured size fits the org's storage (cloud mode only),
+ * and only then record the size and the source key and move the asset to
+ * `uploaded`. A repeated or concurrent
  * completion finds the asset already past `created` and changes nothing, so a
  * replay can never lower the bytes recorded for an asset. Deadlocks are
  * retried; the caller measures and cleans up the object.
@@ -272,12 +282,12 @@ export type SourceCommit =
  */
 export async function commitUploadedSource(
   db: HovodDb,
-  input: { orgId: string; assetId: string; sourceKey: string; bytes: number },
+  input: { orgId: string; assetId: string; sourceKey: string; bytes: number; cloud: boolean },
   opts: { publish?: () => Promise<void> } = {},
 ): Promise<SourceCommit> {
   const bytes = Math.max(0, Math.round(input.bytes));
   return withDeadlockRetry(() => db.transaction(async (tx): Promise<SourceCommit> => {
-    const refusal = await storageRefusal(tx, input.orgId, input.assetId, bytes);
+    const refusal = input.cloud ? await storageRefusal(tx, input.orgId, input.assetId, bytes) : null;
     const [asset] = await tx
       .select({ status: assets.status, sourceKey: assets.sourceKey })
       .from(assets)
