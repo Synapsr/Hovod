@@ -24,7 +24,7 @@ DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/
 npm run dev -w @hovod/dashboard -- --port 3001 --strictPort
 ```
 
-Open http://localhost:3001. The API runs on port 3000. The API and worker need the same writable upload directory and an explicit path to the root `.env` because npm starts them inside their workspaces. The generator preserves existing files. See [the upgrade instructions](DOCKER.md#upgrading-a-local-stack) for older setups.
+Open `http://localhost:3001`. The API runs on port 3000. The API and worker need the same writable upload directory and an explicit path to the root `.env` because npm starts them inside their workspaces. The generator preserves existing files. See [the upgrade instructions](DOCKER.md#upgrading-a-local-stack) for older setups.
 
 ## Development Workflow
 

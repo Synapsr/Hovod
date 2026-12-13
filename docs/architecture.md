@@ -4,7 +4,7 @@ Hovod is a monorepo with four packages that work together to provide a complete 
 
 ## System Overview
 
-In [development Compose](deployment.md#docker-compose-development-only), open http://localhost:3002 for the dashboard and API. Port 3000 is internal. When running the apps on the host with hot reload, Vite serves the dashboard on port 3001 and the API listens on port 3000.
+In [development Compose](deployment.md#docker-compose-development-only), open `http://localhost:3002` for the dashboard and API. Port 3000 is internal. When running the apps on the host with hot reload, Vite serves the dashboard on port 3001 and the API listens on port 3000.
 
 ```
 Browser ─┬─ Dashboard SPA ─┐
@@ -232,7 +232,8 @@ mysql2 pool is pinned to `timezone: 'Z'` and each connection runs
 
 The worker runs FFmpeg to produce an adaptive bitrate ladder
 (`TRANSCODING_LADDER` in `apps/worker/src/transcoding.ts`), filtered to the
-source's short side so nothing is ever upscaled:
+source's short side, up to 8K. Small videos, whose short side is below 360
+pixels, use the 360p profile:
 
 | Quality | Resolution | Video bitrate | Audio | Codec | H.264 profile |
 |---------|-----------|---------------|-------|-------|---------------|
@@ -262,10 +263,12 @@ source's short side so nothing is ever upscaled:
 ```
 hovod-vod/
 ├── settings/                     ← organization branding
-├── uploads/{assetId}/            ← staged presigned uploads
+├── uploads/
+│   └── {assetId}/
+│       └── {attempt}.mp4          ← presigned single PUT, staged until upload-complete
 ├── sources/
 │   └── {assetId}/
-│       └── input.<attempt>.mp4    ← original upload (input.mp4 for legacy uploads); a direct upload is archived here from UPLOAD_DIR/{assetId}/ once the asset is ready, then the local directory is removed
+│       └── input.{attempt}.mp4    ← confirmed or multipart source (input.mp4 for legacy uploads); a direct upload is archived here from UPLOAD_DIR/{assetId}/ once the asset is ready, then the local directory is removed
 └── playback/
     └── {assetId}/
         ├── master.m3u8            ← HLS master playlist

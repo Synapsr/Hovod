@@ -50,7 +50,7 @@ Hovod's consent screen opens in your browser:
 
 ## Use it
 
-Ask in plain language: *"Import https://example.com/demo.mp4 into Hovod as 'Demo', add chapters and give me the embed code."*
+Ask in plain language: *"Import the video from the public MP4 link I provide, add chapters and give me the embed code."*
 
 Codex can ask before running tools. In `config.toml`, `default_tools_approval_mode` (or `tools.<tool>.approval_mode` for one tool) accepts `auto`, `prompt`, `writes` and `approve`; `writes` prompts for every tool that is not marked read-only, which is a good setting for Hovod. To hide tools, use `enabled_tools` or `disabled_tools`:
 
@@ -80,6 +80,7 @@ bearer_token_env_var = "HOVOD_API_KEY"
 ## Disconnect
 
 - In Hovod (immediate and always works): **AI assistants → Connected assistants → Disconnect**.
+- A setup that uses an API key is not a connection and is not listed there: revoke the key in **API Keys** to cut its access.
 - In Codex: Codex's documentation covers `codex mcp login` but does not describe a logout or remove command; run `codex mcp --help` to see what your version offers. To stop using Hovod, set `enabled = false` under `[mcp_servers.hovod]` (it disables the server without deleting it) or delete that table from `config.toml`.
 
 ## Troubleshooting

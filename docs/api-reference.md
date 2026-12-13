@@ -57,9 +57,10 @@ Only ever returned when the server runs in cloud mode (`HOVOD_CLOUD=true`). A se
 | `subscription_required` | The organization has no active subscription (or it lapsed). `GET` still works; every mutating request is refused. The response also carries `status` (the Stripe status) and `entitlement`. |
 | `storage_limit` | The plan's storage ceiling is reached |
 | `encoding_limit` | The plan's monthly encoding minutes are exhausted |
-| `ai_limit` | The plan's monthly AI minutes are exhausted |
 | `api_keys_limit` | The plan's API-key ceiling is reached |
 | `members_limit` | The plan's member ceiling (members + open invitations) is reached |
+
+AI minutes are not checked when a request is made, so the REST API does not answer `402 ai_limit`. When they run out, the worker still publishes the video and records the AI step as `skipped`: check `data.aiJob` on [`GET /v1/assets/:id`](#assets). Encoding and storage can also be refused by the worker after the API accepted a job, once the source has been probed, so check the asset's status even after a `2xx`.
 
 During the free trial the same codes apply to the trial's reduced limits, and `error` says so: it starts with `Free-trial …` and ends with `This is a free-trial limit: start your paid subscription now to lift it.` (see [`POST /v1/billing/orgs/:orgId/end-trial`](#billing-cloud-mode-only)).
 
@@ -427,7 +428,7 @@ Repeat the same filters and sort when requesting the next page with `cursor`. Ti
       "status": "ready",
       "playbackId": "p1b2c3d4e5f6g7h8",
       "sourceType": "upload",
-      "sourceKey": "sources/a1b2c3d4e5f6/input.mp4",
+      "sourceKey": "sources/a1b2c3d4e5f6/input.k9X2mQ7pL4vR.mp4",
       "sourceUrl": null,
       "customThumbnailKey": null,
       "durationSec": 128,
@@ -439,11 +440,11 @@ Repeat the same filters and sort when requesting the next page with `cursor`. Ti
       "hasCustomThumbnail": false
     }
   ],
-  "pagination": { "limit": 50, "hasMore": true, "nextCursor": "WyIyMDI2…", "total": 128 }
+  "pagination": { "limit": 50, "hasMore": true, "nextCursor": "WyIyMDI2…" }
 }
 ```
 
-`pagination.total` is present only when no filter (`q`, `status`, `sourceType`, `metadata.<key>`) is applied. `nextCursor` is `null` on the last page. A request with no pagination parameter still returns a page — it never dumps the whole library.
+This example is filtered, so it has no `total`: `pagination.total` is present only when no filter (`q`, `status`, `sourceType`, `metadata.<key>`) is applied. `nextCursor` is `null` on the last page. A request with no pagination parameter still returns a page — it never dumps the whole library.
 
 With `include=counts`, the response also contains a top-level object such as `"counts": {"all":128,"ready":109,"processing":12,"error":2,"waiting":5}`. Counts cover the organization and respect `q`, `sourceType` and metadata filters. They ignore `status`, the cursor and the page size. Processing combines `uploaded`, `queued` and `processing`. Waiting counts `created`. Legacy rows with status `deleted` count only toward `counts.all`, so it can exceed the sum of the four buckets. Migration `0010_assets_org_status` adds a covering index on `(org_id, status)` for the grouped count without additional filters.
 
@@ -756,7 +757,7 @@ For export, `?period=all&format=daily` returns only `data.timeSeries`, with one 
       "errorSessions": 2, "errorCount": 3, "bufferRatio": 1.2, "bufferCount": 41, "peakHour": 20
     },
     "timeSeries": [{ "date": "2026-08-06", "views": 4, "uniqueViewers": 4, "watchTimeSec": 610 }],
-    "retentionCurve": [100, 92.5, 80.1, 71.4, 62.0, 55.3, 48.9, 42.2, 37.0, 34.4],
+    "retentionCurve": [100, 92.5, 80.1, 71.4, 62.0, 55.3, 48.9, 42.2, 34.4, 30.5],
     "peakHours": [{ "hour": 0, "views": 2 }],
     "peakHourBuckets": [{ "bucket": "2026-08-06T20:00:00Z", "views": 2 }],
     "devices": { "desktop": 80, "mobile": 41, "tablet": 7 },

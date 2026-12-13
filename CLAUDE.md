@@ -183,7 +183,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 
 ## Transcoding profiles
 
-`apps/worker/src/transcoding.ts`, `TRANSCODING_LADDER` — filtered to the source's short side, so nothing is upscaled:
+`apps/worker/src/transcoding.ts`, `TRANSCODING_LADDER` — filtered to the source's short side; a source smaller than 360p still gets the 360p rung:
 
 | Quality | Resolution | Bitrate | Profile |
 |---------|-----------|---------|---------|

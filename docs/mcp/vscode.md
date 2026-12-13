@@ -99,6 +99,7 @@ The snippet Hovod's dashboard prints uses the Local `.vscode/mcp.json` format (`
 ## Disconnect
 
 - In Hovod (immediate): **AI assistants → Connected assistants → Disconnect**.
+- A setup that uses an API key is not a connection and is not listed there: revoke the key in **API Keys** to cut its access.
 - In VS Code: **MCP: List Servers** → `hovod` → **Stop Server**, or open **Chat: Open Customizations** → **MCP Servers**, open the **...** menu of `hovod` and choose **Disable** or **Uninstall**. If **Uninstall** is missing, remove the `hovod` entry from the file you edited. **MCP: Reset Trust** resets VS Code's trust decisions for MCP servers. VS Code's documentation does not describe a separate sign-out for the stored sign-in: the Hovod-side **Disconnect** is what revokes it.
 
 ## Troubleshooting

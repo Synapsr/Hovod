@@ -1,6 +1,6 @@
 # Introduction
 
-Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Upload a video, get adaptive HLS renditions up to 8K, and deliver them from your own infrastructure — with analytics, AI transcription, comments, an embeddable player and a dashboard in 25 languages included. Connect Claude, ChatGPT and other AI assistants through [MCP](mcp.md) to manage your videos in plain words.
+Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Upload a video, get adaptive HLS renditions up to 8K, based on your source, and deliver them from your own infrastructure — with analytics, AI transcription, comments, an embeddable player and a dashboard in 25 languages included. Connect Claude, ChatGPT and other AI assistants through [MCP](mcp.md) to manage your videos in plain words.
 
 ## Video pipeline
 

@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/bc9d7ec3-d351-405f-874a-a3b8db9f309f
 
 ## What is Hovod?
 
-Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Upload a video, get adaptive HLS renditions up to 8K, and deliver them from your own infrastructure — with analytics, AI transcription, comments, an embeddable player and a dashboard in 25 languages included. Connect Claude, ChatGPT and other AI assistants through [MCP](docs/mcp.md) to manage your videos in plain words.
+Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Upload a video, get adaptive HLS renditions up to 8K, based on your source, and deliver them from your own infrastructure — with analytics, AI transcription, comments, an embeddable player and a dashboard in 25 languages included. Connect Claude, ChatGPT and other AI assistants through [MCP](docs/mcp.md) to manage your videos in plain words.
 
 | | |
 |:--|:--|
@@ -34,12 +34,12 @@ Hovod is an open-source, self-hosted alternative to [Mux](https://mux.com). Uplo
 |  | **Self-hosted** | **Hovod Cloud** |
 |--|-----------------|-----------------|
 | Price | **Free, forever** | Paid subscription — [see pricing](https://hovod.dev/pricing/) |
-| Limits | **None.** No plan, no quota, no metering, no phone-home | Per-plan encoding / AI / storage quotas |
-| Infrastructure | Yours: one container + an S3 bucket | Managed: API, workers, database, CDN, backups |
+| Limits | **No plan quotas** and no phone-home. File-size and API rate limits still apply | Per-plan encoding / AI / storage quotas |
+| Infrastructure | Yours: one container + an S3 bucket | Managed hosting in the EU: API, workers, database, CDN, backups |
 | Code | This repository, MIT licensed | **The same code**, run with `HOVOD_CLOUD=true` |
-| Support | GitHub issues | Email support, 99.99% availability |
+| Support | GitHub issues | 99.99% availability and email support, with priority on Business |
 
-The cloud is the identical open-source build with billing switched on: nothing here is crippled to sell it, and there is no "open core" edition. See **[docs/self-host-vs-cloud.md](docs/self-host-vs-cloud.md)** for the honest, feature-by-feature comparison — and [docs/cloud.md](docs/cloud.md) if you want to run a paid Hovod service yourself.
+The cloud is the identical open-source build with billing switched on: nothing here is crippled to sell it, and there is no "open core" edition. See **[docs/self-host-vs-cloud.md](docs/self-host-vs-cloud.md)** for the feature-by-feature comparison — and [docs/cloud.md](docs/cloud.md) if you want to run a paid Hovod service yourself.
 
 ---
 
@@ -77,7 +77,7 @@ docker run -d \
 
 | Feature | Details |
 |---------|---------|
-| **Adaptive HLS ladder** | 360p, 480p, 720p, 1080p, 1440p, **2160p (4K)** and **4320p (8K)** — H.264 + AAC, capped at the source resolution so nothing is upscaled |
+| **Adaptive HLS ladder** | 360p, 480p, 720p, 1080p, 1440p, **2160p (4K)** and **4320p (8K)** — H.264 + AAC. Up to 8K, based on your source; small videos use the 360p profile |
 | **Modern encoding** | 6-second segments with aligned keyframes, `EXT-X-INDEPENDENT-SEGMENTS`, real measured `BANDWIDTH` / `RESOLUTION` / `FRAME-RATE` in the master playlist |
 | **Difficult sources** | 10-bit / HEVC / ProRes / rotated phone footage; HDR (PQ, HLG) is tone-mapped to SDR BT.709 |
 | **Thumbnails** | Poster frame plus a bounded seek-preview sprite with a WebVTT timeline |
@@ -141,14 +141,14 @@ Point Hovod at any Whisper-compatible endpoint and any OpenAI-compatible LLM —
 
 v2.0 ships what is in this README and nothing more — the list below is what we intend to build next, not what you are buying today.
 
-| | Planned for |
+| | Status |
 |---|---|
-| **Private videos** — playback restricted to signed-in viewers | v2.1 |
-| **Signed playback URLs** — expiring, per-viewer tokens | v2.1 |
-| **Custom player domain** — serve embeds from your own hostname | v2.1 |
-| **Webhook retries** — durable delivery with backoff and a delivery log | v2.1 |
-| **Yearly billing** (cloud) — two months free | v2.1 |
-| **AV1 rendition** (SVT-AV1) as an optional top rung | later |
+| **Private videos** — playback restricted to signed-in viewers | Planned |
+| **Signed playback URLs** — expiring, per-viewer tokens | Planned |
+| **Custom player domain** — serve embeds from your own hostname | Planned |
+| **Webhook retries** — durable delivery with backoff and a delivery log | Planned |
+| **Yearly billing (cloud)** — two months free | Planned |
+| **AV1 rendition** — an optional SVT-AV1 top rung | Planned |
 
 Playback ids are 16 random characters, so a video is unlisted-by-default today, but it is not access-controlled. Want to shape what comes next? [Open an issue](https://github.com/Synapsr/Hovod/issues).
 

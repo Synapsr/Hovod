@@ -214,7 +214,7 @@ docker compose up -d --build
 
 | Service | Host address | Purpose |
 |---------|--------------|---------|
-| `api` | 127.0.0.1:3002 | API + dashboard at http://localhost:3002 |
+| `api` | 127.0.0.1:3002 | API + dashboard at `http://localhost:3002` |
 | `worker` | — | Transcoding |
 | `mysql` | 127.0.0.1:3306 | Database |
 | `redis` | 127.0.0.1:6379 | Job queue |

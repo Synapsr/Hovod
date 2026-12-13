@@ -50,6 +50,7 @@ Clients that do not show confirmation forms, which includes most clients not nam
 ### Disconnect
 
 - In Hovod (immediate): **AI assistants → Connected assistants → Disconnect**.
+- A setup that uses an API key is not a connection and is not listed there: revoke the key in **API Keys** to cut its access.
 - In Gemini CLI: `gemini mcp remove --scope user hovod`, or `gemini mcp disable hovod` to keep the entry. Stored sign-in tokens live in `~/.gemini/mcp-oauth-tokens.json`; Gemini CLI re-checks them before each connection and drops invalid ones.
 
 ### Troubleshooting
@@ -127,7 +128,7 @@ Whatever the client, the Hovod consent screen shows:
 - **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), capped by your role. See [Access levels](../mcp.md#access-levels).
 - **Allow access** or **Deny**.
 
-Every connection then appears under **AI assistants → Connected assistants**, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)) and a **Disconnect** button.
+Every OAuth connection then appears under **AI assistants → Connected assistants**, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)) and a **Disconnect** button.
 
 ## Troubleshooting
 

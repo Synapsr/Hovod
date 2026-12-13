@@ -197,7 +197,7 @@ This release contains **breaking changes**; read [Upgrading from 0.x](#upgrading
 
 #### Worker
 
-- 1440p, 2160p (4K) and 4320p (8K) rungs, filtered to the source's short side so nothing is upscaled.
+- 1440p, 2160p (4K) and 4320p (8K) rungs, filtered to the source's short side; small videos use the 360p profile.
 - HDR (PQ/HLG) → SDR BT.709 tone-mapping, enabled only when the runtime FFmpeg provides `zscale`/`tonemap` (probed once at boot).
 - Real probed output dimensions, codecs, measured `AVERAGE-BANDWIDTH` and `FRAME-RATE` in `master.m3u8` and in the `renditions` rows; `CODECS` advertises audio only when an audio stream was mapped.
 - Keyframes aligned to the 6 s segment boundary, `-preset medium` on the low rungs, `#EXT-X-INDEPENDENT-SEGMENTS`.

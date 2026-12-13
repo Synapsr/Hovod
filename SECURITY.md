@@ -20,11 +20,11 @@ We will acknowledge your report within 48 hours and aim to release a fix within 
 
 | Version | Supported |
 |---------|-----------|
-| 1.0.x   | Yes — bug fixes and security fixes |
-| 0.2.x   | Security fixes only |
-| 0.1.x   | No — upgrade to 1.0.x |
+| 2.0.x   | Yes — bug fixes and security fixes |
+| 1.0.x   | No — upgrade to 2.0.x |
+| 0.x     | No — upgrade to 2.0.x |
 
-Only the latest patch release of a supported line receives fixes. See [Upgrading from 0.x](CHANGELOG.md#upgrading-from-0x) before moving from a 0.x install.
+Only the latest patch release of a supported line receives fixes. Version 1.0.x no longer receives fixes now that 2.0.0 is out: upgrade to 2.0.x by following [Upgrading from 1.x to 2.0](docs/upgrading.md#upgrading-from-1x-to-20). From a 0.x install, also see [Upgrading from 0.x](CHANGELOG.md#upgrading-from-0x).
 
 ## Security Considerations
 
@@ -35,5 +35,5 @@ Only the latest patch release of a supported line receives fixes. See [Upgrading
 - **Sessions** are revocable: access tokens live 24 hours and carry `users.token_version`, so changing or resetting a password — or `POST /v1/auth/logout-all` — invalidates every token issued earlier. Every request also re-checks that the membership the token was issued for still exists, so removing a member cuts their access at once (within 5 seconds on other API replicas), and inviting them back later does not revive their old tokens or API keys.
 - **Source URL imports and organization webhooks** are guarded against SSRF (http(s) only, no credentials in the URL, ports 80/443/8080/8443, every resolved address must be public, re-checked on each redirect). Network-level restrictions remain a sensible second layer.
 - **Playback is public** — anyone who knows a playback ID (16 random characters) can watch the video. Playback ids are unlisted, not access-controlled: private videos and signed playback URLs are on the roadmap.
-- **The embeddable player is meant to be framed**: `frame-ancestors *` applies to `/embed/*` and `/watch/*` only; the dashboard keeps a restrictive Content-Security-Policy.
+- **The embeddable player is meant to be framed**: by default `frame-ancestors *` applies to `/embed/*` and `/watch/*` only (set `EMBED_FRAME_ANCESTORS` to choose the allowed origins); the dashboard keeps a restrictive Content-Security-Policy.
 - **Cloud mode** (`HOVOD_CLOUD=true`) verifies every Stripe webhook signature against the raw body and deduplicates event ids; never expose the webhook route without `STRIPE_WEBHOOK_SECRET` set.
