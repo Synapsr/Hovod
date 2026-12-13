@@ -152,7 +152,8 @@ export interface PlanInfo {
 }
 
 export interface ServerConfig {
-  mcp?: { enabled: boolean; url: string; privateStorage?: boolean };
+  /** AI assistants: `url` is null when MCP_ENABLED is false; `privateStorage` when signed upload URLs point at a private host. */
+  mcp?: { enabled: boolean; url: string | null; privateStorage?: boolean };
   aiAvailable: boolean;
   chaptersAvailable: boolean;
   /** `true` on Hovod Cloud, `false`/absent on every self-hosted install. */

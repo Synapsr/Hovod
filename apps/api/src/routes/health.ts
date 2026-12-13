@@ -1,9 +1,27 @@
 import type { FastifyInstance } from 'fastify';
-import { PLAN, PLAN_LIMITS, TRIAL } from '@hovod/db';
+import { isIP } from 'node:net';
+import { PLAN, PLAN_LIMITS, TRIAL, isPrivateAddress } from '@hovod/db';
 import { pool } from '../db.js';
 import { env, isCloud, emailEnabled, trialDays, appUrl } from '../env.js';
 import { assistantsEnabled } from '../assistants.js';
 import { planPricing } from '../services/billing.js';
+
+/**
+ * Signed upload URLs point at a loopback, private or single-label host
+ * (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): an AI assistant working from
+ * another network cannot upload there, though URL imports still work. Shown as
+ * a hint on the dashboard's AI assistants page.
+ */
+const uploadsNeedPrivateStorage = (() => {
+  let host: string;
+  try {
+    host = new URL(env.S3_PUBLIC_ENDPOINT || env.S3_ENDPOINT).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  if (isIP(host)) return isPrivateAddress(host);
+  return !host.includes('.') || /\.(localhost|local|internal|lan|home\.arpa)$/.test(host);
+})();
 
 /** Plans advertised to the signup page (cloud only). */
 const PLANS = [
@@ -44,7 +62,7 @@ export async function healthRoutes(app: FastifyInstance) {
       trial: isCloud && trialDays > 0 ? { days: trialDays, limits: PLAN_LIMITS[TRIAL] } : null,
       emailEnabled,
       registrationEnabled: env.REGISTRATION_ENABLED,
-      mcp: assistantsEnabled() ? { enabled: true, url: `${appUrl}/mcp` } : { enabled: false, url: null },
+      mcp: assistantsEnabled() ? { enabled: true, url: `${appUrl}/mcp`, privateStorage: uploadsNeedPrivateStorage } : { enabled: false, url: null },
     },
   }));
 }

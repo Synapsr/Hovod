@@ -31,7 +31,7 @@ export function connection(grants: Grant[], client: Client, since?: number) {
   return { name: grant.client.name, org: grant.firstUsedAt ? org?.name : undefined, access: grant.access };
 }
 
-export function address(value?: string) {
+export function address(value?: string | null) {
   if (!value) return;
   try {
     const url = new URL(value);

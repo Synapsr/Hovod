@@ -320,7 +320,8 @@ writeGrants({});
     ok('a forged or non-ASCII x-hovod-internal header is ignored (no 500 on /v1)');
 
     let r = await api(port, 'GET', '/v1/config');
-    assert.deepEqual(r.json.data.mcp, { enabled: true, url: `${appUrl}/mcp` }); ok('/v1/config → mcp { enabled, url }');
+    // The test storage is on 127.0.0.1: uploads from another network cannot reach it.
+    assert.deepEqual(r.json.data.mcp, { enabled: true, url: `${appUrl}/mcp`, privateStorage: true }); ok('/v1/config → mcp { enabled, url, privateStorage }');
 
     /* ── Accounts ── */
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'owner@example.test', password: 'password123', name: 'Olivia Owner' });
