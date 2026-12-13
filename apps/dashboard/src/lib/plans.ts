@@ -57,6 +57,7 @@ export function resolvePlans(serverPlans: PlanInfo[] | undefined): PlanInfo[] {
       name: p.name || fallback.name,
       amount: typeof p.amount === 'number' ? p.amount : fallback.amount,
       currency: p.currency || fallback.currency,
+      ...(p.currencies ? { currencies: p.currencies } : {}),
       limits: { ...fallback.limits, ...(p.limits ?? {}) },
     };
   });

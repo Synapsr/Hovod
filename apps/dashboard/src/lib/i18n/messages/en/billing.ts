@@ -60,4 +60,8 @@ export default {
   endTrialConfirmButton: 'Charge and start now',
   endTrialPaymentPending: 'The first payment did not go through. Open billing to update the card or confirm the payment.',
   trialUnavailable: 'The free trial is no longer available for this account. Choose a plan again to continue with a paid subscription.',
+  paywallOrg: 'Organization: {org}',
+  goToDashboard: 'Go to the dashboard',
+  cancelAccountKept: 'Your account and organization are saved.',
+  signInToRestart: 'Sign in to restart checkout',
 };

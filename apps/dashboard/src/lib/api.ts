@@ -6,8 +6,11 @@ const API = API_BASE;
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** Endpoints where a 401 is a normal answer (bad credentials), not an expired session. */
-const AUTH_ENDPOINTS = ['/v1/auth/login', '/v1/auth/signup'];
+/**
+ * Endpoints where a 401 is a normal answer (bad credentials), not an expired session.
+ * Accepting an invitation for an existing account answers 401 to a wrong password.
+ */
+const AUTH_ENDPOINTS = ['/v1/auth/login', '/v1/auth/signup', '/v1/invitations/'];
 
 /** `code` of the 401 answered when the current password given to a password change is wrong. */
 export const INVALID_PASSWORD_CODE = 'invalid_password';

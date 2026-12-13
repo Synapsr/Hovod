@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Esta invitación no es válida o ha caducado.',
   loading: 'Cargando invitación...',
   failedAccept: 'No se pudo aceptar la invitación',
+  passwordHint: '{email} ya tiene una cuenta de Hovod. Introduce su contraseña para unirte.',
+  passwordOf: 'Contraseña de {email}',
+  wrongPassword: 'Contraseña incorrecta para esta cuenta.',
+  otherAccount: 'Has iniciado sesión como {current}. Al aceptar, este navegador iniciará sesión como {invited}.',
+  loadFailed: 'No se pudo cargar la invitación. Comprueba tu conexión e inténtalo de nuevo.',
 };
 
 export default invite;

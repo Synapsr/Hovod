@@ -62,6 +62,10 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Payer et démarrer maintenant',
   endTrialPaymentPending: 'Le premier paiement n’a pas abouti. Ouvrez la facturation pour mettre à jour la carte ou confirmer le paiement.',
   trialUnavailable: 'L’essai gratuit n’est plus disponible pour ce compte. Choisissez à nouveau une offre pour continuer avec un abonnement payant.',
+  paywallOrg: 'Organisation : {org}',
+  goToDashboard: 'Aller au tableau de bord',
+  cancelAccountKept: 'Votre compte et votre organisation sont conservés.',
+  signInToRestart: 'Se connecter pour relancer le paiement',
 };
 
 export default billing;

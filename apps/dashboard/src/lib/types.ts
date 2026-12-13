@@ -148,6 +148,8 @@ export interface PlanInfo {
   amount: number;
   /** ISO 4217 code as Stripe reports it, e.g. `usd`. */
   currency: string;
+  /** Every currency the plan's Stripe price can be charged in (lowercase code → monthly amount). */
+  currencies?: Record<string, number>;
   limits: PlanLimits;
 }
 

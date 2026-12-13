@@ -79,12 +79,15 @@ const routes = [
     cloud: scenario !== 'selfhost',
     emailEnabled: scenario !== 'selfhost',
     plans: [
-      { id: 'pro', name: 'Pro', priceEur: 29, limits: PLAN_LIMITS.pro },
-      { id: 'business', name: 'Business', priceEur: 99, limits: PLAN_LIMITS.business },
+      { id: 'pro', name: 'Pro', amount: 29, currency: 'usd', currencies: { usd: 29, eur: 27 }, limits: PLAN_LIMITS.pro },
+      { id: 'business', name: 'Business', amount: 99, currency: 'usd', currencies: { usd: 99 }, limits: PLAN_LIMITS.business },
     ],
+    trial: scenario === 'selfhost' ? null : { days: 14, limits: PLAN_LIMITS.pro },
   })],
   ['GET', /^\/v1\/auth\/me$/, meBody],
   ['POST', /^\/v1\/auth\/signup$/, (body) => {
+    // An address that already has an account (a pending one, signing up again).
+    if (body.email === 'taken@example.com') return { __status: 409, error: 'An account with this email already exists', code: 'email_taken' };
     if (body.plan) state.plan = body.plan;
     return {
       token: fakeJwt(),

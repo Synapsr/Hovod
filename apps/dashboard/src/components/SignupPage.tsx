@@ -1,13 +1,21 @@
-import { useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { api, ApiError } from '../lib/api.js';
 import { isLoggedIn, setToken } from '../lib/auth.js';
-import { DEFAULT_PLAN, resolvePlans, toPlanId } from '../lib/plans.js';
+import { DEFAULT_PLAN, formatPlanPrice, resolvePlans } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
+import { useLanguageChoice } from '../lib/account-locale.js';
 import { useT } from '../lib/i18n/index.js';
-import { AuthError, AuthField, AuthShell, AuthSubmit } from './AuthShell.js';
+import {
+  checkoutCurrencyFor,
+  planInCurrency,
+  rememberSignupIntent,
+  signupAttribution,
+  type SignupIntent,
+} from '../lib/signup-intent.js';
+import { AuthError, AuthField, AuthShell, AuthSubmit, IconLock, PasswordField, authLinkClass } from './AuthShell.js';
 import { PlanCards } from './PlanCards.js';
-import { safeRedirect } from './LoginPage.js';
+import { safeRedirect, type LoginState } from './LoginPage.js';
 import type { PlanId } from '../lib/types.js';
 
 interface SignupResponse {
@@ -16,37 +24,72 @@ interface SignupResponse {
   checkoutUrl?: string;
 }
 
+/** `code` of the 409 answered when the email already has an account. */
+const EMAIL_TAKEN = 'email_taken';
+
 /**
- * `/signup`. Self-host keeps the plain three-field form it has always had.
- * Cloud adds the plan selector and hands the browser to Stripe once the account
+ * `/signup`. Self-host keeps the short form. Cloud adds the plan selector, the
+ * price beside the button, and hands the browser to Stripe once the account
  * exists (the token is stored first, so the user comes back signed in).
+ *
+ * The site's signup link (`?plan=&cur=&lang=&src=&placement=`) preselects the
+ * plan, shows the price in the asked currency when Stripe can charge it, sets
+ * the interface language and is kept for the tab (see lib/signup-intent).
  */
 export function SignupPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const target = safeRedirect(searchParams.get('from'));
   const { t, locale } = useT();
+  const chooseLanguage = useLanguageChoice();
   const { config, cloud, isLoading: configLoading } = useServerConfig();
 
+  // Read once: the link's values, merged over what this tab already knew.
+  const [intent] = useState<SignupIntent>(() => rememberSignupIntent(location.search));
+
+  // `lang` from the link sets the interface language, once.
+  const langApplied = useRef(false);
+  useEffect(() => {
+    if (langApplied.current) return;
+    langApplied.current = true;
+    if (intent.lang && intent.lang !== locale) void chooseLanguage(intent.lang);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  const [plan, setPlan] = useState<PlanId>(() => toPlanId(searchParams.get('plan')) ?? DEFAULT_PLAN);
+  const shownPlans = useMemo(() => plans.map((p) => planInCurrency(p, intent.currency)), [plans, intent.currency]);
+  const [plan, setPlan] = useState<PlanId>(() => intent.plan ?? DEFAULT_PLAN);
+  const selectedPlan = shownPlans.find((p) => p.id === plan) ?? shownPlans[0];
+  const trialDays = config?.trial?.days && config.trial.days > 0 ? config.trial.days : null;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [orgName, setOrgName] = useState('');
   const [error, setError] = useState('');
+  const [emailTaken, setEmailTaken] = useState(false);
   const [loading, setLoading] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
+
+  const orgDefault = name.trim()
+    ? t.auth.orgNameDefault.replace('{name}', name.trim())
+    : t.auth.orgNameDefaultAnonymous;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setEmailTaken(false);
     setLoading(true);
     try {
-      const body: Record<string, string> = { email, password, name, locale };
-      if (orgName.trim()) body.orgName = orgName.trim();
-      if (cloud) body.plan = plan;
+      const body: Record<string, unknown> = { email, password, name, locale, orgName: orgName.trim() || orgDefault };
+      if (cloud) {
+        body.plan = plan;
+        const currency = checkoutCurrencyFor(plans.find((p) => p.id === plan), intent.currency);
+        if (currency) body.currency = currency;
+        const attribution = signupAttribution(intent);
+        if (attribution) body.attribution = attribution;
+      }
 
       const data = await api<SignupResponse>('/v1/auth/signup', { method: 'POST', body: JSON.stringify(body) });
       setToken(data.token);
@@ -60,7 +103,11 @@ export function SignupPage() {
       }
       navigate(target, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.common.somethingWentWrong);
+      if (err instanceof ApiError && err.code === EMAIL_TAKEN) {
+        setEmailTaken(true);
+      } else {
+        setError(err instanceof Error ? err.message : t.common.somethingWentWrong);
+      }
     } finally {
       setLoading(false);
     }
@@ -79,8 +126,14 @@ export function SignupPage() {
         ? t.auth.continueToPayment
         : t.auth.createAccount;
 
+  const loginState: LoginState = { email, finishCheckout: cloud };
+  const price = selectedPlan ? formatPlanPrice(selectedPlan, locale) : '';
+  const planName = selectedPlan?.id === 'business' ? t.plans.business : t.plans.pro;
+  // Asked for a currency this plan cannot be charged in: say which one it is billed in.
+  const billedInOther = !!intent.currency && !!selectedPlan && selectedPlan.currency.toLowerCase() !== intent.currency;
+
   const form = (
-    <form onSubmit={handleSubmit} className="space-y-3">
+    <form onSubmit={handleSubmit} className="space-y-4" aria-describedby={cloud ? 'signup-summary' : undefined}>
       <AuthField
         id="name"
         label={t.auth.name}
@@ -88,6 +141,7 @@ export function SignupPage() {
         value={name}
         onChange={(e) => setName(e.target.value)}
         required
+        maxLength={255}
         autoComplete="name"
         placeholder={t.auth.yourName}
       />
@@ -96,49 +150,82 @@ export function SignupPage() {
         label={t.auth.email}
         type="email"
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
+        onChange={(e) => { setEmail(e.target.value); setEmailTaken(false); }}
         required
+        maxLength={255}
         autoComplete="email"
+        inputMode="email"
         placeholder={t.auth.emailPlaceholder}
       />
-      <AuthField
+      <PasswordField
         id="password"
         label={t.auth.password}
-        type="password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
         required
         minLength={8}
+        maxLength={128}
         autoComplete="new-password"
-        placeholder={t.auth.minChars}
+        hint={t.auth.passwordHint}
       />
       <AuthField
         id="orgName"
         label={t.auth.orgName}
+        tag={t.auth.optional}
         type="text"
         value={orgName}
         onChange={(e) => setOrgName(e.target.value)}
-        required={cloud}
+        maxLength={255}
         autoComplete="organization"
-        placeholder={t.auth.orgNamePlaceholder}
+        placeholder={orgDefault}
+        hint={t.auth.orgNameHint.replace('{default}', orgDefault)}
       />
 
+      {emailTaken && (
+        <AuthError message={cloud ? t.auth.emailTakenCheckout : t.auth.emailTaken}>
+          <Link to="/login" state={loginState} className={`${authLinkClass} mt-1 inline-block`} data-testid="signup-email-taken">
+            {t.auth.signInInstead}
+          </Link>
+        </AuthError>
+      )}
       {error && <AuthError message={error} />}
 
-      <AuthSubmit disabled={busy}>{submitLabel}</AuthSubmit>
+      {cloud && selectedPlan && (
+        <div id="signup-summary" className="rounded-lg border border-border bg-surface-raised px-3.5 py-3" data-testid="signup-summary">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-sm font-semibold text-fg">{t.auth.summaryPlan.replace('{plan}', planName)}</span>
+            <span className="text-sm font-semibold text-fg tabular-nums whitespace-nowrap">
+              {t.auth.summaryPrice.replace('{price}', price)}
+            </span>
+          </div>
+          <p className="mt-1 text-[13px] text-fg-muted">
+            {trialDays
+              ? t.auth.summaryTrial.replace('{days}', String(trialDays)).replace('{price}', price)
+              : t.auth.summaryPaid}
+          </p>
+          {billedInOther && (
+            <p className="mt-1 text-[13px] text-fg-muted" data-testid="signup-currency-note">
+              {t.auth.billedIn.replace('{currency}', selectedPlan.currency.toUpperCase())}
+            </p>
+          )}
+        </div>
+      )}
+
+      <AuthSubmit loading={busy} icon={cloud ? <IconLock /> : undefined}>{submitLabel}</AuthSubmit>
+      {cloud && <p className="text-center text-xs text-fg-subtle">{t.auth.securePayment}</p>}
     </form>
   );
 
   const footer = (
     <>
       {t.auth.haveAccount}{' '}
-      <Link to="/login" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
+      <Link to={`/login${searchParams.get('from') ? `?from=${encodeURIComponent(target)}` : ''}`} className={authLinkClass}>
         {t.auth.signIn}
       </Link>
     </>
   );
 
-  // Self-host (and the moment before /v1/config answers): the original narrow card.
+  // Self-host (and the moment before /v1/config answers): the narrow card.
   if (!cloud) {
     return (
       <AuthShell title={t.auth.createYourAccount} subtitle={t.auth.startManaging} footer={footer}>
@@ -149,11 +236,11 @@ export function SignupPage() {
 
   return (
     <AuthShell title={t.auth.createYourAccount} subtitle={t.auth.signupCloudSubtitle} footer={footer} width="lg">
-      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]" data-testid="signup-cloud">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" data-testid="signup-cloud">
         <div aria-busy={configLoading}>
-          <PlanCards plans={plans} selected={plan} onSelect={setPlan} disabled={busy} trialDays={config?.trial?.days} />
+          <PlanCards plans={shownPlans} selected={plan} onSelect={setPlan} disabled={busy} trialDays={trialDays} />
         </div>
-        <div className="md:border-l md:border-border/60 md:pl-6">{form}</div>
+        <div className="lg:border-l lg:border-border lg:pl-6">{form}</div>
       </div>
     </AuthShell>
   );

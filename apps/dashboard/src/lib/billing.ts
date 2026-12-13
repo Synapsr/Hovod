@@ -15,7 +15,7 @@ function redirectTo(res: RedirectResponse): void {
 }
 
 /**
- * `POST /v1/billing/checkout { plan, expectTrial }` — creates a Stripe Checkout
+ * `POST /v1/billing/checkout { plan, expectTrial, currency? }` — creates a Stripe Checkout
  * session for the current org and leaves the SPA. Returns a pending state so the
  * button can be disabled while the browser is on its way out. When the page
  * promised a free trial the server can no longer give, it answers 409
@@ -24,8 +24,8 @@ function redirectTo(res: RedirectResponse): void {
  */
 export function useCheckout(onError: (message: string) => void, t: Translations, onTrialUnavailable?: () => void) {
   return useMutation({
-    mutationFn: ({ plan, expectTrial }: { plan: PlanId; expectTrial?: boolean }) =>
-      api<RedirectResponse>('/v1/billing/checkout', { method: 'POST', body: JSON.stringify({ plan, expectTrial }) }),
+    mutationFn: ({ plan, expectTrial, currency }: { plan: PlanId; expectTrial?: boolean; currency?: string }) =>
+      api<RedirectResponse>('/v1/billing/checkout', { method: 'POST', body: JSON.stringify({ plan, expectTrial, ...(currency ? { currency } : {}) }) }),
     onSuccess: redirectTo,
     onError: (err) => {
       if (err instanceof ApiError && err.code === 'trial_unavailable' && onTrialUnavailable) {

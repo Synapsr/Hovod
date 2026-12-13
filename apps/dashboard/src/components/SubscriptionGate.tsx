@@ -1,14 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, SUBSCRIPTION_REQUIRED_EVENT, type SubscriptionRequiredDetail } from '../lib/api.js';
 import { useBillingPortal, useCheckout, useEndTrial, formatDate, limitMessage } from '../lib/billing.js';
 import { canOfferEndTrial, paywallTrialDays } from '../lib/trial.js';
 import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
-import { Modal } from './ui/index.js';
+import { logout } from '../lib/auth.js';
+import { checkoutCurrencyFor, planInCurrency, readSignupIntent } from '../lib/signup-intent.js';
+import { Button, IconLogOut, Modal, Spinner as KitSpinner } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
+import { HovodLogo } from './HovodLogo.js';
+import { AuthLanguagePicker } from './AuthShell.js';
+import { OrgSwitcher } from './layout/OrgSwitcher.js';
 import type { Entitlement, MeData, MeOrg, PlanId } from '../lib/types.js';
 import { useAccountLocale } from '../lib/account-locale.js';
 
@@ -55,18 +60,57 @@ export function useSubscription() {
 
 /* ─── Screens ────────────────────────────────────────────── */
 
-function FullScreen({ children }: { children: React.ReactNode }) {
+/**
+ * Account bar above the full-page paywall: the organization switcher and Sign
+ * out, so an unpaid organization never traps someone who belongs to others
+ * (or who signed up with the wrong address).
+ */
+function PaywallBar() {
+  const { t } = useT();
+  const { me } = useSubscription();
   return (
-    <div className="min-h-screen bg-background text-fg px-4 py-12 flex items-start sm:items-center justify-center">
-      <div className="w-full max-w-2xl">{children}</div>
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6" data-testid="paywall-bar">
+      <HovodLogo variant="mark" className="h-8 w-8 sm:hidden" />
+      <HovodLogo className="hidden h-7 w-auto text-fg sm:block" />
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="w-[min(220px,52vw)]"><OrgSwitcher /></div>
+        {me?.user.email && (
+          <span className="hidden max-w-[220px] truncate text-xs text-fg-subtle md:block" title={me.user.email}>{me.user.email}</span>
+        )}
+        <Button variant="ghost" size="sm" icon={<IconLogOut size={16} />} onClick={logout} data-testid="paywall-sign-out">
+          {t.nav.signOut}
+        </Button>
+      </div>
+    </header>
+  );
+}
+
+function FullScreen({ children }: { children: React.ReactNode }) {
+  const { me } = useSubscription();
+  const queryClient = useQueryClient();
+  const account = me ? {
+    userId: me.user.id,
+    saved: me.user.locale ?? null,
+    onSaved: (userId: string, saved: string) => {
+      queryClient.setQueryData<MeData>(ME_QUERY_KEY, (prev) => (
+        prev && prev.user.id === userId ? { ...prev, user: { ...prev.user, locale: saved } } : prev));
+    },
+  } : undefined;
+  return (
+    <div className="min-h-screen bg-background text-fg flex flex-col">
+      <PaywallBar />
+      <main className="flex-1 px-4 py-8 sm:py-12 flex items-start justify-center">
+        <div className="w-full max-w-3xl rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-8">{children}</div>
+      </main>
+      <footer className="flex justify-center px-4 pb-6"><AuthLanguagePicker account={account} /></footer>
     </div>
   );
 }
 
 function Spinner() {
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center" aria-busy="true">
-      <div className="w-6 h-6 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
+    <div className="min-h-screen bg-background flex items-center justify-center text-fg-subtle" aria-busy="true">
+      <KitSpinner size={24} />
     </div>
   );
 }
@@ -81,24 +125,30 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const { me } = useSubscription();
   const [error, setError] = useState('');
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
+  // The currency the site's signup link asked for, where the plan's price supports it.
+  const [intent] = useState(readSignupIntent);
+  const shownPlans = useMemo(() => plans.map((p) => planInCurrency(p, intent.currency)), [plans, intent.currency]);
   // Set when the server refused the promised trial: the offer is re-worded and the
   // next click opens a paid Checkout knowingly.
   const [trialLost, setTrialLost] = useState(false);
   const checkout = useCheckout(setError, t, () => setTrialLost(true));
-  const [selected, setSelected] = useState<PlanId>(me?.org.plan ?? DEFAULT_PLAN);
+  const [selected, setSelected] = useState<PlanId>(me?.org.plan ?? intent.plan ?? DEFAULT_PLAN);
   // Only promise the trial when the server offers one and this org can still get it.
   const trialDays = paywallTrialDays(config, me?.org, trialLost);
 
   const start = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate({ plan, expectTrial: !!trialDays });
+    checkout.mutate({ plan, expectTrial: !!trialDays, currency: checkoutCurrencyFor(plans.find((p) => p.id === plan), intent.currency) });
   };
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-fg">{title ?? t.billing.paywallTitle}</h1>
-      <p className="text-sm text-fg-muted mt-1.5">{body ?? t.billing.paywallBody}</p>
+      <h1 className="text-[24px] leading-[30px] font-[740] tracking-[-0.02em] text-fg">{title ?? t.billing.paywallTitle}</h1>
+      <p className="text-sm text-fg-muted mt-2">{body ?? t.billing.paywallBody}</p>
+      {me?.org.name && (
+        <p className="text-[13px] text-fg-subtle mt-1">{t.billing.paywallOrg.replace('{org}', me.org.name)}</p>
+      )}
 
       {error && (
         <p className="mt-4 text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2" role="alert">
@@ -108,7 +158,7 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
 
       <div className="mt-6">
         <PlanCards
-          plans={plans}
+          plans={shownPlans}
           selected={selected}
           onSelect={start}
           ctaLabel={trialDays ? t.plans.startTrial : t.plans.selectPlan}
@@ -118,13 +168,15 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
         />
       </div>
 
-      <div className="mt-6 rounded-xl border border-border/60 bg-surface/40 px-4 py-3">
-        <p className="text-xs text-fg-subtle">{t.billing.paywallSelfHost}</p>
+      <p className="mt-4 text-center text-xs text-fg-subtle">{t.auth.securePayment}</p>
+
+      <div className="mt-6 rounded-lg border border-border bg-surface-raised px-4 py-3">
+        <p className="text-xs text-fg-muted">{t.billing.paywallSelfHost}</p>
         <a
           href={SELF_HOST_README_URL}
           target="_blank"
           rel="noreferrer noopener"
-          className="text-xs font-medium text-accent-text hover:text-accent-hover transition-colors"
+          className="text-xs font-semibold text-accent-text hover:underline underline-offset-4"
         >
           {t.billing.paywallSelfHostLink} →
         </a>
@@ -213,7 +265,7 @@ function BlockedModal({ detail, org, onClose }: BlockedState & { onClose: () => 
     ? t.billing.endTrialPaymentPending
     : confirming && org?.plan
       ? t.billing.endTrialConfirm.replace('{plan}', planName).replace('{org}', org.name)
-      : detail.error || limitMessage(detail.code, t);
+      : localizedBlockMessage(detail, t);
 
   return (
     <Modal title={t.billing.blockedTitle} onClose={onClose} align="center" size="sm" showHeader={false}>
@@ -265,6 +317,12 @@ function BlockedModal({ detail, org, onClose }: BlockedState & { onClose: () => 
       </div>
     </Modal>
   );
+}
+
+/** The localized wording of a known 402 code; the server's text only for a code the dashboard does not know. */
+function localizedBlockMessage(detail: SubscriptionRequiredDetail, t: ReturnType<typeof useT>['t']): string {
+  const known = ['subscription_required', 'storage_limit', 'encoding_limit', 'ai_limit', 'api_keys_limit', 'members_limit'];
+  return known.includes(detail.code) || !detail.error ? limitMessage(detail.code, t) : detail.error;
 }
 
 /* ─── Gate ───────────────────────────────────────────────── */
