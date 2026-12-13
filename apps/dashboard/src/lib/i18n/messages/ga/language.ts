@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Cuardaigh teanga',
   noResults: 'Níor aimsíodh teanga',
   changed: 'Athraíodh an teanga go {language}',
+  loadFailed: 'Níorbh fhéidir aistriú go {language}',
   trigger: 'Teanga: {language}',
 };
 

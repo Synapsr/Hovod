@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Ieškoti kalbos',
   noResults: 'Kalba nerasta',
   changed: 'Kalba pakeista į {language}',
+  loadFailed: 'Nepavyko perjungti į {language}',
   trigger: 'Kalba: {language}',
 };
 

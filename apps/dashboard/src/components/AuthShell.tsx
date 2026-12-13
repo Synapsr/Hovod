@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { HovodLogo } from './HovodLogo.js';
 import { LanguagePopover } from './LanguagePicker.js';
-import { useT } from '../lib/i18n/index.js';
+import { useLanguageChoice } from '../lib/account-locale.js';
 
 /** The Hovod mark used on every logged-out page. */
 export function AuthLogo() {
@@ -29,12 +29,12 @@ export function AuthShell({
   footer?: ReactNode;
   width?: 'sm' | 'lg';
 }) {
-  const { setLocale } = useT();
+  const chooseLanguage = useLanguageChoice();
   return (
     <div className="relative min-h-screen bg-background flex items-center justify-center px-4 pb-10 pt-16 sm:pt-10">
       {/* Before sign-in the language is this browser's; it becomes the account's at sign-up. */}
       <div className="absolute right-4 top-4">
-        <LanguagePopover onChange={(next) => { void setLocale(next); }} />
+        <LanguagePopover onChange={(next) => { void chooseLanguage(next); }} />
       </div>
       <div className={width === 'lg' ? 'w-full max-w-3xl' : 'w-full max-w-sm'}>
         <AuthLogo />

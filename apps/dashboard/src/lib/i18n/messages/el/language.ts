@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Αναζήτηση γλώσσας',
   noResults: 'Δεν βρέθηκε γλώσσα',
   changed: 'Η γλώσσα άλλαξε σε {language}',
+  loadFailed: 'Δεν ήταν δυνατή η αλλαγή σε {language}',
   trigger: 'Γλώσσα: {language}',
 };
 

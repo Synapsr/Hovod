@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Nyelv keresése',
   noResults: 'Nincs ilyen nyelv',
   changed: 'A nyelv módosítva: {language}',
+  loadFailed: 'Nem sikerült átváltani erre: {language}',
   trigger: 'Nyelv: {language}',
 };
 

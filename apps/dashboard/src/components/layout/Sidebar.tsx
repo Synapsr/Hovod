@@ -5,7 +5,7 @@ import { OrgSwitcher } from './OrgSwitcher.js';
 import { logout } from '../../lib/auth.js';
 import { ME_QUERY_KEY, useSubscription } from '../SubscriptionGate.js';
 import { useT, LOCALE_INFO } from '../../lib/i18n/index.js';
-import { saveAccountLocale } from '../../lib/account-locale.js';
+import { useLanguageChoice } from '../../lib/account-locale.js';
 import type { MeData } from '../../lib/types.js';
 import { LanguageDialog } from '../LanguagePicker.js';
 import { HovodLogo } from '../HovodLogo.js';
@@ -133,7 +133,8 @@ function AppearanceMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boo
 }
 
 function AccountMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolean }) {
-  const { t, locale, setLocale } = useT();
+  const { t, locale } = useT();
+  const chooseLanguage = useLanguageChoice();
   const queryClient = useQueryClient();
   const [languageOpen, setLanguageOpen] = useState(false);
   // `SubscriptionGate` already holds `/v1/auth/me`: reuse it instead of a second request.
@@ -201,13 +202,15 @@ function AccountMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolea
       <LanguageDialog
         onClose={() => setLanguageOpen(false)}
         onChange={(next) => {
-          void setLocale(next);
-          saveAccountLocale(next)
-            .then(({ user: saved }) => {
-              queryClient.setQueryData<MeData>(ME_QUERY_KEY, (prev) => (prev ? { ...prev, user: { ...prev.user, locale: saved.locale } } : prev));
-            })
-            // The language still applies in this browser; the account keeps its previous one.
-            .catch((err) => console.warn('[i18n] Could not save the language on the account', err));
+          // Saved on the account once it is on screen; writes are queued, the last choice wins.
+          void chooseLanguage(next, user ? {
+            userId: user.id,
+            saved: user.locale ?? null,
+            onSaved: (userId, saved) => {
+              queryClient.setQueryData<MeData>(ME_QUERY_KEY, (prev) => (
+                prev && prev.user.id === userId ? { ...prev, user: { ...prev.user, locale: saved } } : prev));
+            },
+          } : undefined);
         }}
       />
     )}

@@ -163,7 +163,11 @@ export function LanguageList({ value, onSelect }: LanguageListProps) {
 }
 
 export interface LanguagePopoverProps {
-  /** Called with the chosen language (switching is up to the caller). */
+  /**
+   * Called with every choice, the language on screen included: a quick A → B → A
+   * must cancel B while it loads, and re-picking the current language can still
+   * save it on an account that has none. Switching is up to the caller.
+   */
   onChange: (locale: Locale) => void;
   side?: Side;
   align?: Align;
@@ -262,7 +266,7 @@ export function LanguagePopover({ onChange, side = 'bottom', align = 'end', clas
               value={locale}
               onSelect={(next) => {
                 close(true);
-                if (next !== locale) onChange(next);
+                onChange(next);
               }}
             />
           </div>
@@ -272,7 +276,7 @@ export function LanguagePopover({ onChange, side = 'bottom', align = 'end', clas
   );
 }
 
-/** The same list in a dialog, opened from the account menu. */
+/** The same list in a dialog, opened from the account menu (every choice is forwarded, as above). */
 export function LanguageDialog({ onClose, onChange }: { onClose: () => void; onChange: (locale: Locale) => void }) {
   const { t, locale } = useT();
   return (
@@ -282,7 +286,7 @@ export function LanguageDialog({ onClose, onChange }: { onClose: () => void; onC
           value={locale}
           onSelect={(next) => {
             onClose();
-            if (next !== locale) onChange(next);
+            onChange(next);
           }}
         />
       </div>

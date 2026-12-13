@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Meklēt valodu',
   noResults: 'Valoda nav atrasta',
   changed: 'Valoda nomainīta uz {language}',
+  loadFailed: 'Neizdevās pārslēgties uz {language}',
   trigger: 'Valoda: {language}',
 };
 

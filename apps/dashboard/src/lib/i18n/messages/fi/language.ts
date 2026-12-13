@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Hae kieltä',
   noResults: 'Kieltä ei löytynyt',
   changed: 'Kieleksi vaihdettiin {language}',
+  loadFailed: 'Kielen {language} vaihtaminen epäonnistui',
   trigger: 'Kieli: {language}',
 };
 

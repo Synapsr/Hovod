@@ -18,6 +18,7 @@ import { HovodLogo } from './HovodLogo.js';
 import DOMPurify from 'dompurify';
 import { useT } from '../lib/i18n/index.js';
 import { LanguagePopover } from './LanguagePicker.js';
+import { useLanguageChoice } from '../lib/account-locale.js';
 
 /* ─── Meta tags ───────────────────────────────────────────── */
 
@@ -77,7 +78,8 @@ export function WatchPage() {
   const [showIdentityModal, setShowIdentityModal] = useState(false);
   const pendingActionRef = useRef<((id: UserIdentity) => void) | null>(null);
 
-  const { t, setLocale } = useT();
+  const { t } = useT();
+  const chooseLanguage = useLanguageChoice();
 
   const commentMarkers = useMemo<CommentMarker[]>(() => {
     const timestamped = comments.filter((c) => c.timestampSec !== null);
@@ -442,7 +444,7 @@ export function WatchPage() {
 
           <div className="flex items-center gap-2">
             {/* The viewer's own language, remembered in this browser only (never saved on an account). */}
-            <LanguagePopover side="top" align="end" onChange={(next) => { void setLocale(next); }} />
+            <LanguagePopover side="top" align="end" onChange={(next) => { void chooseLanguage(next); }} />
 
             {/* Theme toggle */}
             <button

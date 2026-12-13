@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Fittex lingwa',
   noResults: 'Ma nstabet l-ebda lingwa',
   changed: 'Il-lingwa nbidlet għal {language}',
+  loadFailed: 'Ma rnexxiex taqleb għal {language}',
   trigger: 'Lingwa: {language}',
 };
 

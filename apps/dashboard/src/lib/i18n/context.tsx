@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createLocaleLoader, en } from './loader.js';
 import { createFormatters, type Formatters } from './format.js';
 import { DEFAULT_LOCALE, LOCALE_INFO, detectLocale, isLocale, textDirection, type Locale } from './locales.js';
+import { createLocaleRuntime, type LocaleChangeResult } from './switcher.js';
 import type { LocaleMessages, Translations } from './types.js';
 
 const STORAGE_KEY = 'hovod-locale';
@@ -65,8 +66,12 @@ export interface SetLocaleOptions {
 interface I18nContextValue {
   t: Translations;
   locale: Locale;
-  /** Switches once the locale's messages are loaded; resolves when it is shown. */
-  setLocale: (locale: Locale, options?: SetLocaleOptions) => Promise<void>;
+  /**
+   * Switches once the locale's messages are loaded. The last choice wins, and it
+   * is remembered only once shown. Never rejects: a failed load leaves the
+   * current language on screen and resolves with `failed`.
+   */
+  setLocale: (locale: Locale, options?: SetLocaleOptions) => Promise<LocaleChangeResult>;
   /** Dates, relative times, numbers, sizes and durations in the active locale. */
   fmt: Formatters;
 }
@@ -74,7 +79,7 @@ interface I18nContextValue {
 const I18nContext = createContext<I18nContextValue>({
   t: en,
   locale: DEFAULT_LOCALE,
-  setLocale: async () => {},
+  setLocale: async (locale) => ({ status: 'superseded', locale }),
   fmt: createFormatters(DEFAULT_LOCALE, () => en.time.justNow),
 });
 
@@ -89,7 +94,16 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     t: firstLocale === DEFAULT_LOCALE ? en : null,
   }));
   const [announcement, setAnnouncement] = useState('');
-  const latest = useRef(0);
+
+  /* Choices made while a chunk loads: only the last one is shown, then remembered. */
+  const runtime = useMemo(() => createLocaleRuntime<Translations>({
+    load: loadMessages,
+    initial: firstLocale,
+    render: (locale, t) => setState((s) => (s.locale === locale && s.t === t ? s : { locale, t })),
+    // Announced in the new language.
+    announce: (locale, t) => setAnnouncement(t.language.changed.replace('{language}', LOCALE_INFO[locale].native)),
+    store: storeLocale,
+  }), []);
 
   // First visit in another language: wait for its chunk instead of flashing English.
   useEffect(() => {
@@ -99,24 +113,22 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       .then((t) => { if (alive) setState((s) => (s.t ? s : { locale: firstLocale, t })); })
       .catch((err) => {
         console.error(`[i18n] Could not load ${firstLocale}; using English.`, err);
-        if (alive) setState((s) => (s.t ? s : { locale: DEFAULT_LOCALE, t: en }));
+        if (!alive) return;
+        runtime.shown(DEFAULT_LOCALE);
+        setState((s) => (s.t ? s : { locale: DEFAULT_LOCALE, t: en }));
       });
     return () => { alive = false; };
-  }, [state.t]);
+  }, [state.t, runtime]);
 
   useEffect(() => {
     applyToDocument(state.locale);
   }, [state.locale]);
 
-  const setLocale = useCallback(async (locale: Locale, { remember = true }: SetLocaleOptions = {}) => {
-    const request = ++latest.current;
-    if (remember) storeLocale(locale);
-    const t = await loadMessages(locale);
-    // A later choice made while this one was loading wins.
-    if (request !== latest.current) return;
-    setState((s) => (s.locale === locale && s.t === t ? s : { locale, t }));
-    setAnnouncement(t.language.changed.replace('{language}', LOCALE_INFO[locale].native));
-  }, []);
+  const setLocale = useCallback(async (locale: Locale, options?: SetLocaleOptions) => {
+    const result = await runtime.setLocale(locale, options);
+    if (result.status === 'failed') console.error(`[i18n] Could not load ${locale}; keeping ${runtime.locale}.`, result.error);
+    return result;
+  }, [runtime]);
 
   const value = useMemo<I18nContextValue | null>(() => (state.t
     ? { t: state.t, locale: state.locale, setLocale, fmt: createFormatters(state.locale, () => state.t!.time.justNow) }

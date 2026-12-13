@@ -5,6 +5,7 @@ const language: Messages<'language'> = {
   search: 'Zoek een taal',
   noResults: 'Geen taal gevonden',
   changed: 'Taal gewijzigd naar {language}',
+  loadFailed: 'Overschakelen naar {language} is mislukt',
   trigger: 'Taal: {language}',
 };
 
