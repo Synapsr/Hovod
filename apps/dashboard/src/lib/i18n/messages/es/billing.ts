@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Documentación de autoalojamiento',
   trialEndsOn: 'La prueba gratuita termina el {date}; después empieza tu plan',
   trialUsage: 'Las cuotas de la prueba gratuita cuentan para toda la prueba. Las de tu plan se aplican en cuanto empieza.',
-  trialLeft: 'Prueba gratuita · quedan {n} días',
-  trialLeftOne: 'Prueba gratuita · queda 1 día',
+  trialLeft: {
+    one: 'Prueba gratuita · queda {count} día',
+    other: 'Prueba gratuita · quedan {count} días',
+  },
   trialLeftToday: 'Prueba gratuita · termina hoy',
   trialLeftTitle: 'Tu prueba gratuita termina el {date}. Hasta entonces se aplican cuotas reducidas.',
   endTrialNow: 'Empezar mi suscripción ahora',

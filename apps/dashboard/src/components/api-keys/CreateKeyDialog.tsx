@@ -57,8 +57,8 @@ export function CreateKeyDialog({ url, readOnly, onCreated, onClose }: {
           ]} />
           <Select label={k.expires} value={preset} onChange={(e) => setPreset(e.target.value)}>
             <option value="never">{t.common.never}</option>
-            {[30, 90].map(days => <option key={days} value={days}>{k.days.replace('{count}', fmt.integer(days))}</option>)}
-            <option value="year">{k.year.replace('{count}', fmt.integer(1))}</option>
+            {[30, 90].map(days => <option key={days} value={days}>{fmt.plural(days, k.days)}</option>)}
+            <option value="year">{fmt.plural(1, k.year)}</option>
             <option value="custom">{k.custom}</option>
           </Select>
           {preset === 'custom' && <Input label={k.custom} name="date" type="date" min={tomorrow(new Date())} max={MAX_EXPIRY_DATE} required hint={dateHint} />}

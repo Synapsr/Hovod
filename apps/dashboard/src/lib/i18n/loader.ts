@@ -1,5 +1,6 @@
 import { en } from './messages/en/index.js';
 import { DEFAULT_LOCALE, type Locale } from './locales.js';
+import { PLURAL_CATEGORIES, isPluralForms, pluralFormProblems, type PluralForms } from './plural.js';
 import type { LocaleMessages, Namespace, Translations } from './types.js';
 
 /** A locale module behind a dynamic import (one chunk per locale). */
@@ -8,8 +9,24 @@ export type LocaleModuleLoader = () => Promise<{ default: LocaleMessages }>;
 /** Called when a key is read that the locale does not translate. */
 export type FallbackHandler = (locale: Locale, key: string) => void;
 
-function translated(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
+/** One message: text, or the plural forms of a count-dependent message. */
+type Message = string | PluralForms;
+
+type Tree = Record<string, Record<string, Message>>;
+
+/**
+ * Whether a locale's value can be shown in place of the English `source`: text
+ * for text, plural forms (with an `other` form) for plural forms. Anything
+ * else, empty included, falls back to English.
+ */
+function translated(value: unknown, source: Message): value is Message {
+  if (typeof source === 'string') return typeof value === 'string' && value.length > 0;
+  return isPluralForms(value) && value.other.length > 0;
+}
+
+function sameMessage(a: Message, b: Message): boolean {
+  if (typeof a === 'string' || typeof b === 'string') return a === b;
+  return PLURAL_CATEGORIES.every((c) => a[c] === b[c]);
 }
 
 /**
@@ -19,14 +36,14 @@ function translated(value: unknown): value is string {
  */
 export function buildMessages(locale: Locale, partial: LocaleMessages | null, onFallback?: FallbackHandler): Translations {
   if (locale === DEFAULT_LOCALE) return en;
-  const out = {} as Record<string, Record<string, string>>;
+  const out = {} as Tree;
   for (const ns of Object.keys(en) as Namespace[]) {
-    const source = en[ns] as Record<string, string>;
+    const source = (en as Tree)[ns]!;
     const own = (partial?.[ns] ?? {}) as Record<string, unknown>;
-    const target: Record<string, string> = {};
+    const target: Record<string, Message> = {};
     for (const key of Object.keys(source)) {
       const value = own[key];
-      if (translated(value)) {
+      if (translated(value, source[key]!)) {
         target[key] = value;
       } else if (onFallback) {
         const fallback = source[key]!;
@@ -52,8 +69,9 @@ export function missingKeys(partial: LocaleMessages): string[] {
   const missing: string[] = [];
   for (const ns of Object.keys(en) as Namespace[]) {
     const own = (partial[ns] ?? {}) as Record<string, unknown>;
-    for (const key of Object.keys(en[ns])) {
-      if (!translated(own[key])) missing.push(`${ns}.${key}`);
+    const source = (en as Tree)[ns]!;
+    for (const key of Object.keys(source)) {
+      if (!translated(own[key], source[key]!)) missing.push(`${ns}.${key}`);
     }
   }
   return missing;
@@ -64,9 +82,10 @@ export function sameAsEnglishKeys(partial: LocaleMessages): string[] {
   const same: string[] = [];
   for (const ns of Object.keys(en) as Namespace[]) {
     const own = (partial[ns] ?? {}) as Record<string, unknown>;
-    const source = en[ns] as Record<string, string>;
+    const source = (en as Tree)[ns]!;
     for (const key of Object.keys(source)) {
-      if (translated(own[key]) && own[key] === source[key]) same.push(`${ns}.${key}`);
+      const value = own[key];
+      if (translated(value, source[key]!) && sameMessage(value, source[key]!)) same.push(`${ns}.${key}`);
     }
   }
   return same;
@@ -76,12 +95,39 @@ export function sameAsEnglishKeys(partial: LocaleMessages): string[] {
 export function unknownKeys(partial: LocaleMessages): string[] {
   const unknown: string[] = [];
   for (const [ns, values] of Object.entries(partial)) {
-    const source = (en as Record<string, Record<string, string>>)[ns];
+    const source = (en as Tree)[ns];
     for (const key of Object.keys(values ?? {})) {
       if (!source || !(key in source)) unknown.push(`${ns}.${key}`);
     }
   }
   return unknown;
+}
+
+/**
+ * Count-dependent entries of `locale` that would read wrong, as
+ * `namespace.key: problem`: a form its language needs is missing, a category
+ * does not exist, a form has no `{count}`, or the entry is text where English
+ * has plural forms (or the reverse). Pass `en` itself to check English.
+ */
+export function pluralProblems(locale: Locale, partial: LocaleMessages): string[] {
+  const problems: string[] = [];
+  for (const [ns, values] of Object.entries(partial)) {
+    const source = (en as Tree)[ns];
+    if (!source) continue;
+    for (const [key, value] of Object.entries(values ?? {})) {
+      const english = source[key];
+      if (english === undefined || value === undefined) continue;
+      const id = `${ns}.${key}`;
+      if (typeof english === 'string') {
+        if (typeof value !== 'string') problems.push(`${id}: English is a plain text, not plural forms`);
+      } else if (typeof value !== 'object' || value === null) {
+        problems.push(`${id}: needs plural forms ({ one: …, other: … }), not a plain text`);
+      } else {
+        for (const problem of pluralFormProblems(locale, value)) problems.push(`${id}: ${problem}`);
+      }
+    }
+  }
+  return problems;
 }
 
 /** Locale code from a module path such as `./messages/fr/index.ts`. */

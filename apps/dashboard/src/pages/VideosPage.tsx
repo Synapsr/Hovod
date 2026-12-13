@@ -23,7 +23,6 @@ import { GettingStarted } from '../components/library/GettingStarted.js';
 import { GRID_CLASSES, LibrarySkeleton, SortMenu, ViewToggle } from '../components/library/parts.js';
 import { rememberLibrarySearch, useLibraryParams, type StatusFilter } from '../components/library/params.js';
 import { PAGE_SIZE, useAssetList, useStatusCounts, useViewCounts } from '../components/library/queries.js';
-import { plural } from '../components/library/plural.js';
 import { DropZone } from '../components/upload/DropZone.js';
 import { useUploads } from '../components/upload/UploadManager.js';
 
@@ -99,7 +98,7 @@ function Library() {
   const libraryEmpty = !list.isLoading && !list.isError && allAssets.length === 0 && !params.hasFilters && (total === undefined || total === 0);
   const showDropCard = !hasMore && params.status === 'all' && !params.q && assets.length > 0 && assets.length < SHORT_LIBRARY;
   const resultsText = params.q && list.data
-    ? plural(locale, allAssets.length, { one: t.library.results_one, other: t.library.results_other }) + (list.hasNextPage || capped ? '+' : '')
+    ? fmt.plural(allAssets.length, t.library.results) + (list.hasNextPage || capped ? '+' : '')
     : '';
 
   return (
@@ -141,7 +140,7 @@ function Library() {
       />
       <p role="status" className="sr-only">{resultsText}</p>
       {c?.capped && !params.q && (
-        <p className="mt-2 text-[13px] text-fg-subtle">{t.library.countsPartial.replace('{count}', fmt.integer(c.walked))}</p>
+        <p className="mt-2 text-[13px] text-fg-subtle">{fmt.plural(c.walked, t.library.countsPartial)}</p>
       )}
 
       <div className="mt-6">
@@ -174,7 +173,7 @@ function Library() {
             {capped && (
               <div role="note" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning-border bg-warning-subtle px-3.5 py-2.5 text-[13px] text-fg">
                 <IconTriangleAlert size={16} className="shrink-0 text-warning" />
-                <p className="min-w-0 flex-1">{t.library.sortCapped.replace('{count}', fmt.integer(allAssets.length))}</p>
+                <p className="min-w-0 flex-1">{fmt.plural(allAssets.length, t.library.sortCapped)}</p>
                 <Button size="sm" variant="secondary" onClick={() => params.setSort('newest')}>{t.library.sortShowAll}</Button>
               </div>
             )}

@@ -23,7 +23,6 @@ import { AnalyticsPanel } from '../components/analytics/AnalyticsPanel.js';
 import { toDailyExportSeries, buildDailySeriesCsv, downloadCsv } from '../components/analytics/csv.js';
 import { localPeakHours } from '../components/analytics/time.js';
 import {
-  formatCountLabel,
   referrerSharePercent,
   resolveOverviewViewState,
 } from '../components/analytics/metrics.js';
@@ -146,11 +145,7 @@ export function AnalyticsPage() {
     ? fmt.date(dataUpdatedAt, { hour: '2-digit', minute: '2-digit' })
     : null;
 
-  const videoCountLabel = s
-    ? s.totalAssets === 1
-      ? t.analytics.videoCountOne
-      : t.analytics.videoCountMany.replace('{count}', fmt.integer(s.totalAssets))
-    : null;
+  const videoCountLabel = s ? fmt.plural(s.totalAssets, t.analytics.videoCount) : null;
 
   // Local time, DST-accurate when dated UTC buckets are present (shared with a video's Analytics tab).
   const local = useMemo(
@@ -160,10 +155,8 @@ export function AnalyticsPage() {
   const peak = local?.peak ?? null;
   const peakTzLabel = local?.timeZoneLabel ?? t.analytics.localTime;
 
-  const formatViews = (count: number) =>
-    formatCountLabel(count, fmt.compact(count), t.analytics.viewCountOne, t.analytics.viewCountMany, locale);
-  const formatViewers = (count: number) =>
-    formatCountLabel(count, fmt.compact(count), t.analytics.viewerCountOne, t.analytics.viewerCountMany, locale);
+  const formatViews = (count: number) => fmt.plural(count, t.analytics.viewCount, fmt.compact(count));
+  const formatViewers = (count: number) => fmt.plural(count, t.analytics.viewerCount, fmt.compact(count));
 
   const handleExportCsv = async () => {
     const exportPeriod = period;

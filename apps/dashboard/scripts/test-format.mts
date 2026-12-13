@@ -10,8 +10,14 @@ import {
   formatFileSize,
   formatInteger,
   formatRelativeTime,
+  formatRelativeTimeFromMessages,
   formatWatchTime,
+  hasRelativeTimeData,
+  type TimeMessages,
 } from '../src/lib/i18n/format.ts';
+import { buildMessages, en } from '../src/lib/i18n/loader.ts';
+import type { Locale } from '../src/lib/i18n/locales.ts';
+import type { LocaleMessages } from '../src/lib/i18n/types.ts';
 
 const NOW = Date.UTC(2026, 11, 13, 12, 0, 0);
 const at = (seconds: number) => new Date(NOW + seconds * 1000).toISOString();
@@ -102,7 +108,72 @@ test('watch time keeps the two largest units', () => {
 });
 
 test('bound formatters use the interface wording for "just now"', () => {
-  const fmt = createFormatters('fr', () => "à l'instant");
+  const fmt = createFormatters('fr', () => ({ ...en.time, justNow: "à l'instant" }));
   assert.equal(fmt.relativeTime(new Date()), "à l'instant");
   assert.equal(fmt.integer(1000).replace(/\s/g, ' '), '1 000');
+});
+
+/* ─── Relative times without browser data (Chromium: Irish, Maltese) ───── */
+
+const timeMessages = async (locale: Locale): Promise<TimeMessages> => {
+  if (locale === 'en') return en.time;
+  const partial: LocaleMessages = (await import(`../src/lib/i18n/messages/${locale}/index.ts`)).default;
+  return buildMessages(locale, partial).time;
+};
+
+/** Offsets covering every unit and threshold, both ways (not ±2 calendar days, which Intl may name). */
+const OFFSETS = [
+  -30, 30, -60, -5 * 60, -59 * 60, -3600, -2 * 3600 - 59 * 60, -23 * 3600, -86_400, -3 * 86_400, -29 * 86_400,
+  -45 * 86_400, -364 * 86_400, -365 * 86_400, -800 * 86_400,
+  90, 3 * 3600, 86_400 + 60, 6 * 86_400 + 23 * 3600, 45 * 86_400, 400 * 86_400, 800 * 86_400,
+];
+
+test('the time messages give the same wording as Intl, unit for unit (en, fr, de, es)', async () => {
+  for (const locale of ['en', 'fr', 'de', 'es'] as const) {
+    const messages = await timeMessages(locale);
+    for (const offset of OFFSETS) {
+      assert.equal(
+        formatRelativeTimeFromMessages(at(offset), locale, messages, { now: NOW, justNow: messages.justNow }),
+        formatRelativeTime(at(offset), locale, { now: NOW, justNow: messages.justNow }),
+        `${locale} ${offset}s`,
+      );
+    }
+  }
+});
+
+test('the time messages pick the plural form of the language', () => {
+  const days = { one: '{count} one', two: '{count} two', few: '{count} few', many: '{count} many', other: '{count} other' };
+  const ga = { ...en.time, daysAgo: days, inDays: days };
+  assert.equal(formatRelativeTimeFromMessages(at(-3 * 86_400), 'ga', ga, { now: NOW }), '3 few');
+  assert.equal(formatRelativeTimeFromMessages(at(-7 * 86_400), 'ga', ga, { now: NOW }), '7 many');
+  assert.equal(formatRelativeTimeFromMessages(at(11 * 86_400), 'ga', ga, { now: NOW }), '11 other');
+  assert.equal(formatRelativeTimeFromMessages(at(-86_400), 'ga', ga, { now: NOW }), en.time.yesterday);
+  assert.equal(formatRelativeTimeFromMessages(at(-30), 'ga', ga, { now: NOW }), en.time.justNow);
+});
+
+test('where the browser has no relative-time data, the bound formatters use the time messages', () => {
+  const real = Intl.RelativeTimeFormat.supportedLocalesOf;
+  // What Chromium answers for Maltese: no data, Intl would fall back to English.
+  Intl.RelativeTimeFormat.supportedLocalesOf = (locales, options) =>
+    real.call(Intl.RelativeTimeFormat, locales, options).filter((l: string) => !l.startsWith('mt'));
+  try {
+    assert.equal(hasRelativeTimeData('mt'), false);
+    assert.equal(hasRelativeTimeData('fr'), true);
+    const mt: TimeMessages = { ...en.time, minutesAgo: { one: '{count} (one)', few: '{count} (few)', other: '{count} (other)' } };
+    assert.equal(formatRelativeTime(at(-3 * 60), 'mt', { now: NOW, messages: mt }), '3 (few)');
+    assert.equal(formatRelativeTime(at(-3 * 60), 'mt', { now: NOW }), new Intl.RelativeTimeFormat('mt').format(-3, 'minute'),
+      'without messages: Intl (English in Chromium)');
+    const fmt = createFormatters('mt', () => mt);
+    assert.equal(fmt.relativeTime(new Date(Date.now() - 3 * 60_000)), '3 (few)');
+    assert.equal(fmt.relativeTime(new Date()), en.time.justNow);
+  } finally {
+    Intl.RelativeTimeFormat.supportedLocalesOf = real;
+  }
+});
+
+test('the bound formatters pick plural forms in their locale', () => {
+  const forms = { one: '{count} vue', other: '{count} vues' };
+  assert.equal(createFormatters('fr').plural(0, forms), '0 vue');
+  assert.equal(createFormatters('fr').plural(2, forms), '2 vues');
+  assert.equal(createFormatters('en').plural(1200, { one: '{count} view', other: '{count} views' }, '1.2K'), '1.2K views');
 });

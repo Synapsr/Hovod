@@ -28,7 +28,7 @@ function safeHref(raw: string): string | null {
 }
 
 export function RichTextEditor({ value, onChange, placeholder, maxLength, labelledBy }: RichTextEditorProps) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const effectivePlaceholder = placeholder ?? t.richText.placeholder;
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState('');
@@ -195,7 +195,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength, labell
         {maxLength && (
           <span className={`ml-auto text-[11px] tabular-nums ${charCount > maxLength * 0.9 ? 'text-warning' : 'text-fg-subtle'}`}>
             <span aria-hidden="true">{maxLength - charCount}</span>
-            <span className="sr-only">{t.richText.charactersLeft.replace('{count}', String(maxLength - charCount))}</span>
+            <span className="sr-only">{fmt.plural(maxLength - charCount, t.richText.charactersLeft)}</span>
           </span>
         )}
       </div>

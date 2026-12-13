@@ -13,7 +13,7 @@ import { canAssignRole } from '../components/team/permissions.js';
 import { Badge, Button, ConfirmDialog, EmptyState, IconPlus, IconUsers } from '../components/ui/index.js';
 
 export function MembersPage() {
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const m = t.members;
   const client = useQueryClient();
   const user = getUser();
@@ -50,7 +50,7 @@ export function MembersPage() {
   const count = members.data?.length;
   const refresh = () => client.invalidateQueries({ queryKey: invitationsKey });
   const plan = (used: number) => limit != null && (
-    <PlanUsage count={used} limit={limit} label={limit === 1 ? m.oneSeat : m.seats}
+    <PlanUsage count={used} limit={limit} label={m.seats}
       warning={t.billing.limitMembers} testId="members-limit" />
   );
 
@@ -60,7 +60,7 @@ export function MembersPage() {
         <div>
           <h1 className="text-page-title" ref={heading} tabIndex={-1}>{m.title}</h1>
           {count != null && <p className="mt-1 text-sm text-fg-muted">
-            {(new Intl.PluralRules(locale).select(count) === 'one' ? m.oneMember : m.subtitle).replace('{count}', fmt.integer(count))}
+            {fmt.plural(count, m.subtitle)}
           </p>}
         </div>
         {canManage && <Button variant="primary" icon={<IconPlus />} disabled={full || (limit != null && seats == null)}

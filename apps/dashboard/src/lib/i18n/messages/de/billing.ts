@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Self-Hosting-Dokumentation',
   trialEndsOn: 'Die kostenlose Testphase endet am {date}, danach beginnt Ihr Tarif',
   trialUsage: 'Die Kontingente der Testphase gelten für die gesamte Testphase. Die Kontingente Ihres Tarifs gelten ab dessen Beginn.',
-  trialLeft: 'Testphase · noch {n} Tage',
-  trialLeftOne: 'Testphase · noch 1 Tag',
+  trialLeft: {
+    one: 'Testphase · noch {count} Tag',
+    other: 'Testphase · noch {count} Tage',
+  },
   trialLeftToday: 'Testphase · endet heute',
   trialLeftTitle: 'Ihre kostenlose Testphase endet am {date}. Bis dahin gelten reduzierte Kontingente.',
   endTrialNow: 'Abonnement jetzt starten',

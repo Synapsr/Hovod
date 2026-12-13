@@ -20,7 +20,6 @@ import {
 import { commentsKey, useComments } from './data.js';
 import { PublicPageCard } from './OverviewTab.js';
 import { IconMessage } from './icons.js';
-import { plural } from './media.js';
 
 const MODERATOR_ROLES = ['owner', 'admin'];
 
@@ -30,7 +29,7 @@ interface CommentsTabProps {
 }
 
 export function CommentsTab({ asset, onSeek }: CommentsTabProps) {
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const me = useMe();
@@ -80,7 +79,7 @@ export function CommentsTab({ asset, onSeek }: CommentsTabProps) {
           <div>
             <h2 className="text-base font-bold tracking-[-0.02em] text-fg">{t.videoDetail.commentsTitle}</h2>
             <p className="mt-0.5 text-[13px] text-fg-muted">
-              {plural(locale, total, { one: t.videoDetail.commentsCountOne, other: t.videoDetail.commentsCountOther })}
+              {fmt.plural(total, t.videoDetail.commentsCount)}
             </p>
           </div>
           {total > 0 && (

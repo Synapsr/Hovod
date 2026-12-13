@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chapterSegments } from '../src/components/watch/player/segments.ts';
 import { DEFAULT_ESTIMATE_BPS, initialEstimate } from '../src/components/watch/player/start-level.ts';
-import { plural } from '../src/components/watch/plural.ts';
+import { plural } from '../src/lib/i18n/plural.ts';
 import { fill } from '../src/components/watch/player-strings.ts';
 import enComments from '../src/lib/i18n/messages/en/comments.ts';
 import frComments from '../src/lib/i18n/messages/fr/comments.ts';
@@ -58,14 +58,14 @@ test('chapters past the end, negative or within a second of another are dropped 
 });
 
 test('plural forms follow each language’s rules and format the count', () => {
-  const en = enComments as unknown as Record<string, string>;
-  const fr = frComments as unknown as Record<string, string>;
-  assert.equal(plural(en, 'count', 1, 'en'), '1 comment');
-  assert.equal(plural(en, 'count', 0, 'en'), '0 comments');
-  assert.equal(plural(en, 'count', 1200, 'en'), '1,200 comments');
+  assert.equal(plural('en', 1, enComments.count), '1 comment');
+  assert.equal(plural('en', 0, enComments.count), '0 comments');
+  assert.equal(plural('en', 1200, enComments.count), '1,200 comments');
   // French uses the singular for 0 and 1.
-  assert.equal(plural(fr, 'count', 0, 'fr'), '0 commentaire');
-  assert.equal(plural(fr, 'count', 2, 'fr'), '2 commentaires');
+  assert.equal(plural('fr', 0, frComments.count!), '0 commentaire');
+  assert.equal(plural('fr', 2, frComments.count!), '2 commentaires');
+  // Other placeholders are filled after the form is chosen.
+  assert.equal(fill(plural('en', 3, enComments.markers), {}), '3 comments here');
 });
 
 test('placeholders are filled, unknown ones are left as they are', () => {

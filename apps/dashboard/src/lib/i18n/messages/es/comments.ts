@@ -2,8 +2,10 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Comentarios',
-  count_one: '{count} comentario',
-  count_other: '{count} comentarios',
+  count: {
+    one: '{count} comentario',
+    other: '{count} comentarios',
+  },
   sort: 'Ordenar comentarios',
   sortNewest: 'Más recientes primero',
   sortOldest: 'Más antiguos primero',
@@ -24,9 +26,14 @@ const comments: Messages<'comments'> = {
   name: 'Nombre',
   email: 'Correo electrónico',
   invalidEmail: 'Introduce un correo electrónico válido.',
-  markers_one: '{count} comentario aquí',
-  markers_other: '{count} comentarios aquí',
-  subset: 'Se muestran los {shown} comentarios más recientes de {total}. El orden se aplica a estos.',
+  markers: {
+    one: '{count} comentario aquí',
+    other: '{count} comentarios aquí',
+  },
+  subset: {
+    one: 'Se muestran los {shown} comentarios más recientes de {count}. El orden se aplica a estos.',
+    other: 'Se muestran los {shown} comentarios más recientes de {count}. El orden se aplica a estos.',
+  },
 };
 
 export default comments;

@@ -12,7 +12,6 @@ import {
   ProgressBar,
   cn,
 } from '../ui/index.js';
-import { plural } from '../library/plural.js';
 import { ACTIVE_PHASES, useUploads, type UploadItem } from './UploadManager.js';
 import { useUploadText } from './text.js';
 
@@ -27,7 +26,7 @@ import { useUploadText } from './text.js';
  * of bottom clearance (`--hv-tray-clearance`), so nothing stays hidden behind it.
  */
 export function UploadTray() {
-  const { t, locale } = useT();
+  const { t, fmt } = useT();
   const { items, activeCount, clearFinished } = useUploads();
   const [expanded, setExpanded] = useState(true);
   const left = useSidebarOffset();
@@ -50,10 +49,10 @@ export function UploadTray() {
   const failed = items.filter((x) => x.phase === 'error').length;
 
   const title = activeCount > 0
-    ? plural(locale, activeCount, { one: t.upload.trayActive_one, other: t.upload.trayActive_other })
+    ? fmt.plural(activeCount, t.upload.trayActive)
     : failed > 0
-      ? plural(locale, failed, { one: t.upload.trayFailed_one, other: t.upload.trayFailed_other })
-      : plural(locale, items.length, { one: t.upload.trayDone_one, other: t.upload.trayDone_other });
+      ? fmt.plural(failed, t.upload.trayFailed)
+      : fmt.plural(items.length, t.upload.trayDone);
 
   return (
     <section

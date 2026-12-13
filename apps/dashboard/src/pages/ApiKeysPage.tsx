@@ -77,7 +77,7 @@ export function ApiKeysPage() {
       )}
       <QueryBlock query={query} error={k.failedLoad}>{keys => (
         <>
-          {limit != null && <PlanUsage count={active} limit={limit} label={limit === 1 ? k.oneKeyUsed : k.keysUsed}
+          {limit != null && <PlanUsage count={active} limit={limit} label={k.keysUsed}
             warning={k.keyLimitReached} testId="api-keys-limit" />}
           {!keys.length ? (
             <EmptyState icon={<IconKey size={26} />} title={k.noKeys} description={canManage ? k.noKeysHint : undefined}

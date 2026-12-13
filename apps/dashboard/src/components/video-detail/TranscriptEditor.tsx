@@ -4,7 +4,6 @@ import { formatTime } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
 import { Button, IconCircleAlert, SearchInput, cn } from '../ui/index.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
-import { plural } from './media.js';
 import { useTranscriptDrafts } from './editor-state.js';
 
 interface TranscriptEditorProps {
@@ -29,7 +28,7 @@ interface TranscriptEditorProps {
  * user has picked one for it.
  */
 export function TranscriptEditor({ transcript, version, onSave, describeError, onSeek, videoRef }: TranscriptEditorProps) {
-  const { t, locale } = useT();
+  const { t, fmt } = useT();
   const editor = useTranscriptDrafts({ transcript, version, onSave });
   const { stateOf, valueOf, changed, conflicts } = editor;
   const [query, setQuery] = useState('');
@@ -70,7 +69,7 @@ export function TranscriptEditor({ transcript, version, onSave, describeError, o
           className="min-w-0 flex-1 sm:max-w-xs"
         />
         <span className="text-xs text-fg-subtle">
-          {plural(locale, transcript.segments.length, { one: t.videoDetail.segmentsOne, other: t.videoDetail.segmentsOther })}
+          {fmt.plural(transcript.segments.length, t.videoDetail.segments)}
         </span>
       </div>
 
@@ -124,7 +123,7 @@ export function TranscriptEditor({ transcript, version, onSave, describeError, o
       {conflicts > 0 && (
         <p role="alert" className="mt-3 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-[13px] font-semibold text-fg">
           <IconCircleAlert size={15} className="mt-0.5 shrink-0 text-warning" />
-          {plural(locale, conflicts, { one: t.videoDetail.transcriptConflictOne, other: t.videoDetail.transcriptConflictOther })}
+          {conflicts === 1 ? t.videoDetail.transcriptConflictOne : fmt.plural(conflicts, t.videoDetail.transcriptConflict)}
         </p>
       )}
 

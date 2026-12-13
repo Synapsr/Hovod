@@ -1,6 +1,9 @@
 export default {
   title: 'Members',
-  subtitle: '{count} members in this organization',
+  subtitle: {
+    one: '{count} member in this organization',
+    other: '{count} members in this organization',
+  },
   member: 'Member',
   role: 'Role',
   joined: 'Joined',
@@ -30,10 +33,11 @@ export default {
   failedInvite: 'Could not create the invitation.',
   failedRevokeInvite: 'Failed to revoke the invitation',
   failedLoadInvitations: 'Failed to load invitations',
-  oneMember: '{count} member in this organization',
   noMembers: 'No members yet',
-  seats: '{count} of {limit} seats used, including pending invitations',
-  oneSeat: '{count} of {limit} seat used',
+  seats: {
+    one: '{used} of {count} seat used',
+    other: '{used} of {count} seats used, including pending invitations',
+  },
   memberHint: 'Upload and manage videos, view analytics and see API key details.',
   adminHint: 'Also invite and remove members and manage API keys.',
   linkCreated: 'Invitation link created',
