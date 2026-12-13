@@ -21,7 +21,7 @@ import { generateApiKey, signJwt, API_KEY_SCOPES } from '../services/cloud.js';
 import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
-import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
+import { canMutate, getOrgEntitlement, isReadOnlyKey, LimitError } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, invitationTemplate } from '../services/email.js';
 import { hashToken, newRawToken, tokenVersionOf, uniqueSlug } from './auth.js';
@@ -260,6 +260,10 @@ export async function orgRoutes(app: FastifyInstance) {
 
     // Plan limit (cloud only — self-host is unlimited).
     const entitlement = await getOrgEntitlement(request.params.orgId);
+    // A session can target another organization where the user is an admin.
+    if (!canMutate(entitlement) && !isReadOnlyKey(body)) {
+      throw new LimitError('subscription_required', 'subscription_required');
+    }
     if (entitlement.limits) {
       const existing = await countRows(apiKeys, request.params.orgId);
       if (existing >= entitlement.limits.apiKeys) {

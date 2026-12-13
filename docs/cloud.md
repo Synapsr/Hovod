@@ -134,8 +134,10 @@ Stripe is the single source of truth. Every path — Checkout return, webhook, n
 |---|---|---|
 | `active`, `trialing` | `active` | everything |
 | `past_due` (first 7 days) | `grace` | everything; dashboard shows "Payment failed — update your card before …" |
-| `past_due` after the grace deadline, `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | `readonly` | `GET` only: videos keep playing, dashboard read-only, uploads / processing / settings changes answer 402 |
-| no subscription yet | `pending` | `GET` only; the dashboard shows the paywall ("Finish setting up your subscription" → `POST /v1/billing/checkout`) |
+| `past_due` after the grace deadline, `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | `readonly` | Read access and export keys. Videos keep playing, dashboard read-only, uploads / processing / settings changes answer 402 |
+| no subscription yet | `pending` | Read access and export keys. The dashboard shows the paywall ("Finish setting up your subscription" → `POST /v1/billing/checkout`) |
+
+Owners and admins of `readonly` and `pending` organizations can still [export the library](export.md). With a user session, send `{"name":"Export","scopes":["read"]}` to `POST /v1/orgs/:orgId/api-keys`. The plan’s key limit still applies. Omitted scopes or a write scope return 402. Set `expiresAt` for a temporary key because revocation requires an active subscription or grace period.
 
 ### Dunning policy
 

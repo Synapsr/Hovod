@@ -41,6 +41,13 @@ try {
   const { token, org, key } = await signup();
   const { id, playbackId } = await api('POST', 'assets', { title: 'Clip', metadata: { series: 'Test' } }, token);
   const path = 'assets/' + id;
+  const denied = await fetch(origin + '/v1/assets', {
+    method: 'POST', headers: { 'X-Api-Key': key, 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Denied' }),
+  });
+  assert.equal(denied.status, 403);
+  const publicSettings = { allowDownload: false, showTranscript: true, showChapters: false, showComments: true };
+  await api('PATCH', path, { publicSettings }, token);
   const playback = 'playback/' + playbackId;
   const source = join(tmp, 'video.mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=duration=4:size=640x360:rate=24',
@@ -57,7 +64,8 @@ try {
   assert.deepEqual(JSON.parse(cli()).failures, []);
   assert.deepEqual(readFileSync(join(out, id, 'source.mp4')), video);
   rmSync(out, { recursive: true });
-  await api('POST', path + '/process', {}, token);
+  const aiOptions = { transcription: false, subtitles: false, chapters: false };
+  await api('POST', path + '/process', { aiOptions }, token);
   for (let i = 0; i < 120; i++) {
     await sleep(500);
     const asset = await api('GET', path, undefined, token);
@@ -101,7 +109,13 @@ try {
   assert.ok(read('download.mp4').length);
   execFileSync('ffmpeg', ['-v', 'error', '-i', join(out, id, 'hls/master.m3u8'), '-f', 'null', '-']);
   const details = JSON.parse(read('asset.json'));
-  assert.equal(details.asset.customMetadata.series, 'Test');
+  // MariaDB represents JSON as LONGTEXT. Both API shapes must round-trip into POST /assets.
+  const [listed] = await api('GET', 'assets?fields=full', undefined, key);
+  for (const asset of [details.asset, listed]) {
+    assert.deepEqual(asset.customMetadata, { series: 'Test' });
+    assert.deepEqual(asset.publicSettings, publicSettings);
+    assert.deepEqual(asset.metadata.aiOptions, aiOptions);
+  }
   assert.deepEqual(details.comments.map(c => c.body).sort(), ['One', 'Two']);
   assert.equal(details.reactions[0].emoji, 'heart');
   assert.equal(details.transcript.text, 'Hello');
@@ -111,6 +125,14 @@ try {
   assert.ok(!JSON.stringify(details).includes(sessionId));
   assert.match(readFileSync(join(out, 'analytics.csv'), 'utf8'), new RegExp(id + ',[0-9-]+,2,1,1,2\\n'));
   assert.ok(JSON.parse(cli()).skipped >= 3);
+  const abandoned = await api('POST', 'assets', {
+    title: details.asset.title, metadata: details.asset.customMetadata,
+  }, token);
+  await api('POST', 'assets/' + abandoned.id + '/upload-url', {}, token);
+  const mixed = JSON.parse(cli());
+  assert.equal(mixed.originals, 1);
+  assert.equal(mixed.noSource, 1);
+  assert.deepEqual(mixed.failures, []);
   console.log('Export, read-only access, tenant isolation, offline HLS and resume passed');
 } finally {
   rmSync(tmp, { recursive: true, force: true });

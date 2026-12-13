@@ -124,9 +124,7 @@ export const API_KEY_SCOPES = { READ: 'read', WRITE: 'write' } as const;
 /** True when the key may perform mutating requests. */
 export function scopesAllowWrite(scopes: unknown): boolean {
   if (scopes === null || scopes === undefined) return true; // legacy key → full access
-  const list = Array.isArray(scopes) ? scopes : [];
-  if (list.length === 0) return true;
-  return list.includes(API_KEY_SCOPES.WRITE);
+  return Array.isArray(scopes) && scopes.includes(API_KEY_SCOPES.WRITE);
 }
 
 /** Generate a new API key. Returns the raw key (shown once) and its HMAC hash for storage. */

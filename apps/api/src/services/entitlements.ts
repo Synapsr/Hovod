@@ -9,6 +9,7 @@ import {
   type Plan,
   type PlanLimits,
 } from '@hovod/db';
+import { API_KEY_SCOPES } from './cloud.js';
 import { db } from '../db.js';
 import { isCloud } from '../env.js';
 import { isPublicRoute } from '../middleware/auth.js';
@@ -166,15 +167,24 @@ function pathOf(url: string): string {
   return q === -1 ? url : url.slice(0, q);
 }
 
+export function isReadOnlyKey(body: unknown): boolean {
+  const scopes = (body as { scopes?: unknown } | undefined)?.scopes;
+  return Array.isArray(scopes) && scopes.length === 1 && scopes[0] === API_KEY_SCOPES.READ;
+}
+
 /**
  * True when the entitlement guard must not run for this request: public routes,
  * the auth / billing / invitation flows (which are how a pending or lapsed org
- * gets back to active) and org listing / creation.
+ * gets back to active), org listing / creation and explicitly read-only export keys.
  */
-export function isEntitlementExempt(method: string, url: string): boolean {
+export function isEntitlementExempt(method: string, url: string, body?: unknown): boolean {
   if (isPublicRoute(url)) return true;
   const path = pathOf(url);
   if (EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
+  // The key route still requires an owner or admin session. Omitted scopes grant write access.
+  if (method === 'POST' && /^\/v1\/orgs\/[^/]+\/api-keys$/.test(path)) {
+    return isReadOnlyKey(body);
+  }
   // /v1/orgs GET (switcher) and POST (a new org starts its own checkout).
   if ((path === '/v1/orgs' || path === '/v1/orgs/') && (method === 'GET' || method === 'POST')) return true;
   return false;
@@ -195,12 +205,12 @@ export class LimitError extends AppError {
  * `requireActiveSubscription` — global preHandler (registered after auth).
  *
  * Read-only and pending orgs may still GET (their videos keep playing and the
- * dashboard keeps rendering); every other method gets 402 with a machine code.
+ * dashboard keeps rendering); non-exempt writes get 402 with a machine code.
  * API keys of such orgs receive the same treatment. No-op in self-host.
  */
 export async function requireActiveSubscription(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (!isCloud) return;
-  if (isEntitlementExempt(request.method, request.url)) return;
+  if (isEntitlementExempt(request.method, request.url, request.body)) return;
   if (READ_METHODS.has(request.method)) return;
   if (!request.orgId) return; // auth already rejected it (or a public route slipped through)
 

@@ -66,6 +66,7 @@ jobs:
         run: |
           node packages/db/scripts/test-migrations.mjs --static
           node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-usage.mjs
+          node --test scripts/test-export.mjs
           node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs
           npm test -w @hovod/dashboard
           node scripts/check-endpoint-docs.mjs
