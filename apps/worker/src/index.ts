@@ -14,7 +14,7 @@ import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import {
-  assets, organizations, settings, aiJobs, usageMonthly, createDb, jobs, renditions,
+  assets, organizations, settings, aiJobs, usageMonthly, createDb, unwrapDbError, jobs, renditions,
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
   PLAN_LIMITS, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
   usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
@@ -59,7 +59,7 @@ const jobDataSchema = z.object({
 });
 
 function sanitizeErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : 'Unknown worker error';
+  const raw = error instanceof Error ? unwrapDbError(error).message : 'Unknown worker error';
   return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_MESSAGE_LENGTH) || 'Unknown worker error';
 }
 
@@ -130,7 +130,7 @@ async function recordUsage(orgId: string | null, delta: { encodingSec?: number; 
         },
       });
   } catch (err) {
-    console.warn(`[worker] Could not record usage for org ${orgId}: ${(err as Error).message}`);
+    console.warn(`[worker] Could not record usage for org ${orgId}: ${sanitizeErrorMessage(err)}`);
   }
 }
 
@@ -179,7 +179,7 @@ async function writeStorageBytes(assetId: string, bytes: number): Promise<void> 
   try {
     await db.update(assets).set({ storageBytes: Math.max(0, Math.round(bytes)) }).where(eq(assets.id, assetId));
   } catch (err) {
-    console.warn(`[worker] Could not write storage_bytes for asset ${assetId}: ${(err as Error).message}`);
+    console.warn(`[worker] Could not write storage_bytes for asset ${assetId}: ${sanitizeErrorMessage(err)}`);
   }
 }
 
@@ -244,7 +244,7 @@ async function markAssetFailed(assetId: string, jobId: string | null, message: s
       .set({ status: JOB_STATUS.FAILED, currentStep: null, errorMessage: message })
       .where(jobCondition);
   } catch (dbError) {
-    console.error(`[worker] Failed to write error state for asset ${assetId}: ${(dbError as Error).message}`);
+    console.error(`[worker] Failed to write error state for asset ${assetId}: ${sanitizeErrorMessage(dbError)}`);
   }
 }
 
@@ -256,7 +256,7 @@ async function markRetryPending(assetId: string, jobId: string, message: string,
       .set({ status: JOB_STATUS.QUEUED, currentStep: null, errorMessage: message, attempts: attempt })
       .where(and(eq(jobs.id, jobId), eq(jobs.assetId, assetId)));
   } catch (dbError) {
-    console.error(`[worker] Failed to write retry state for asset ${assetId}: ${(dbError as Error).message}`);
+    console.error(`[worker] Failed to write retry state for asset ${assetId}: ${sanitizeErrorMessage(dbError)}`);
   }
 }
 
@@ -548,7 +548,7 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
       }
     }
   } catch (aiError) {
-    console.error('[worker] AI processing failed (non-fatal):', (aiError as Error).message);
+    console.error('[worker] AI processing failed (non-fatal):', sanitizeErrorMessage(aiError));
   }
 
   /* Fire webhook (fire-and-forget) */
@@ -739,7 +739,14 @@ async function processTranscodeJob(job: Job): Promise<void> {
   }
 }
 
-const worker = new Worker(TRANSCODE_QUEUE, processTranscodeJob, {
+// BullMQ persists the thrown message and stack before emitting "failed".
+const worker = new Worker(TRANSCODE_QUEUE, async (job) => {
+  try {
+    await processTranscodeJob(job);
+  } catch (error) {
+    throw unwrapDbError(error);
+  }
+}, {
   connection: { url: env.REDIS_URL },
   concurrency: workerConfig.concurrency,
   // FFmpeg jobs are long: renew the lock less often and tolerate slow event loops
@@ -753,27 +760,28 @@ worker.on('ready', () => {
 });
 
 worker.on('failed', (job, err) => {
+  const message = sanitizeErrorMessage(err);
   if (!job) {
-    console.error(`[worker] A job failed without job data: ${err.message}`);
+    console.error(`[worker] A job failed without job data: ${message}`);
     return;
   }
   const parsed = jobDataSchema.safeParse(job.data);
   // Only write terminal state when BullMQ will not retry the job
   job.getState().then(async (state) => {
     if (state !== 'failed') {
-      console.warn(`[worker] Job ${job.id} failed, retry scheduled (${state}): ${err.message}`);
+      console.warn(`[worker] Job ${job.id} failed, retry scheduled (${state}): ${message}`);
       return;
     }
-    console.error(`[worker] Job ${job.id} failed permanently: ${err.message}`);
-    if (parsed.success) await markAssetFailed(parsed.data.assetId, parsed.data.jobId, sanitizeErrorMessage(err));
+    console.error(`[worker] Job ${job.id} failed permanently: ${message}`);
+    if (parsed.success) await markAssetFailed(parsed.data.assetId, parsed.data.jobId, message);
   }).catch((stateErr) => {
-    console.error(`[worker] Could not resolve state of failed job ${job.id}: ${(stateErr as Error).message}`);
+    console.error(`[worker] Could not resolve state of failed job ${job.id}: ${sanitizeErrorMessage(stateErr)}`);
   });
 });
 
 // BullMQ emits Redis connection errors here — without a listener they crash the process
 worker.on('error', (err) => {
-  console.error(`[worker] Worker error: ${err.message}`);
+  console.error(`[worker] Worker error: ${sanitizeErrorMessage(err)}`);
 });
 
 worker.on('stalled', (jobId) => {
@@ -818,11 +826,13 @@ async function shutdown(signal: string, exitCode = 0) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => {
+process.on('unhandledRejection', (error) => {
+  const reason = unwrapDbError(error);
   console.error('[worker] Unhandled promise rejection:', reason instanceof Error ? reason.stack ?? reason.message : reason);
   shutdown('unhandledRejection', 1);
 });
-process.on('uncaughtException', (err) => {
+process.on('uncaughtException', (error) => {
+  const err = unwrapDbError(error);
   console.error('[worker] Uncaught exception:', err.stack ?? err.message);
   shutdown('uncaughtException', 1);
 });
@@ -841,16 +851,16 @@ async function boot() {
   try {
     await reconcileInterruptedAssets();
   } catch (err) {
-    console.error(`[worker] Startup reconciliation failed: ${(err as Error).message}`);
+    console.error(`[worker] Startup reconciliation failed: ${sanitizeErrorMessage(err)}`);
   }
 
   worker.run().catch((err) => {
-    console.error(`[worker] Worker loop crashed: ${(err as Error).message}`);
+    console.error(`[worker] Worker loop crashed: ${sanitizeErrorMessage(err)}`);
     shutdown('worker-crash', 1);
   });
 }
 
 boot().catch((err) => {
-  console.error(`[worker] Boot failed: ${(err as Error).message}`);
+  console.error(`[worker] Boot failed: ${sanitizeErrorMessage(err)}`);
   shutdown('boot-failure', 1);
 });

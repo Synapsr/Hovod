@@ -1,6 +1,6 @@
 import { Worker } from 'bullmq';
 import type { ResultSetHeader } from 'mysql2/promise';
-import { ANALYTICS, createDb } from '@hovod/db';
+import { ANALYTICS, createDb, unwrapDbError } from '@hovod/db';
 import { env } from './env.js';
 
 /**
@@ -51,7 +51,11 @@ export function createAnalyticsWorker(redisUrl: string) {
         console.warn(`[analytics] Ignoring unknown job type "${String(data.type)}"`);
         return;
       }
-      await cleanupOldSessions(data.retentionDays ?? ANALYTICS.RETENTION_DAYS_DEFAULT);
+      try {
+        await cleanupOldSessions(data.retentionDays ?? ANALYTICS.RETENTION_DAYS_DEFAULT);
+      } catch (error) {
+        throw unwrapDbError(error);
+      }
     },
     { connection: { url: redisUrl }, concurrency: 1 },
   );
@@ -61,7 +65,7 @@ export function createAnalyticsWorker(redisUrl: string) {
   });
 
   worker.on('failed', (job, err) => {
-    console.error(`[analytics] Job ${job?.id} failed:`, err.message);
+    console.error(`[analytics] Job ${job?.id} failed:`, unwrapDbError(err).message);
   });
 
   return worker;

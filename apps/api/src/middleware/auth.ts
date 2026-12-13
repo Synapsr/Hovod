@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { DrizzleQueryError, eq } from 'drizzle-orm';
 import { apiKeys, users } from '@hovod/db';
 import { env, apiKeySecret } from '../env.js';
 import { db } from '../db.js';
@@ -145,6 +145,7 @@ export function registerAuth(app: FastifyInstance, limiters: AuthLimiters = {}) 
         await resolveJwt(request, token);
       }
     } catch (err) {
+      if (err instanceof DrizzleQueryError) throw err;
       const status = err instanceof AuthError ? err.statusCode : 401;
       // Only rejected *credentials* burn the brute-force budget; a valid but
       // insufficiently scoped key must keep getting its deterministic 403.

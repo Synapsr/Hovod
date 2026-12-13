@@ -8,7 +8,7 @@
  *     `docker exec hovod hovod-cli reset-password <email>`.
  */
 import { eq } from 'drizzle-orm';
-import { users } from '@hovod/db';
+import { unwrapDbError, users } from '@hovod/db';
 import { db, pool } from './db.js';
 import { createPasswordReset } from './routes/auth.js';
 
@@ -57,7 +57,7 @@ main()
     process.exit(code);
   })
   .catch(async (err) => {
-    process.stderr.write(`${(err as Error).message}\n`);
+    process.stderr.write(`${unwrapDbError(err as Error).message}\n`);
     await pool.end().catch(() => {});
     process.exit(1);
   });

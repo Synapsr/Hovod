@@ -1,6 +1,22 @@
-import type { FastifyInstance } from 'fastify';
+import { unwrapDbError } from '@hovod/db';
+import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
 import { env } from '../env.js';
+
+// Pino builds msg from err.message before running its error serializer.
+export const loggerOptions: FastifyServerOptions['logger'] = {
+  hooks: {
+    logMethod(args, method) {
+      const [first] = args;
+      if (first instanceof Error) {
+        args[0] = unwrapDbError(first);
+      } else if (first && typeof first === 'object' && 'err' in first) {
+        args[0] = { ...first, err: unwrapDbError(first.err) };
+      }
+      method.apply(this, args);
+    },
+  },
+};
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -46,7 +62,7 @@ export function registerErrorHandler(app: FastifyInstance) {
       return reply.code(statusCode).send({ error: (error as Error).message || 'Request failed' });
     }
 
-    request.log.error(error);
+    request.log.error(unwrapDbError(error));
     return reply.code(500).send({ error: 'Internal server error' });
   });
 }

@@ -2,7 +2,7 @@ import { writeFile, mkdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
-import { aiJobs, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS } from '@hovod/db';
+import { aiJobs, unwrapDbError, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS } from '@hovod/db';
 import { isAiConfigured, isChapteringConfigured, createWhisper, createLlm } from './provider-factory.js';
 import { extractAudio, AUDIO_CHUNK_SECONDS } from './audio-extract.js';
 import { transcribeChunks } from './transcribe.js';
@@ -127,7 +127,7 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
     console.log(`[ai] Completed for asset ${assetId}`);
     return true;
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown AI error';
+    const message = error instanceof Error ? unwrapDbError(error).message : 'Unknown AI error';
     console.error(`[ai] Failed for asset ${assetId}:`, message);
     await db.update(aiJobs).set({
       status: AI_JOB_STATUS.FAILED,
