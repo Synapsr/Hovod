@@ -103,3 +103,29 @@ test('data saver starts at the lowest estimate; extreme values are clamped', () 
   const now = Date.UTC(2026, 11, 1);
   assert.equal(initialEstimate({ saved: JSON.stringify({ bps: 9e9, at: now }), now }), 50_000_000);
 });
+
+test('a slow connection reported now caps a faster saved measurement', () => {
+  const now = Date.UTC(2026, 11, 1);
+  const fast = JSON.stringify({ bps: 25_000_000, at: now - 60_000 });
+  // Same browser, same saved 25 Mbit/s, but the network changed to 2G at 0.3 Mbit/s.
+  assert.equal(initialEstimate({ saved: fast, downlinkMbps: 0.3, effectiveType: '2g', now }), 500_000);
+  assert.equal(initialEstimate({ saved: fast, downlinkMbps: 1.6, effectiveType: '3g', now }), 1_280_000);
+  // A slow saved measurement stays below a faster slow-type hint.
+  const slowSaved = JSON.stringify({ bps: 700_000, at: now - 60_000 });
+  assert.equal(initialEstimate({ saved: slowSaved, downlinkMbps: 1.6, effectiveType: '3g', now }), 700_000);
+  // A fast connection type keeps the measurement, whatever its (often low) hint.
+  assert.equal(initialEstimate({ saved: fast, downlinkMbps: 1.45, effectiveType: '4g', now }), 25_000_000);
+  assert.equal(initialEstimate({ saved: fast, now }), 25_000_000);
+});
+
+test('a slow connection type without a downlink value starts conservatively', () => {
+  const now = Date.UTC(2026, 11, 1);
+  const fast = JSON.stringify({ bps: 25_000_000, at: now - 60_000 });
+  for (const effectiveType of ['slow-2g', '2g']) {
+    assert.equal(initialEstimate({ effectiveType }), 500_000, effectiveType);
+    assert.equal(initialEstimate({ saved: fast, effectiveType, now }), 500_000, effectiveType);
+  }
+  assert.equal(initialEstimate({ effectiveType: '3g' }), 1_500_000);
+  assert.equal(initialEstimate({ saved: fast, effectiveType: '3g', downlinkMbps: 0, now }), 1_500_000);
+  assert.equal(initialEstimate({ effectiveType: '4g' }), DEFAULT_ESTIMATE_BPS);
+});

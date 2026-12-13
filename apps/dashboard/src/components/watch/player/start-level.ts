@@ -4,7 +4,8 @@
  * opened at 360p for its first seconds. Instead the player starts from a
  * bandwidth estimate (this browser's last measured one, else a broadband
  * guess the browser's network hint can raise, or lower on a slow connection),
- * capped to the player's size.
+ * capped to the player's size. When the browser reports a slow connection right
+ * now, that report also caps an earlier, faster measurement.
  */
 
 const STORAGE_KEY = 'hovod-bandwidth';
@@ -29,28 +30,59 @@ export interface EstimateInputs {
 
 const clamp = (bps: number) => Math.min(MAX_ESTIMATE_BPS, Math.max(MIN_ESTIMATE_BPS, Math.round(bps)));
 
+/** Without a downlink value, what each slow connection type is assumed to carry. */
+const SLOW_TYPE_FALLBACK_BPS: Record<string, number> = {
+  'slow-2g': MIN_ESTIMATE_BPS,
+  '2g': MIN_ESTIMATE_BPS,
+  '3g': 1_500_000,
+};
+
+/** A usable part of the browser's downlink hint, in bit/s. */
+const fromHint = (downlinkMbps: number) => downlinkMbps * 1_000_000 * 0.8;
+
+const hasDownlink = (downlinkMbps: number | undefined): downlinkMbps is number =>
+  typeof downlinkMbps === 'number' && downlinkMbps > 0;
+
+/**
+ * The most a connection the browser explicitly reports as slow can be assumed
+ * to carry, or `undefined` when it does not report one.
+ */
+function slowConnectionCap(downlinkMbps: number | undefined, effectiveType: string | undefined): number | undefined {
+  if (!effectiveType || !(effectiveType in SLOW_TYPE_FALLBACK_BPS)) return undefined;
+  return hasDownlink(downlinkMbps)
+    ? Math.min(fromHint(downlinkMbps), DEFAULT_ESTIMATE_BPS)
+    : SLOW_TYPE_FALLBACK_BPS[effectiveType];
+}
+
+/** The saved measurement, if it is valid and recent enough. */
+function savedEstimate(saved: string | null | undefined, now: number): number | undefined {
+  if (!saved) return undefined;
+  try {
+    const parsed = JSON.parse(saved) as { bps?: unknown; at?: unknown };
+    if (
+      typeof parsed.bps === 'number' && Number.isFinite(parsed.bps) && parsed.bps > 0 &&
+      typeof parsed.at === 'number' && now - parsed.at < MAX_AGE_MS
+    ) {
+      return parsed.bps;
+    }
+  } catch {
+    /* corrupt entry: ignore */
+  }
+  return undefined;
+}
+
 /** The bandwidth (bit/s) hls.js should assume before its first measurement. */
 export function initialEstimate({ saved, downlinkMbps, effectiveType, saveData, now = Date.now() }: EstimateInputs): number {
   if (saveData) return MIN_ESTIMATE_BPS;
-  if (saved) {
-    try {
-      const parsed = JSON.parse(saved) as { bps?: unknown; at?: unknown };
-      if (
-        typeof parsed.bps === 'number' && Number.isFinite(parsed.bps) && parsed.bps > 0 &&
-        typeof parsed.at === 'number' && now - parsed.at < MAX_AGE_MS
-      ) {
-        return clamp(parsed.bps);
-      }
-    } catch {
-      /* corrupt entry: ignore */
-    }
-  }
-  if (typeof downlinkMbps !== 'number' || !(downlinkMbps > 0)) return DEFAULT_ESTIMATE_BPS;
+  // A measurement from an earlier, faster network must not outweigh a slow one reported now.
+  const slowCap = slowConnectionCap(downlinkMbps, effectiveType);
+  const measured = savedEstimate(saved, now);
+  if (measured !== undefined) return clamp(slowCap === undefined ? measured : Math.min(measured, slowCap));
+  if (slowCap !== undefined) return clamp(slowCap);
+  if (!hasDownlink(downlinkMbps)) return DEFAULT_ESTIMATE_BPS;
   // The hint is rounded, capped at 10 Mbit/s and often low before any traffic (a fresh
-  // browser reports ~1.5 on a fast line): it lowers the guess only on a slow connection.
-  const hint = downlinkMbps * 1_000_000 * 0.8;
-  const slow = effectiveType === 'slow-2g' || effectiveType === '2g' || effectiveType === '3g';
-  return clamp(slow ? Math.min(hint, DEFAULT_ESTIMATE_BPS) : Math.max(hint, DEFAULT_ESTIMATE_BPS));
+  // browser reports ~1.5 on a fast line): on a fast connection type it only raises the guess.
+  return clamp(Math.max(fromHint(downlinkMbps), DEFAULT_ESTIMATE_BPS));
 }
 
 interface NetworkInformationLike {
