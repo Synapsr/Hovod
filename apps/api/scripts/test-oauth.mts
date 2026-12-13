@@ -801,13 +801,53 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal(notMine.json.code, 'oauth_org_forbidden');
     const empty = await call('POST', '/v1/oauth/consent/decision', { token, json: { request, allow: true, orgIds: [], access: 'read' } });
     assert.equal(empty.status, 400);
-    const denied = await call('POST', '/v1/oauth/consent/decision', { token, json: { request, allow: false } });
-    assert.equal(denied.status, 200);
-    const back = new URL(denied.json.data.redirectTo);
-    assert.equal(back.searchParams.get('error'), 'access_denied');
-    assert.equal(back.searchParams.get('state'), state);
-    assert.equal(back.searchParams.get('iss'), APP_URL);
-    assert.equal(back.searchParams.get('code'), null);
+    assert.equal(empty.json.code, 'oauth_orgs_required');
+    // A refusal needs no organization, whatever the screen still holds.
+    for (const extra of [{}, { orgIds: [] }, { orgIds: [], activeOrgId: orgA, access: 'write' }]) {
+      const denied = await call('POST', '/v1/oauth/consent/decision', { token, json: { request, allow: false, ...extra } });
+      assert.equal(denied.status, 200, `${JSON.stringify(extra)}: ${denied.body}`);
+      const back = new URL(denied.json.data.redirectTo);
+      assert.equal(back.searchParams.get('error'), 'access_denied');
+      assert.equal(back.searchParams.get('state'), state);
+      assert.equal(back.searchParams.get('iss'), APP_URL);
+      assert.equal(back.searchParams.get('code'), null);
+    }
+  });
+
+  await t.test('dashboard API: invalid input is a 400 with a code, never a 500', async () => {
+    const { location } = await authorize(clientId, REDIRECT);
+    const token = await session(alice, orgA);
+    const request = requestOf(location);
+    const cases: [string, string, Record<string, unknown> | undefined][] = [
+      ['POST', '/v1/oauth/consent/preview', {}],
+      ['POST', '/v1/oauth/consent/preview', { request: 42 }],
+      ['POST', '/v1/oauth/consent/decision', { request }],
+      ['POST', '/v1/oauth/consent/decision', { request, allow: 'yes' }],
+      ['POST', '/v1/oauth/consent/decision', { request, allow: false, orgIds: 'all' }],
+      ['POST', '/v1/oauth/consent/decision', { request, allow: true, orgIds: [orgA], access: 'owner' }],
+      ['POST', '/v1/oauth/consent/decision', { request, allow: true, orgIds: [''], access: 'read' }],
+      ['GET', '/v1/oauth/grants?org=all', undefined],
+      ['DELETE', `/v1/oauth/grants/${'x'.repeat(40)}`, undefined],
+      ['GET', '/v1/oauth/grants/abc/activity?limit=0', undefined],
+      ['GET', '/v1/oauth/grants/abc/activity?limit=many', undefined],
+      ['GET', `/v1/oauth/grants/abc/activity?cursor=${'9'.repeat(30)}`, undefined],
+    ];
+    for (const [method, path, json] of cases) {
+      const res = await call(method, path, { token, json });
+      assert.equal(res.status, 400, `${method} ${path} ${JSON.stringify(json)}: ${res.body}`);
+      assert.equal(res.json.code, 'oauth_invalid_input', `${method} ${path}`);
+      assert.equal(typeof res.json.error, 'string');
+    }
+    // Protocol endpoints answer in the OAuth format.
+    const token400 = await app.inject({ method: 'POST', url: '/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'grant_type=authorization_code&code=a&code=b' });
+    assert.equal(token400.statusCode, 400);
+    assert.equal(token400.json().error, 'invalid_request');
+    const register400 = await call('POST', '/oauth/register', { json: { redirect_uris: 'https://x.test/cb' } });
+    assert.equal(register400.status, 400);
+    assert.equal(register400.json.error, 'invalid_redirect_uri');
+    const revoke400 = await call('POST', '/oauth/revoke', { json: ['token'] });
+    assert.equal(revoke400.status, 400);
+    assert.equal(revoke400.json.error, 'invalid_request');
   });
 
   await t.test('consent and connection responses are never cached', async () => {

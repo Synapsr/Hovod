@@ -170,10 +170,14 @@ export async function previewConsent(userId: string, currentOrgId: string, blob:
   };
 }
 
+/**
+ * A refusal needs no organization: `orgIds` may be empty or absent, and is
+ * checked only when the user allows (`oauth_orgs_required`).
+ */
 export const consentDecisionBody = z.object({
   request: z.string().min(1).max(16_384),
   allow: z.boolean(),
-  orgIds: z.array(z.string().min(1).max(36)).min(1).max(100).optional(),
+  orgIds: z.array(z.string().min(1).max(36)).max(100).optional(),
   activeOrgId: z.string().min(1).max(36).optional(),
   access: z.enum([OAUTH_ACCESS.READ, OAUTH_ACCESS.WRITE, OAUTH_ACCESS.ADMIN]).optional(),
 });

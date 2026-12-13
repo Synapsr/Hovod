@@ -151,6 +151,23 @@ function dashboardViewer(request: FastifyRequest): { userId: string; orgId: stri
   return { userId: request.userId, orgId: request.orgId };
 }
 
+/**
+ * Validate dashboard-API input. Refusals are answered here as
+ * `400 { error, code: "oauth_invalid_input" }` instead of being left to the
+ * global handler, so they stay 400 whichever zod major the schemas come from.
+ */
+interface InputSchema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } };
+}
+
+function parseInput<T>(schema: InputSchema<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0];
+  const where = issue && issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ` : '';
+  throw new AppError(400, `Invalid request — ${where}${issue?.message ?? 'validation failed'}`, 'oauth_invalid_input');
+}
+
 const previewBody = z.object({ request: z.string().min(1).max(16_384) });
 const grantParams = z.object({ id: z.string().min(1).max(36) });
 const grantsQuery = z.object({ org: z.enum(['current']).optional() });
@@ -324,13 +341,13 @@ export async function oauthRoutes(app: FastifyInstance) {
 
   app.post('/v1/oauth/consent/preview', async (request) => {
     const viewer = dashboardViewer(request);
-    const body = previewBody.parse(request.body);
+    const body = parseInput(previewBody, request.body);
     return { data: await previewConsent(viewer.userId, viewer.orgId, body.request) };
   });
 
   app.post('/v1/oauth/consent/decision', async (request) => {
     const viewer = dashboardViewer(request);
-    const body = consentDecisionBody.parse(request.body);
+    const body = parseInput(consentDecisionBody, request.body);
     return { data: await decideConsent(viewer.userId, body) };
   });
 
@@ -338,7 +355,7 @@ export async function oauthRoutes(app: FastifyInstance) {
 
   app.get('/v1/oauth/grants', async (request) => {
     const viewer = dashboardViewer(request);
-    const query = grantsQuery.parse(request.query ?? {});
+    const query = parseInput(grantsQuery, request.query ?? {});
     if (query.org === 'current') {
       if (!(await isOrgAdmin(viewer.userId, viewer.orgId))) {
         throw new AppError(403, 'Only owners and admins can see every connection to this organization');
@@ -350,14 +367,14 @@ export async function oauthRoutes(app: FastifyInstance) {
 
   app.delete('/v1/oauth/grants/:id', async (request) => {
     const viewer = dashboardViewer(request);
-    const { id } = grantParams.parse(request.params);
+    const { id } = parseInput(grantParams, request.params);
     return { data: await deleteGrant(id, viewer) };
   });
 
   app.get('/v1/oauth/grants/:id/activity', async (request) => {
     const viewer = dashboardViewer(request);
-    const { id } = grantParams.parse(request.params);
-    const query = activityQuery.parse(request.query ?? {});
+    const { id } = parseInput(grantParams, request.params);
+    const query = parseInput(activityQuery, request.query ?? {});
     return listGrantActivity(id, viewer, { limit: query.limit, cursor: query.cursor });
   });
 }
