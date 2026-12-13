@@ -30,7 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
-import { CreateBucketCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import { CreateBucketCommand, DeleteObjectsCommand, HeadBucketCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 if (!process.env.HOVOD_TEST_STACK) {
@@ -86,12 +86,22 @@ async function sql(db, statement, params = []) {
   try { const [rows] = await c.query(statement, params); return rows; } finally { await c.end(); }
 }
 
+/** Assets this test creates with a fixed id: whatever an earlier run stored for them is removed first. */
+const FIXED_ASSET_IDS = ['mcpReadyVid1', 'cloudVideo01'];
+
 async function ensureBucket() {
   const s3 = new S3Client({
     endpoint: S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true,
     credentials: { accessKeyId: BASE_ENV.S3_ACCESS_KEY_ID, secretAccessKey: BASE_ENV.S3_SECRET_ACCESS_KEY },
   });
   try { await s3.send(new HeadBucketCommand({ Bucket: S3_BUCKET })); } catch { await s3.send(new CreateBucketCommand({ Bucket: S3_BUCKET })); }
+  for (const id of FIXED_ASSET_IDS) {
+    for (const prefix of [`playback/${id}/`, `sources/${id}/`, `uploads/${id}/`]) {
+      const listed = await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix: prefix }));
+      const keys = (listed.Contents ?? []).map((o) => ({ Key: o.Key }));
+      if (keys.length) await s3.send(new DeleteObjectsCommand({ Bucket: S3_BUCKET, Delete: { Objects: keys } }));
+    }
+  }
 }
 
 function boot(env, port) {
