@@ -17,7 +17,7 @@ function warnings(t) {
   return messages;
 }
 
-test('rechecks DNS at connection time and blocks private literals before connecting', async (t) => {
+test('rechecks DNS at connection time and blocks private literals before connecting', { timeout: 15_000 }, async (t) => {
   const messages = warnings(t);
   const target = 'https://localhost/secret?token=hidden';
   // A stored URL passed preflight, but now resolves to loopback.
@@ -30,9 +30,11 @@ test('rechecks DNS at connection time and blocks private literals before connect
   }
   assert.equal(request.mock.callCount(), 1);
   assert.equal(request.mock.calls[0].arguments[1].lookup, publicLookup);
+  // A fresh socket per delivery: no keep-alive reuse and no proxy agent.
+  assert.equal(request.mock.calls[0].arguments[1].agent, false);
 });
 
-test('the delivery deadline covers an unresolved DNS lookup', async (t) => {
+test('the delivery deadline covers an unresolved DNS lookup', { timeout: 15_000 }, async (t) => {
   const messages = warnings(t);
   const controller = new AbortController();
   t.mock.method(AbortSignal, 'timeout', () => controller.signal);
@@ -45,7 +47,7 @@ test('the delivery deadline covers an unresolved DNS lookup', async (t) => {
   assert.deepEqual(messages, [`[webhook] ${event} to hooks.test failed: timeout`]);
 });
 
-test('HTTPS delivery keeps the hostname and bounds response handling', async (t) => {
+test('HTTPS delivery keeps the hostname and bounds response handling', { timeout: 15_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'hovod-webhook-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cert = execFileSync('openssl', [
@@ -55,10 +57,12 @@ test('HTTPS delivery keeps the hostname and bounds response handling', async (t)
   ], { stdio: ['ignore', 'pipe', 'ignore'] });
 
   const requests = [];
+  const userAgents = [];
   const server = https.createServer({ cert, key: readFileSync(join(dir, 'key.pem')) }, async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     requests.push([req.method, req.socket.servername, req.headers.host, req.url, body]);
+    userAgents.push(req.headers['user-agent']);
     switch (req.url.split('?')[0]) {
       case '/redirect': return res.writeHead(307, { location: '/other' }).end();
       case '/error': return res.writeHead(503, 'secret').end();
@@ -89,6 +93,7 @@ test('HTTPS delivery keeps the hostname and bounds response handling', async (t)
   await send('ok');
   assert.deepEqual(messages, []);
   assert.deepEqual(requests, [['POST', 'hooks.test', `hooks.test:${server.address().port}`, '/ok?token=hidden', payload]]);
+  assert.deepEqual(userAgents, ['Hovod-Webhook/1']);
   await deliverWebhook('https://wrong.test/secret?token=hidden', event, payload);
   assert.equal(messages.pop(), `[webhook] ${event} to wrong.test failed: request failed`);
 

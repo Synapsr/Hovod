@@ -4,6 +4,8 @@ import { BlockedUrlError, parsePublicHttpUrl, publicLookup } from './url-guard.j
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 16 * 1024;
+/** Some receivers (WAFs, API gateways) reject requests without a User-Agent. */
+const USER_AGENT = 'Hovod-Webhook/1';
 
 /** Return a safe failure reason, or null once the response is complete. */
 function post(url: URL, payload: string, signal: AbortSignal): Promise<string | null> {
@@ -12,7 +14,7 @@ function post(url: URL, payload: string, signal: AbortSignal): Promise<string | 
     // socket uses only the DNS answers checked by publicLookup.
     const req = https.request(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'User-Agent': USER_AGENT },
       lookup: publicLookup,
       agent: false,
       rejectUnauthorized: true,
