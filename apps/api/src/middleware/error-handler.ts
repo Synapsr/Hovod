@@ -1,6 +1,6 @@
 import { unwrapDbError } from '@hovod/db';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
-import { ZodError } from 'zod';
+import { ZodError } from 'zod/v3';
 import { env } from '../env.js';
 
 // Pino builds msg from err.message before running its error serializer.

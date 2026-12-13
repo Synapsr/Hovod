@@ -73,7 +73,7 @@ jobs:
           node packages/db/scripts/test-migrations.mjs --static
           node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs
           node --test scripts/test-export.mjs
-          node --test apps/api/scripts/test-request-logging.mjs apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs
+          node --test apps/api/scripts/test-request-logging.mjs apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs apps/api/scripts/test-validation-parity.mjs
           npx tsx apps/api/scripts/test-body-limit.mts
           npm test -w @hovod/dashboard
           node scripts/check-endpoint-docs.mjs

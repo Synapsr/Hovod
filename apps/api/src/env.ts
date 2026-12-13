@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { TRIAL_DAYS_DEFAULT } from '@hovod/db';
 
 const bool = (defaultValue: 'true' | 'false') =>

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { eq, and, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import {
   organizations,
   orgMembers,

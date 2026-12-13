@@ -11,7 +11,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
 import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { nanoid } from 'nanoid';
 import {
   assets, organizations, settings, aiJobs, usageMonthly, createDb, unwrapDbError, jobs, renditions,
