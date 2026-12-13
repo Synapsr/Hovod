@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import { assets, comments, reactions, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS } from '@hovod/db';
 import { db } from '../db.js';
-import { NotFoundError } from '../middleware/error-handler.js';
+import { AppError, NotFoundError } from '../middleware/error-handler.js';
+import { findAssetOrFail } from '../services/asset.js';
+import { canModerateComments, deleteAssetComment } from '../services/comment-moderation.js';
 
 function emailToGravatarHash(email: string): string {
   return createHash('md5').update(email.trim().toLowerCase()).digest('hex');
@@ -114,6 +116,25 @@ export async function commentRoutes(app: FastifyInstance) {
           total: Number(countResult[0].count),
         },
       };
+    },
+  );
+
+  /* DELETE /v1/assets/:id/comments/:commentId — Remove a comment (owners and admins) */
+  app.delete<{ Params: { id: string; commentId: string } }>(
+    '/v1/assets/:id/comments/:commentId',
+    async (request) => {
+      const asset = await findAssetOrFail(request.params.id, request.orgId);
+      const allowed = await canModerateComments(db, {
+        orgId: request.orgId!,
+        userId: request.userId,
+        apiKeyId: request.apiKeyId,
+      });
+      if (!allowed) throw new AppError(403, 'Only owners and admins can delete comments');
+
+      const deleted = await deleteAssetComment(db, asset.id, request.params.commentId);
+      if (!deleted) throw new NotFoundError('Comment not found');
+
+      return { data: { id: request.params.commentId, deleted: true } };
     },
   );
 

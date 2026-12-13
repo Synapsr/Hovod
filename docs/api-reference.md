@@ -589,7 +589,7 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ## Comments & reactions
 
-All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`.
+The four playback endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. Removing a comment is authenticated (see below).
 
 ### `POST /v1/playback/:playbackId/comments`
 
@@ -603,6 +603,12 @@ All four endpoints are public and resolve the asset from the playback id; they o
 ### `GET /v1/playback/:playbackId/comments?limit=50&offset=0`
 
 `limit` 1–200 (default 50), newest first. → `{ data: { comments: [], total } }`
+
+### `DELETE /v1/assets/:id/comments/:commentId`
+
+**Owners and admins only.** Permanently removes one comment of the asset. With an API key, the key needs the `write` scope and its creator must still be an owner or admin of the organization. → `{ data: { id, deleted: true } }`
+
+**Errors**: `403` (the caller is a member, or the key's creator is no longer an owner or admin), `404` (no such asset in the organization, or no such comment on that asset).
 
 ### `POST /v1/playback/:playbackId/reactions`
 
