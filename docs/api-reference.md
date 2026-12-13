@@ -686,7 +686,7 @@ All four endpoints are public and resolve the asset from the playback id; they o
 
 ### `POST /v1/playback/:playbackId/reactions`
 
-`{ emoji, sessionId, active? }` — sets that session's reaction: `active: true` adds it, `active: false` removes it, and without `active` it is toggled. Each write is a single statement and a session holds at most one reaction per emoji, so repeated or concurrent requests never inflate the counts. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`; `sessionId` (≤ 64 characters) is an opaque id chosen by the client — the built-in pages use a random per-browser id, separate from the analytics viewer id. Answers with the same body as the `GET` below. Rate limited per IP and video (see [Rate limits](#rate-limits)).
+`{ emoji, sessionId, active? }` — sets that session's reaction: `active: true` adds it, `active: false` removes it, and without `active` it is toggled. Adding and removing are single idempotent statements; a toggle reads and changes the reaction under a lock held for that session and emoji, so concurrent toggles apply one after the other (two cancel out). A session holds at most one reaction per emoji, so repeated or concurrent requests never inflate the counts. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`; `sessionId` (≤ 64 characters) is an opaque id chosen by the client — the built-in pages use a random per-browser id, separate from the analytics viewer id. Answers with the same body as the `GET` below. Rate limited per IP and video (see [Rate limits](#rate-limits)).
 
 ### `GET /v1/playback/:playbackId/reactions?sessionId=…`
 
@@ -743,7 +743,7 @@ Semantics:
 
 - 1 to 50 events per request. Each is validated on its own: malformed events and unknown or not-`ready` playback ids are counted in `rejected`, the rest of the batch still applies.
 - Non-finite numbers (`NaN`, `Infinity`) are ignored field by field and never fail a batch.
-- The built-in player sends `view_start` on the first `timeupdate` past 1 s, then a `heartbeat` every 10 s; other events are batched every 15 s and flushed with `navigator.sendBeacon` when the tab is hidden or unloaded.
+- The built-in player sends `view_start` once one second of media has actually been played, whatever the start position (a `t` link opened without playing sends nothing), then a `heartbeat` every 10 s; other events are batched every 15 s and flushed with `navigator.sendBeacon` when the tab is hidden or unloaded.
 - Device type is derived from `User-Agent`, the country hint from `Accept-Language`.
 
 **Response** `202`
@@ -756,7 +756,7 @@ Semantics:
 
 | Metric | Definition |
 |--------|------------|
-| **Views** | Playback sessions that actually started: `watched_sec >= 1 OR max_position_sec >= 1` |
+| **Views** | Playback sessions that actually started, i.e. at least one second of media played (the built-in player only opens a session then). Server-side: `watched_sec >= 1 OR max_position_sec >= 1` |
 | **Unique viewers** | `COUNT(DISTINCT viewer_id)` — sessions without a viewer id count individually |
 | **Watch time** | `SUM(watched_sec)` — seconds actually played |
 | **Avg. watched** | `AVG(LEAST(1, max_position_sec / duration_sec)) × 100` over views with a known duration |
@@ -855,7 +855,7 @@ Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscr
 https://<APP_URL>/embed/:playbackId
 ```
 
-`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. It starts at the quality its bandwidth estimate allows (the browser's last measurement, else its network hint), never above what the player's size can show, then adapts. A ready-made public page is also available at `/watch/:playbackId`; it accepts the same `t` parameter (e.g. `/watch/p1b2c3d4e5f6g7h8?t=90`, what its **Share** dialog's "Start at" option produces).
+`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. It starts at the quality its bandwidth estimate allows (the browser's last measurement, else its network hint; a connection the browser currently reports as slow caps both), never above what the player's size can show, then adapts. A ready-made public page is also available at `/watch/:playbackId`; it accepts the same `t` parameter (e.g. `/watch/p1b2c3d4e5f6g7h8?t=90`, what its **Share** dialog's "Start at" option produces).
 
 A playback is counted as a view only once one second has actually been played; opening a link with `t` and leaving without playing records nothing.
 
