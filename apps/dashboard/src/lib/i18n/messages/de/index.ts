@@ -25,6 +25,7 @@ import time from './time.js';
 import ui from './ui.js';
 import languages from './languages.js';
 import language from './language.js';
+import routeError from './routeError.js';
 import type { LocaleMessages } from '../../types.js';
 
 const messages: LocaleMessages = {
@@ -55,6 +56,7 @@ const messages: LocaleMessages = {
   ui,
   languages,
   language,
+  routeError,
 };
 
 export default messages;

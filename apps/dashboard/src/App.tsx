@@ -7,7 +7,6 @@ import {
   createBrowserRouter,
   createRoutesFromElements,
   useLocation,
-  useRouteError,
 } from 'react-router-dom';
 import { isLoggedIn } from './lib/auth.js';
 import { SettingsProvider } from './lib/settings-context.js';
@@ -29,6 +28,7 @@ import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
 import { InvitePage } from './pages/InvitePage.js';
 import { ToastProvider } from './components/ui/index.js';
+import { NOT_FOUND_HANDLE, NotFoundPage, RouteErrorPage, useIsNotFoundRoute } from './components/RouteFallbacks.js';
 
 // Public player pages are code-split so the dashboard bundle does not carry hls.js
 // (the /embed route is normally served by the standalone embed entry, this is the SPA fallback)
@@ -52,15 +52,19 @@ const PUBLIC_ROUTE_RE = import.meta.env.DEV
   : /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing)(\/|$)/;
 
 function AuthGuard() {
+  const notFound = useIsNotFoundRoute();
   if (!isLoggedIn()) {
-    return <LoginPage />;
+    // An unknown address is not a page to sign in for.
+    return notFound ? <NotFoundPage standalone /> : <LoginPage />;
   }
   return <Outlet />;
 }
 
 function RouteAwareSettings({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  return <SettingsProvider enabled={!PUBLIC_ROUTE_RE.test(pathname)}>{children}</SettingsProvider>;
+  // Signed out, an unknown address shows "page not found": no session to read settings with.
+  const signedOutNotFound = useIsNotFoundRoute() && !isLoggedIn();
+  return <SettingsProvider enabled={!PUBLIC_ROUTE_RE.test(pathname) && !signedOutNotFound}>{children}</SettingsProvider>;
 }
 
 function PublicFallback() {
@@ -78,39 +82,36 @@ function RootLayout() {
   );
 }
 
-/** A page that fails to render reaches the app's own error boundary, as before. */
-function RethrowRouteError(): never {
-  throw useRouteError();
-}
-
-/*
- * A data router (rather than <BrowserRouter>) so pages can hold a navigation
- * with `useBlocker`: links, Back/Forward and programmatic navigation alike.
+/**
+ * Every page of the app. An address no route matches gets "page not found"
+ * (the catch-all), never an error. A page that fails to render gets the
+ * router's error page, inside the dashboard when it can, so Back and the links
+ * keep working.
  */
-const router = createBrowserRouter(
-  createRoutesFromElements(
-    <Route element={<RootLayout />} errorElement={<RethrowRouteError />}>
-      {/* Public routes — no sidebar */}
-      <Route path="/embed/:playbackId" element={<Suspense fallback={<PublicFallback />}><EmbedPlayer /></Suspense>} />
-      <Route path="/watch/:playbackId" element={<Suspense fallback={<PublicFallback />}><WatchPage /></Suspense>} />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/signup" element={<SignupPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
-      <Route path="/invite/:token" element={<InvitePage />} />
-      {/* Stripe's cancel_url — reachable without a session so a closed tab still lands somewhere sane */}
-      <Route path="/billing/cancel" element={<BillingCancelPage />} />
-      {UiShowcase && <Route path="/dev/ui" element={<Suspense fallback={<PublicFallback />}><UiShowcase /></Suspense>} />}
+export const appRoutes = createRoutesFromElements(
+  <Route element={<RootLayout />} errorElement={<RouteErrorPage />}>
+    {/* Public routes — no sidebar */}
+    <Route path="/embed/:playbackId" element={<Suspense fallback={<PublicFallback />}><EmbedPlayer /></Suspense>} />
+    <Route path="/watch/:playbackId" element={<Suspense fallback={<PublicFallback />}><WatchPage /></Suspense>} />
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/signup" element={<SignupPage />} />
+    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+    <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+    <Route path="/invite/:token" element={<InvitePage />} />
+    {/* Stripe's cancel_url — reachable without a session so a closed tab still lands somewhere sane */}
+    <Route path="/billing/cancel" element={<BillingCancelPage />} />
+    {UiShowcase && <Route path="/dev/ui" element={<Suspense fallback={<PublicFallback />}><UiShowcase /></Suspense>} />}
 
-      {/* Signed in, but outside the gate: this page is what makes the org active */}
-      <Route element={<AuthGuard />}>
-        <Route path="/billing/success" element={<BillingSuccessPage />} />
-      </Route>
+    {/* Signed in, but outside the gate: this page is what makes the org active */}
+    <Route element={<AuthGuard />}>
+      <Route path="/billing/success" element={<BillingSuccessPage />} />
+    </Route>
 
-      {/* Dashboard routes — with sidebar */}
-      <Route element={<AuthGuard />}>
-        <Route element={<SubscriptionGate />}>
-          <Route element={<DashboardLayout />}>
+    {/* Dashboard routes — with sidebar */}
+    <Route element={<AuthGuard />}>
+      <Route element={<SubscriptionGate />}>
+        <Route element={<DashboardLayout />}>
+          <Route errorElement={<RouteErrorPage inLayout />}>
             <Route index element={<Navigate to="/videos" replace />} />
             <Route path="/videos" element={<VideosPage />} />
             <Route path="/videos/new" element={<NewVideoPage />} />
@@ -119,17 +120,26 @@ const router = createBrowserRouter(
             <Route path="/api-keys" element={<ApiKeysPage />} />
             <Route path="/members" element={<MembersPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" handle={NOT_FOUND_HANDLE} element={<NotFoundPage />} />
           </Route>
         </Route>
       </Route>
-    </Route>,
-  ),
+    </Route>
+  </Route>,
 );
 
+/*
+ * A data router (rather than <BrowserRouter>) so pages can hold a navigation
+ * with `useBlocker`: links, Back/Forward and programmatic navigation alike.
+ * Made on first render, so the route tree can be loaded without a browser.
+ */
+let browserRouter: ReturnType<typeof createBrowserRouter> | null = null;
+
 export function App() {
+  browserRouter ??= createBrowserRouter(appRoutes);
   return (
     <I18nProvider>
-      <RouterProvider router={router} />
+      <RouterProvider router={browserRouter} />
     </I18nProvider>
   );
 }
