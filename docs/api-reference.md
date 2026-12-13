@@ -1043,3 +1043,128 @@ created ──> uploaded ──> queued ──> processing ──> ready
 | `error` | Transcoding failed — `errorMessage` carries the real FFmpeg reason and the asset can be reprocessed |
 
 `DELETE /v1/assets/:id` removes the asset outright: there is no `deleted` state and deleted assets never appear in `GET /v1/assets`.
+
+---
+
+## OAuth and MCP
+
+Hovod can connect AI assistants through the [Model Context Protocol](https://modelcontextprotocol.io). The endpoint and the OAuth server that guards it live **outside** `/v1`, on the root of the host. This section is the protocol-level reference; for users and administrators, see [Hovod and AI assistants](mcp.md).
+
+Everything below is served when `MCP_ENABLED` is `true` (the default). Issuer and resource come from `APP_URL`: the issuer is `APP_URL`, the MCP resource is `APP_URL` followed by `/mcp`.
+
+OAuth access tokens are **only** accepted on `/mcp`, never on `/v1`. A Hovod API key is also accepted on `/mcp` (see [MCP endpoint](#mcp-endpoint)).
+
+### Discovery
+
+#### `GET /.well-known/oauth-protected-resource/mcp`
+
+Public. Protected-resource metadata (RFC 9728), also served at `/.well-known/oauth-protected-resource`.
+
+```json
+{
+  "resource": "https://app.hovod.dev/mcp",
+  "authorization_servers": ["https://app.hovod.dev"],
+  "scopes_supported": ["read", "write", "admin", "offline_access"],
+  "bearer_methods_supported": ["header"],
+  "resource_name": "Hovod",
+  "resource_documentation": "https://hovod.dev/docs/mcp"
+}
+```
+
+#### `GET /.well-known/oauth-authorization-server`
+
+Public. Authorization-server metadata (RFC 8414): `issuer`, `authorization_endpoint`, `token_endpoint`, `revocation_endpoint`, `registration_endpoint` (omitted when `MCP_OAUTH_DCR` is `false`), `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `scopes_supported` and `service_documentation`. Hovod is not an OpenID provider and serves no OpenID configuration document.
+
+These documents and the token, registration and revocation endpoints answer cross-origin requests with `Access-Control-Allow-Origin: *`, without credentials.
+
+### Authorization endpoints
+
+Errors from these endpoints follow RFC 6749, `{ "error": "…", "error_description": "…" }`, not the `{ "error": "…", "code": "…" }` shape of `/v1`.
+
+#### `GET /oauth/authorize`
+
+The browser entry point of the authorization code flow. Query: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`, `scope`, `state`, and `resource` (RFC 8707; defaults to the canonical MCP address and must equal it).
+
+- An unknown `client_id` or a `redirect_uri` that does not match exactly shows an error page and **never redirects**. Only the port of a loopback redirect (`127.0.0.1`, `localhost`, `[::1]`) may differ.
+- Other errors redirect to the client with `error`, `state` and `iss` (RFC 9207).
+- On success it redirects to the dashboard consent page, `/oauth/consent?request=<signed request>`. The signed request carries the client, redirect URI, PKCE challenge, scope, resource and state, is HMAC-signed with a key derived from `JWT_SECRET`, and is valid for 10 minutes.
+
+`client_id` is either an `https` URL of a client ID metadata document (verified by Hovod, fetched with the same SSRF guard as imports) or an identifier returned by dynamic registration.
+
+#### `POST /oauth/token`
+
+`application/x-www-form-urlencoded`. Public client: no secret.
+
+| `grant_type` | Parameters | Notes |
+|--------------|------------|-------|
+| `authorization_code` | `code`, `redirect_uri`, `client_id`, `code_verifier`, `resource` | A code is valid for 60 seconds and works once. Reusing a code revokes the connection's tokens |
+| `refresh_token` | `refresh_token`, `client_id`, `resource` | Refresh tokens rotate on every use. An old token used again within 30 seconds of rotation answers `invalid_grant`; later reuse revokes the connection |
+
+Response: `{ "access_token": "hvd_at_…", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "hvd_rt_…", "scope": "…" }`. Access tokens last one hour; refresh tokens expire after 90 days without use. Tokens are opaque and stored hashed.
+
+#### `POST /oauth/register`
+
+Dynamic client registration (RFC 7591). Absent when `MCP_OAUTH_DCR` is `false`. JSON body up to 8 KB: `redirect_uris` (at most 5), `client_name` (at most 100 characters), optional `application_type`. Hovod forces `token_endpoint_auth_method` to `none` and returns `client_id` (`hvd_dcr_…`) without a secret. Limits: 10 registrations per hour per IP and 500 per day overall. A registration with no connection after 24 hours is deleted. Clients registered this way are labelled "Unverified app" on the consent screen.
+
+#### `POST /oauth/revoke`
+
+RFC 7009. Form body: `token` (an access or refresh token), `client_id`. Revokes the access token or the whole refresh family and always answers `200`.
+
+### MCP endpoint
+
+#### `POST /mcp`
+
+The MCP endpoint, stateless, Streamable HTTP with plain JSON responses (no event stream). It serves the 2026-07-28 revision and 2025-era clients from the same handler. `GET` and `DELETE` answer `405`.
+
+Credential, one of:
+
+| Header | Credential |
+|--------|------------|
+| `Authorization: Bearer hvd_at_…` | OAuth access token |
+| `Authorization: Bearer mk_live_…` or `X-Api-Key: mk_live_…` | Organization API key. The connection is organization-level, with the key's `read` or `read+write` access; tools that need a person are hidden |
+
+A request without a valid credential answers `401` with:
+
+```http
+WWW-Authenticate: Bearer resource_metadata="https://app.hovod.dev/.well-known/oauth-protected-resource/mcp", scope="read write admin offline_access"
+```
+
+(plus `error="invalid_token"` when a token was sent). A request whose `Origin` header is neither `APP_URL`'s origin nor listed in `MCP_ALLOWED_ORIGINS` answers `403`; clients that send no `Origin` are unaffected.
+
+Tool calls reach the same routes as the dashboard, in process, with the connection's rights, so every role check, plan limit and `402` answer of the REST API applies. The effective right is the lower of the access level granted at consent (`read`, `write` or `admin`) and the member's current role. Tools and their access levels are listed in [Hovod and AI assistants](mcp.md#tools).
+
+The MCP address is also published in [`GET /v1/config`](#get-v1config) as `mcp: { enabled, url }`.
+
+### Connected assistants (dashboard)
+
+These endpoints serve the dashboard's **AI assistants** and consent pages. They require a dashboard session token (`Authorization: Bearer <jwt>` from `POST /v1/auth/login`): API keys, OAuth tokens and internal tokens are refused.
+
+#### `POST /v1/oauth/consent/preview`
+
+`{ request }` where `request` is the signed value from `/oauth/consent?request=…`. Returns what the consent screen shows: the client name, its verified domain (or "unverified"), the redirect host, the requested level, your organizations with your role and subscription state, and any existing connection for this client. `400` when the request is expired or altered.
+
+#### `POST /v1/oauth/consent/decision`
+
+`{ request, allow, orgIds, activeOrgId, access }`. Re-checks membership and caps `access` (`read`, `write` or `admin`) by role: `admin` needs owner or admin in every selected organization. Creates or updates the connection (one per user and client) and returns `{ data: { redirectTo } }`: the client's redirect URI with `code`, `state` and `iss`, or `error=access_denied` when `allow` is `false`.
+
+#### `GET /v1/oauth/grants`
+
+The connections of the signed-in user: client name and verified domain, access level, organizations, creation, first-use and last-use times.
+
+#### `GET /v1/oauth/grants?org=current`
+
+Owners and admins: every connection that includes the current organization, with the member's name.
+
+#### `DELETE /v1/oauth/grants/:id`
+
+Disconnects an assistant. The connection's owner revokes it entirely; an organization admin removes only the current organization from it, and a connection left with no organization is revoked. The connection's tokens stop working at once.
+
+#### `GET /v1/oauth/grants/:id/activity`
+
+The latest changes the assistant made through this connection, newest first: tool, target id and title, outcome (`done` or `refused`) and time. Reads are not recorded. Entries are kept for 30 days.
+
+### Related behaviour
+
+- `POST /v1/auth/change-password`, a password reset and `POST /v1/auth/logout-all` revoke every assistant connection of the user, because they bump `token_version`.
+- Removing a member from an organization removes that organization from their connections.
+- Revoking a connection revokes its access and refresh tokens at once.
