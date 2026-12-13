@@ -25,6 +25,8 @@ import time from './time.js';
 import ui from './ui.js';
 import languages from './languages.js';
 import language from './language.js';
+import library from './library.js';
+import upload from './upload.js';
 
 /** English is the source of truth: its shape types every other locale. */
 export const en = {
@@ -55,4 +57,6 @@ export const en = {
   ui,
   languages,
   language,
+  library,
+  upload,
 };
