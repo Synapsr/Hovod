@@ -1,0 +1,87 @@
+import { desc, eq } from 'drizzle-orm';
+import { nanoid } from 'nanoid';
+import type { Pool } from 'mysql2/promise';
+import { aiJobs, AI_JOB_STATUS, AI_STEP_STATUS, ID_LENGTH, type createDb } from '@hovod/db';
+
+type Database = ReturnType<typeof createDb>['db'];
+
+export interface TextTrackPaths {
+  transcriptPath?: string;
+  subtitlesPath?: string;
+  chaptersPath?: string;
+}
+
+/**
+ * Points the asset's newest AI run at text tracks written by hand, so the
+ * playback endpoint serves them after a reload. Without a usable run (none, or
+ * one that was skipped and is therefore hidden), a completed run is recorded
+ * for the tracks that were written; the others are marked skipped.
+ */
+export async function recordTextTrackPaths(database: Database, assetId: string, paths: TextTrackPaths): Promise<void> {
+  const [latest] = await database
+    .select({ id: aiJobs.id, status: aiJobs.status })
+    .from(aiJobs)
+    .where(eq(aiJobs.assetId, assetId))
+    .orderBy(desc(aiJobs.createdAt))
+    .limit(1);
+
+  if (latest && latest.status !== AI_JOB_STATUS.SKIPPED) {
+    await database.update(aiJobs).set(paths).where(eq(aiJobs.id, latest.id));
+    return;
+  }
+
+  const step = (written: string | undefined) => (written ? AI_STEP_STATUS.COMPLETED : AI_STEP_STATUS.SKIPPED);
+  await database.insert(aiJobs).values({
+    id: nanoid(ID_LENGTH.AI_JOB),
+    assetId,
+    status: AI_JOB_STATUS.COMPLETED,
+    transcriptionStatus: step(paths.transcriptPath),
+    subtitlesStatus: step(paths.subtitlesPath),
+    chaptersStatus: step(paths.chaptersPath),
+    ...paths,
+  });
+}
+
+/** A storage ETag as a version string (without its quotes); null when the file does not exist. */
+export function etagVersion(etag: string | undefined | null): string | null {
+  if (!etag) return null;
+  return etag.replace(/^W\//, '').replaceAll('"', '');
+}
+
+/**
+ * True when a save may go ahead: the caller sent no version (API clients that
+ * do not track one), or the version it edited is still the current one
+ * (`null` meaning "there was no file").
+ */
+export function versionMatches(expected: string | null | undefined, current: string | null): boolean {
+  if (expected === undefined) return true;
+  return expected === current;
+}
+
+export class TextTrackLockError extends Error {
+  constructor() {
+    super('Another save of this video is in progress');
+    this.name = 'TextTrackLockError';
+  }
+}
+
+/**
+ * Runs `fn` while holding a per-asset MySQL advisory lock, so the version check
+ * and the write of a transcript or chapters file are not interleaved by
+ * another save on any replica.
+ */
+export async function withTextTrackLock<T>(pool: Pool, assetId: string, fn: () => Promise<T>, timeoutSec = 10): Promise<T> {
+  const name = `hovod_text_track_${assetId}`;
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.query('SELECT GET_LOCK(?, ?) AS locked', [name, timeoutSec]);
+    if (Number((rows as Array<{ locked: number | null }>)[0]?.locked) !== 1) throw new TextTrackLockError();
+    try {
+      return await fn();
+    } finally {
+      await conn.query('SELECT RELEASE_LOCK(?)', [name]).catch(() => {});
+    }
+  } finally {
+    conn.release();
+  }
+}

@@ -48,11 +48,7 @@ export async function canModerateComments(database: Database, caller: Moderation
 
 /** Deletes one comment of one asset. False when no such comment belongs to that asset. */
 export async function deleteAssetComment(database: Database, assetId: string, commentId: string): Promise<boolean> {
-  const [row] = await database.select({ id: comments.id })
-    .from(comments)
-    .where(and(eq(comments.id, commentId), eq(comments.assetId, assetId)))
-    .limit(1);
-  if (!row) return false;
-  await database.delete(comments).where(and(eq(comments.id, commentId), eq(comments.assetId, assetId)));
-  return true;
+  // One statement: two concurrent deletes cannot both report success.
+  const [result] = await database.delete(comments).where(and(eq(comments.id, commentId), eq(comments.assetId, assetId)));
+  return result.affectedRows > 0;
 }

@@ -493,13 +493,23 @@ Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on t
 - The queue retries twice with exponential backoff; a deterministic failure (no video stream, quota exhausted) is not retried.
 - In cloud mode the API pre-checks the plan and the worker re-checks authoritatively once the source has been probed.
 
+### `GET /v1/assets/:id/transcript`
+
+The stored transcript, read fresh from storage, and its `version` (the stored file's ETag). → `{ data: { transcript: { language, duration, text, segments } | null, version: string | null } }` (`null` when the video has no transcript).
+
 ### `PATCH /v1/assets/:id/transcript`
 
-`{ transcript: { segments: [{ start, end, text }], … } }` — replaces `ai/transcript.json` **and regenerates `ai/subtitles.vtt`** from the segments. Body limit 10 MB.
+`{ transcript: { segments: [{ start, end, text }], … }, version? }` — replaces `ai/transcript.json` **and regenerates `ai/subtitles.vtt`** from the segments. Body limit 10 MB. Cue text is cleaned when the subtitles are written (blank lines removed, `-->` replaced by `->`, control characters dropped), so no edit can break the file. → `{ data: { id, updated: ["transcript", "subtitles"], version } }`
+
+### `GET /v1/assets/:id/chapters`
+
+→ `{ data: { chapters: [{ title, startTime, endTime }], version: string | null } }` (an empty list when the video has none).
 
 ### `PATCH /v1/assets/:id/chapters`
 
-`{ chapters: [{ title, startTime, endTime }] }` — replaces `ai/chapters.json`. Body limit 10 MB.
+`{ chapters: [{ title, startTime, endTime }], version? }` — replaces `ai/chapters.json`. Body limit 10 MB. Saved chapters are served by `GET /v1/playback/:playbackId` (`ai.chaptersUrl`), also for a video that never went through AI. → `{ data: { id, updated: ["chapters"], version } }`
+
+**Versioned saves.** Send the `version` you read (`null` when there was no file yet): when the stored file changed in the meantime the save is refused with `409` and code `version_conflict`, so an outdated copy never overwrites newer edits. Read again, re-apply the edit, and save with the new version. Without `version` the check is skipped. Two saves of the same video at once answer `409` `save_in_progress` for the second one.
 
 ### `PUT /v1/assets/:id/thumbnail`
 
@@ -606,7 +616,7 @@ The four playback endpoints are public and resolve the asset from the playback i
 
 ### `DELETE /v1/assets/:id/comments/:commentId`
 
-**Owners and admins only.** Permanently removes one comment of the asset. With an API key, the key needs the `write` scope and its creator must still be an owner or admin of the organization. → `{ data: { id, deleted: true } }`
+**Owners and admins only.** Permanently removes one comment of the asset. With an API key, the key needs the `write` scope and its creator must still be an owner or admin of the organization; a key without a recorded creator (created before members existed) is an organization-wide credential and may moderate. → `{ data: { id, deleted: true } }`
 
 **Errors**: `403` (the caller is a member, or the key's creator is no longer an owner or admin), `404` (no such asset in the organization, or no such comment on that asset).
 

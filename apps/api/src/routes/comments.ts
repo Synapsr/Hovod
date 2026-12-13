@@ -123,13 +123,14 @@ export async function commentRoutes(app: FastifyInstance) {
   app.delete<{ Params: { id: string; commentId: string } }>(
     '/v1/assets/:id/comments/:commentId',
     async (request) => {
-      const asset = await findAssetOrFail(request.params.id, request.orgId);
+      // The role first: a caller who may not moderate learns nothing about which assets exist.
       const allowed = await canModerateComments(db, {
         orgId: request.orgId!,
         userId: request.userId,
         apiKeyId: request.apiKeyId,
       });
       if (!allowed) throw new AppError(403, 'Only owners and admins can delete comments');
+      const asset = await findAssetOrFail(request.params.id, request.orgId);
 
       const deleted = await deleteAssetComment(db, asset.id, request.params.commentId);
       if (!deleted) throw new NotFoundError('Comment not found');
