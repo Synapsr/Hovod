@@ -29,11 +29,23 @@ const HOUR = 3600;
 const DAY = 86_400;
 const MONTH = 30 * DAY;
 const YEAR = 365 * DAY;
+const CLOCK_SKEW = 10;
+
+/** Whole calendar days from `from` to `to`, in the viewer's time zone. */
+function calendarDays(from: number, to: number): number {
+  const a = new Date(from);
+  const b = new Date(to);
+  return Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / (DAY * 1000));
+}
 
 /**
  * "3 hours ago", "in 6 days", "yesterday": the distance from `now` in the
- * largest whole unit. Under a minute either way it is `justNow` when given
- * (the interface's own wording), otherwise Intl's "now".
+ * largest whole unit. Calendar words ("tomorrow", "après-demain") are used only
+ * when they name the right day; months and years, counted in fixed lengths,
+ * are always numeric ("1 month ago", not "last month"). Under a minute in the
+ * past it is `justNow` when given (the interface's own wording), otherwise
+ * Intl's "now"; under a minute ahead it is "in 1 minute" (past a few seconds
+ * of clock skew).
  */
 export function formatRelativeTime(
   value: DateInput,
@@ -42,13 +54,17 @@ export function formatRelativeTime(
 ): string {
   const time = toDate(value).getTime();
   if (Number.isNaN(time)) return '';
-  const diff = (time - (options.now ?? Date.now())) / 1000;
+  const now = options.now ?? Date.now();
+  const diff = (time - now) / 1000;
   const abs = Math.abs(diff);
-  const rtf = cached(`r|${locale}|${options.style ?? 'long'}`, () =>
-    new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: options.style ?? 'long' }));
+  const style = options.style ?? 'long';
+  const rtf = (numeric: 'auto' | 'always') =>
+    cached(`r|${locale}|${style}|${numeric}`, () => new Intl.RelativeTimeFormat(locale, { numeric, style }));
   if (abs < MINUTE) {
+    // A few seconds ahead is clock skew (a comment just posted); further is a real future time.
+    if (diff > CLOCK_SKEW) return rtf('always').format(1, 'minute');
     const justNow = typeof options.justNow === 'function' ? options.justNow() : options.justNow;
-    return justNow ?? rtf.format(0, 'second');
+    return justNow ?? rtf('auto').format(0, 'second');
   }
   const sign = diff < 0 ? -1 : 1;
   const [unit, size]: [Intl.RelativeTimeFormatUnit, number] =
@@ -57,7 +73,9 @@ export function formatRelativeTime(
         : abs < MONTH ? ['day', DAY]
           : abs < YEAR ? ['month', MONTH]
             : ['year', YEAR];
-  return rtf.format(sign * Math.floor(abs / size), unit);
+  const amount = sign * Math.floor(abs / size);
+  const calendar = unit === 'day' ? calendarDays(now, time) === amount : unit === 'minute' || unit === 'hour';
+  return rtf(calendar ? 'auto' : 'always').format(amount, unit);
 }
 
 /** "12 March 2026" (or the locale's order and month names). */

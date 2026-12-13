@@ -24,8 +24,8 @@ test('relative times in the past', () => {
   assert.equal(rel(-2 * 3600 - 59 * 60), '2 hours ago');
   assert.equal(rel(-86_400), 'yesterday');
   assert.equal(rel(-3 * 86_400), '3 days ago');
-  assert.equal(rel(-45 * 86_400), 'last month');
-  assert.equal(rel(-400 * 86_400), 'last year');
+  assert.equal(rel(-45 * 86_400), '1 month ago', 'months are 30-day steps: never "last month"');
+  assert.equal(rel(-400 * 86_400), '1 year ago');
   assert.equal(rel(-2 * 3600, 'fr'), 'il y a 2 heures');
   assert.equal(rel(-2 * 3600, 'de'), 'vor 2 Stunden');
 });
@@ -37,6 +37,30 @@ test('relative times in the future ("expires in 6 days")', () => {
   assert.equal(rel(6 * 86_400, 'fr'), 'dans 6 jours');
   assert.equal(rel(6 * 86_400, 'pl'), 'za 6 dni');
   assert.equal(rel(6 * 86_400, 'el'), 'σε 6 ημέρες');
+});
+
+test('calendar words only when they name the right day (local time)', () => {
+  const monday23 = new Date(2026, 11, 7, 23, 0).getTime();
+  const local = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute);
+  const from = (date: Date, locale = 'en') => formatRelativeTime(date, locale, { now: monday23 });
+  // 26 hours ahead is Wednesday, not "tomorrow".
+  assert.equal(from(local(9, 1)), 'in 1 day');
+  assert.equal(from(local(8, 23, 30)), 'tomorrow');
+  assert.equal(from(local(8, 1)), 'in 2 hours');
+  // 49 hours ahead is Thursday: not "après-demain" / "übermorgen".
+  assert.equal(from(local(10, 0), 'fr'), 'dans 2 jours');
+  assert.equal(from(local(10, 0), 'de'), 'in 2 Tagen');
+  assert.equal(from(local(9, 23, 30), 'fr'), 'après-demain');
+  // 47 hours back is Saturday: not "yesterday".
+  assert.equal(from(local(5, 23, 30)), '1 day ago');
+  assert.equal(from(local(6, 1)), 'yesterday');
+  assert.equal(from(local(6, 22)), 'yesterday');
+});
+
+test('a time less than a minute ahead is "in 1 minute", never "just now"', () => {
+  assert.equal(rel(30, 'en', 'just now'), 'in 1 minute');
+  assert.equal(rel(45, 'fr', 'à l’instant'), 'dans 1 minute');
+  assert.equal(rel(3, 'en', 'just now'), 'just now', 'a few seconds ahead is clock skew');
 });
 
 test('an invalid date gives an empty string, not "NaN"', () => {
