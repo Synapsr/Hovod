@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, API_BASE } from '../lib/api.js';
 import { getToken, getUser } from '../lib/auth.js';
 import { useSettings } from '../lib/settings-context.js';
-import { applyAccentColor, DEFAULT_ORG_ACCENT, HOVOD_PLAYER_ACCENT, isCustomAccent } from '../lib/accent.js';
+import { applyAccentColor, DEFAULT_ORG_ACCENT, HOVOD_DEFAULT_ACCENT, isCustomAccent } from '../lib/accent.js';
 import { UsageBar } from '../components/UsageBar.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import {
@@ -194,7 +194,7 @@ function PlatformSettingsSection() {
                     className={`w-7 h-7 rounded-md border-2 transition-all ${
                       primaryColor.toLowerCase() === c ? 'border-fg scale-110' : 'border-transparent hover:scale-105'
                     }`}
-                    style={{ backgroundColor: isDefault ? HOVOD_PLAYER_ACCENT : c }}
+                    style={{ backgroundColor: isDefault ? HOVOD_DEFAULT_ACCENT : c }}
                     title={label}
                   />
                 );
@@ -204,7 +204,7 @@ function PlatformSettingsSection() {
               <input
                 type="color"
                 aria-label={t.settings.primaryColor}
-                value={isCustomAccent(primaryColor) ? primaryColor : HOVOD_PLAYER_ACCENT}
+                value={isCustomAccent(primaryColor) ? primaryColor : HOVOD_DEFAULT_ACCENT}
                 onChange={(e) => handleColorChange(e.target.value)}
                 className="w-7 h-7 rounded-lg cursor-pointer border-0 bg-transparent [&::-webkit-color-swatch]:rounded-md [&::-webkit-color-swatch-wrapper]:p-0"
               />

@@ -12,6 +12,7 @@ const NEEDED = {
   surface: '--hv-surface',
   surfaceRaised: '--hv-surface-raised',
   accent: '--hv-accent-default',
+  accentText: '--hv-accent-text-default',
   logoTile: '--hv-logo-tile',
   logoMark: '--hv-logo-mark',
 };
@@ -22,7 +23,7 @@ function themeBlock(css, theme) {
   return match[1];
 }
 
-/** `{ dark, light }`, each `{ background, surface, surfaceRaised, accent, logoTile, logoMark }` as #rrggbb. */
+/** `{ dark, light }`, each `{ background, surface, surfaceRaised, accent, accentText, logoTile, logoMark }` as #rrggbb. */
 export function readPalette(file = PALETTE_FILE) {
   const css = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const palette = {};

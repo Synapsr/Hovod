@@ -6,6 +6,7 @@ interface HovodThemeColors {
   surface: string;
   surfaceRaised: string;
   accent: string;
+  accentText: string;
   logoTile: string;
   logoMark: string;
 }

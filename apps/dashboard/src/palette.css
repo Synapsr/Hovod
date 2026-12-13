@@ -10,146 +10,147 @@
      - scripts/test-accent.mts checks the derived accents against it.
    To change the palette, edit the two blocks below and restart Vite. Keep
    literal colour values (#rrggbb) for --hv-background, --hv-surface,
-   --hv-surface-raised, --hv-accent-default, --hv-logo-tile and --hv-logo-mark:
-   the build reads them. The dark --hv-accent-default is also the player's
-   accent over footage, in both themes.
+   --hv-surface-raised, --hv-accent-default, --hv-accent-text-default,
+   --hv-logo-tile and --hv-logo-mark: the build reads them. The dark
+   --hv-accent-text-default is also the player's accent over footage, in both
+   themes (it must read on near-black menus and tracks).
 
-   Current palette: Lagoon. */
+   Current palette: Ultramarine (pigment blue on true greys). */
 
-/* Lagoon, dark: deep petroleum surfaces, turquoise playhead. */
+/* Ultramarine, dark: graphite with no tint, one ink-blue accent; lighter blue for text. */
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --hv-background: #071b20;
-  --hv-surface: #0f272c;
-  --hv-surface-raised: #18343a;
-  --hv-surface-hover: #204046;
-  --hv-surface-active: #2a4b51;
+  --hv-background: #0c0d0f;
+  --hv-surface: #141518;
+  --hv-surface-raised: #1c1d21;
+  --hv-surface-hover: #24262b;
+  --hv-surface-active: #2a2c31;
 
-  --hv-border: #284347;
-  --hv-border-strong: #618388;
-  --hv-border-hover: #4d6f74;
-  --hv-border-emphasis: #91b0b3;
+  --hv-border: #2c2e33;
+  --hv-border-strong: #6d7079;
+  --hv-border-hover: #4a4c53;
+  --hv-border-emphasis: #8f9096;
 
-  --hv-fg: #f1fbfa;
-  --hv-fg-secondary: #d3e5e5;
-  --hv-fg-muted: #b6ced0;
-  --hv-fg-subtle: #91b0b3;
-  --hv-fg-faint: #7495a8;
-  --hv-fg-disabled: #4a6a6f;
+  --hv-fg: #f4f4f2;
+  --hv-fg-secondary: #d6d6d8;
+  --hv-fg-muted: #b3b4b8;
+  --hv-fg-subtle: #8f9096;
+  --hv-fg-faint: #808188;
+  --hv-fg-disabled: #4b4d53;
 
-  --hv-accent-default: #45efda;
-  --hv-accent-hover-default: #70f9e3;
-  --hv-accent-foreground-default: #04292d;
-  --hv-accent-text-default: #45efda;
-  --hv-accent-subtle-mix: 13%;
+  --hv-accent-default: #2f5cff;
+  --hv-accent-hover-default: #4a71ff;
+  --hv-accent-foreground-default: #ffffff;
+  --hv-accent-text-default: #6ea2ff;
+  --hv-accent-subtle-mix: 18%;
 
-  --hv-success: #8ae9a1;
-  --hv-success-emphasis: #b5f2c4;
-  --hv-success-solid: #8ae9a1;
+  --hv-success: #6fdc95;
+  --hv-success-emphasis: #a3ebbb;
+  --hv-success-solid: #6fdc95;
   --hv-success-subtle: color-mix(in srgb, var(--hv-success) 12%, var(--hv-surface));
   --hv-success-border: color-mix(in srgb, var(--hv-success) 32%, var(--hv-surface));
   --hv-success-muted: color-mix(in srgb, var(--hv-success) 16%, var(--hv-background));
 
-  --hv-warning: #ffcb7c;
-  --hv-warning-strong: #ffe3b8;
-  --hv-warning-emphasis: #ffd89c;
-  --hv-warning-solid: #ffcb7c;
+  --hv-warning: #f3c062;
+  --hv-warning-strong: #fbe2b0;
+  --hv-warning-emphasis: #f7d08a;
+  --hv-warning-solid: #f3c062;
   --hv-warning-subtle: color-mix(in srgb, var(--hv-warning) 12%, var(--hv-surface));
   --hv-warning-border: color-mix(in srgb, var(--hv-warning) 32%, var(--hv-surface));
   --hv-warning-muted: color-mix(in srgb, var(--hv-warning) 16%, var(--hv-background));
 
-  --hv-danger: #ff9685;
-  --hv-danger-emphasis: #ffb8ad;
-  --hv-danger-solid: #ff9685;
-  --hv-danger-hover: #ffad9f;
+  --hv-danger: #ff8a7a;
+  --hv-danger-emphasis: #ffb0a5;
+  --hv-danger-solid: #ff8a7a;
+  --hv-danger-hover: #ffa092;
   --hv-danger-subtle: color-mix(in srgb, var(--hv-danger) 7%, var(--hv-surface));
   --hv-danger-border: color-mix(in srgb, var(--hv-danger) 32%, var(--hv-surface));
   --hv-danger-muted: color-mix(in srgb, var(--hv-danger) 16%, var(--hv-background));
   --hv-danger-foreground: #3a0b05;
 
-  --hv-info: #85c5ff;
-  --hv-info-emphasis: #b0daff;
-  --hv-info-solid: #85c5ff;
+  --hv-info: #7cc4ff;
+  --hv-info-emphasis: #aad8ff;
+  --hv-info-solid: #7cc4ff;
   --hv-info-subtle: color-mix(in srgb, var(--hv-info) 12%, var(--hv-surface));
   --hv-info-border: color-mix(in srgb, var(--hv-info) 32%, var(--hv-surface));
   --hv-info-muted: color-mix(in srgb, var(--hv-info) 16%, var(--hv-background));
 
-  --hv-logo-tile: #45efda;
-  --hv-logo-mark: #04292d;
+  --hv-logo-tile: #2f5cff;
+  --hv-logo-mark: #ffffff;
 
-  --hv-overlay: #02181b;
+  --hv-overlay: #050608;
   --hv-control-knob: var(--hv-fg);
 
-  --hv-shadow-sm: 0 1px 2px #02181b55;
-  --hv-shadow-lg: 0 20px 36px -14px #002d365c, 0 3px 0 #03181c;
+  --hv-shadow-sm: 0 1px 0 #ffffff07 inset, 0 1px 2px #0008;
+  --hv-shadow-lg: 0 28px 60px -18px #000a, 0 0 0 1px #ffffff12;
 }
 
-/* Lagoon, light: mint paper, deep teal action carrying white type. */
+/* Ultramarine, light: off-white paper, ultramarine action carrying white type. */
 [data-theme="light"] {
   color-scheme: light;
 
-  --hv-background: #f7fbfa;
-  --hv-surface: #eaf3f2;
+  --hv-background: #f6f6f3;
+  --hv-surface: #eeeeea;
   --hv-surface-raised: #ffffff;
-  --hv-surface-hover: #dfecea;
-  --hv-surface-active: #d2e3e1;
+  --hv-surface-hover: #e5e5e0;
+  --hv-surface-active: #dcdcd6;
 
-  --hv-border: #cedfde;
-  --hv-border-strong: #708c8c;
-  --hv-border-hover: #9fb7b6;
-  --hv-border-emphasis: #516e71;
+  --hv-border: #d9d9d3;
+  --hv-border-strong: #85857e;
+  --hv-border-hover: #b0b0a9;
+  --hv-border-emphasis: #626368;
 
-  --hv-fg: #072a31;
-  --hv-fg-secondary: #1f4349;
-  --hv-fg-muted: #385b60;
-  --hv-fg-subtle: #516e71;
-  --hv-fg-faint: #5f7b7e;
-  --hv-fg-disabled: #9bb1b2;
+  --hv-fg: #111214;
+  --hv-fg-secondary: #2c2d30;
+  --hv-fg-muted: #4a4b4f;
+  --hv-fg-subtle: #626368;
+  --hv-fg-faint: #67686d;
+  --hv-fg-disabled: #a6a7aa;
 
-  --hv-accent-default: #006e69;
-  --hv-accent-hover-default: #005e59;
-  --hv-accent-foreground-default: #f3fffb;
-  --hv-accent-text-default: #006661;
+  --hv-accent-default: #1f47f5;
+  --hv-accent-hover-default: #1838d0;
+  --hv-accent-foreground-default: #ffffff;
+  --hv-accent-text-default: #1a3fe0;
   --hv-accent-subtle-mix: 10%;
 
-  --hv-success: #136f40;
-  --hv-success-emphasis: #0b5630;
-  --hv-success-solid: #1a8a51;
+  --hv-success: #13774a;
+  --hv-success-emphasis: #0c5c38;
+  --hv-success-solid: #1a8a55;
   --hv-success-subtle: color-mix(in srgb, var(--hv-success) 8%, var(--hv-surface));
   --hv-success-border: color-mix(in srgb, var(--hv-success) 28%, var(--hv-surface));
   --hv-success-muted: color-mix(in srgb, var(--hv-success) 14%, var(--hv-surface-raised));
 
-  --hv-warning: #8d5300;
-  --hv-warning-strong: #5c3600;
-  --hv-warning-emphasis: #704200;
+  --hv-warning: #8a5900;
+  --hv-warning-strong: #5c3b00;
+  --hv-warning-emphasis: #6e4700;
   --hv-warning-solid: #c27a0e;
   --hv-warning-subtle: color-mix(in srgb, var(--hv-warning) 8%, var(--hv-surface));
   --hv-warning-border: color-mix(in srgb, var(--hv-warning) 28%, var(--hv-surface));
   --hv-warning-muted: color-mix(in srgb, var(--hv-warning) 14%, var(--hv-surface-raised));
 
-  --hv-danger: #ae3024;
-  --hv-danger-emphasis: #8c251b;
-  --hv-danger-solid: #ae3024;
-  --hv-danger-hover: #93271d;
+  --hv-danger: #b52e23;
+  --hv-danger-emphasis: #92241b;
+  --hv-danger-solid: #b52e23;
+  --hv-danger-hover: #9a271e;
   --hv-danger-subtle: color-mix(in srgb, var(--hv-danger) 7%, var(--hv-surface));
   --hv-danger-border: color-mix(in srgb, var(--hv-danger) 28%, var(--hv-surface));
   --hv-danger-muted: color-mix(in srgb, var(--hv-danger) 14%, var(--hv-surface-raised));
   --hv-danger-foreground: #ffffff;
 
-  --hv-info: #1a5da4;
-  --hv-info-emphasis: #144a84;
-  --hv-info-solid: #2370c2;
+  --hv-info: #0a5fab;
+  --hv-info-emphasis: #084c89;
+  --hv-info-solid: #1670c4;
   --hv-info-subtle: color-mix(in srgb, var(--hv-info) 8%, var(--hv-surface));
   --hv-info-border: color-mix(in srgb, var(--hv-info) 28%, var(--hv-surface));
   --hv-info-muted: color-mix(in srgb, var(--hv-info) 14%, var(--hv-surface-raised));
 
-  --hv-logo-tile: #05272e;
-  --hv-logo-mark: #45efda;
+  --hv-logo-tile: #1f47f5;
+  --hv-logo-mark: #ffffff;
 
-  --hv-overlay: #072a31;
+  --hv-overlay: #111214;
   --hv-control-knob: var(--hv-surface-raised);
 
-  --hv-shadow-sm: 0 1px 2px #072a3110;
-  --hv-shadow-lg: 0 16px 42px -10px #072a3126;
+  --hv-shadow-sm: 0 1px 2px #11121412, 0 0 0 1px #11121406;
+  --hv-shadow-lg: 0 30px 60px -20px #0a1a6e80, 0 0 0 1px #ffffff1f;
 }

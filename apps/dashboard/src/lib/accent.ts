@@ -15,8 +15,15 @@ export type ThemeName = 'dark' | 'light';
 /** The stored default: an organization that never picked a colour. */
 export const DEFAULT_ORG_ACCENT = '#4f46e5';
 
-/** Hovod's own accent where it is drawn over footage (playhead, chapter marks). */
-export const HOVOD_PLAYER_ACCENT = __HOVOD_PALETTE__.dark.accent;
+/** Hovod's own brand accent (default swatch in Settings, fills carrying white text). */
+export const HOVOD_DEFAULT_ACCENT = __HOVOD_PALETTE__.dark.accent;
+
+/**
+ * Hovod's own accent where it is drawn over footage (playhead, chapter marks,
+ * active menu items): the palette's dark accent-text colour, which stays
+ * readable on the player's near-black menus and tracks.
+ */
+export const HOVOD_PLAYER_ACCENT = __HOVOD_PALETTE__.dark.accentText;
 
 /** Minimum contrast for accent text and for text on an accent fill. */
 export const MIN_TEXT_CONTRAST = 4.5;
