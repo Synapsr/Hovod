@@ -50,6 +50,17 @@ cp .env.example .env
 | `S3_PUBLIC_BASE_URL` | — | Public base URL for playback manifests (e.g., `http://localhost:9000/hovod-vod`) |
 | `S3_PUBLIC_ACL` | `true` | Worker sets `ACL: public-read` on every playback object. Set to `false` for Cloudflare R2 or S3 buckets with ACLs disabled (Object Ownership = bucket owner enforced) — then grant public read on the `playback/` prefix at the bucket level (bucket policy, R2 public bucket / custom domain) |
 
+#### Upload cleanup
+
+Hovod writes under three prefixes of the bucket: `sources/{assetId}/` (uploaded sources, and multipart uploads in progress), `uploads/{assetId}/` (presigned uploads waiting for `upload-complete`) and `playback/{assetId}/` (HLS output). The bucket can be shared with other applications or another Hovod installation.
+
+Every hour the worker removes what abandoned uploads left behind, in self-host and cloud mode alike. It only considers keys of the exact shape it writes, `uploads/{assetId}/{attempt}.mp4` and `sources/{assetId}/input.{attempt}.mp4`, whose asset is a row of this installation's database, and never anything younger than one hour:
+
+- a staging object under `uploads/` is deleted once its asset has a source or a newer upload replaced it, or 6 hours after it was written while the asset still waits for it;
+- an unfinished multipart upload under `sources/` is aborted on the same conditions, after 7 days for the one the asset still waits for.
+
+Any other object or multipart upload in the bucket is never touched. Uploaded sources and playback files are only deleted with their asset (`DELETE /v1/assets/:id`).
+
 ### Worker
 
 | Variable | Default | Description |

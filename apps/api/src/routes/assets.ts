@@ -3,12 +3,12 @@ import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
-import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObjectCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
+import { and, desc, eq, inArray, isNull, like, lt, or, sql } from 'drizzle-orm';
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObjectCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, type SourceCommit } from '@hovod/db';
+import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, sourceKeyAsset, stagingKeyAsset, type SourceCommit } from '@hovod/db';
 import { db } from '../db.js';
 import { env, isCloud } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
@@ -95,6 +95,45 @@ async function deleteStoredObjects(keys: (string | null | undefined)[]): Promise
     await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key })).catch(() => {});
   }
 }
+
+/** Abort every unfinished multipart upload at exactly `key` (best effort: the worker's sweep reclaims the rest). */
+async function abortMultipartUploadsAt(key: string): Promise<void> {
+  try {
+    // An exact-key prefix (the only kind MinIO honours)
+    const page = await s3Client.send(new ListMultipartUploadsCommand({ Bucket: env.S3_BUCKET, Prefix: key }));
+    for (const upload of page.Uploads ?? []) {
+      if (upload.Key !== key || !upload.UploadId) continue;
+      await s3Client.send(new AbortMultipartUploadCommand({ Bucket: env.S3_BUCKET, Key: key, UploadId: upload.UploadId })).catch(() => {});
+    }
+  } catch { /* left to the sweep */ }
+}
+
+/**
+ * Drop what an upload attempt the asset no longer records left behind: its
+ * staging object, or its unfinished multipart upload (never a stored source:
+ * only uploads in progress are aborted under `sources/`). Best effort.
+ */
+async function discardUploadAttempt(assetId: string, key: string | null): Promise<void> {
+  if (stagingKeyAsset(key) === assetId) await deleteStoredObjects([key]);
+  else if (key && sourceKeyAsset(key) === assetId) await abortMultipartUploadsAt(key);
+}
+
+/**
+ * Record `next` as the asset's upload attempt, only while the asset is still
+ * `created` and still records `previous` (compare-and-set: of two attempts
+ * started together, one wins and the other knows it lost).
+ */
+async function recordUploadAttempt(assetId: string, previous: string | null, next: string): Promise<boolean> {
+  const [updated] = await db.update(assets).set({ sourceKey: next })
+    .where(and(
+      eq(assets.id, assetId),
+      eq(assets.status, ASSET_STATUS.CREATED),
+      previous === null ? isNull(assets.sourceKey) : eq(assets.sourceKey, previous),
+    ));
+  return updated.affectedRows > 0;
+}
+
+const CONCURRENT_UPLOAD = 'Another upload of this asset started at the same time — retry';
 
 /**
  * Commit an uploaded source: the asset must still be `created`, its measured
@@ -243,23 +282,38 @@ export async function assetRoutes(app: FastifyInstance) {
     };
   });
 
-  /* Get upload URL — a staging object, promoted by upload-complete */
+  /*
+   * Get upload URL — a staging object, promoted by upload-complete. One staging
+   * object per asset: every URL of the asset writes the same key, so what waits
+   * unconfirmed is at most one object. A multipart upload in progress is
+   * replaced (aborted).
+   */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/upload-url', async (request) => {
-    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    let asset = await findAssetOrFail(request.params.id, request.orgId);
     assertWaitingForSource(asset);
     await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId));
-    const stagingKey = getUploadStagingKey(asset.id, nanoid(12));
+
+    let stagingKey = stagingKeyAsset(asset.sourceKey) === asset.id ? asset.sourceKey! : null;
+    if (!stagingKey) {
+      const fresh = getUploadStagingKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
+      if (await recordUploadAttempt(asset.id, asset.sourceKey, fresh)) {
+        await discardUploadAttempt(asset.id, asset.sourceKey);
+        stagingKey = fresh;
+      } else {
+        // Lost to a concurrent attempt: reuse its staging object if it opened one.
+        asset = await findAssetOrFail(request.params.id, request.orgId);
+        assertWaitingForSource(asset);
+        if (stagingKeyAsset(asset.sourceKey) !== asset.id) throw new AppError(409, CONCURRENT_UPLOAD);
+        stagingKey = asset.sourceKey!;
+      }
+    }
 
     const command = new PutObjectCommand({
       Bucket: env.S3_BUCKET,
       Key: stagingKey,
       ContentType: 'video/mp4',
     });
-
     const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: UPLOAD_URL_TTL_SEC });
-    const [updated] = await db.update(assets).set({ sourceKey: stagingKey })
-      .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
-    if (updated.affectedRows === 0) throw new AppError(409, 'Asset already has a source');
 
     return { data: { uploadUrl, sourceKey: stagingKey, method: 'PUT' } };
   });
@@ -274,11 +328,11 @@ export async function assetRoutes(app: FastifyInstance) {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     assertWaitingForSource(asset);
     const stagingKey = asset.sourceKey;
-    if (!stagingKey) {
+    if (!stagingKey || stagingKeyAsset(stagingKey) !== asset.id) {
       return reply.code(400).send({ error: 'No upload URL was generated for this asset' });
     }
 
-    const sourceKey = getSourceKey(asset.id, nanoid(12));
+    const sourceKey = getSourceKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
     try {
       await s3Client.send(new CopyObjectCommand({
         Bucket: env.S3_BUCKET,
@@ -326,12 +380,14 @@ export async function assetRoutes(app: FastifyInstance) {
 
   /* Start a multipart upload */
   // Every multipart upload writes its own key: once completed, no part URL can
-  // touch that object any more, so it is the immutable source.
+  // touch that object any more, so it is the immutable source. One upload
+  // attempt per asset: a new one replaces (aborts) the multipart upload or
+  // drops the staging object the asset recorded before.
   app.post<{ Params: { id: string } }>('/v1/assets/:id/multipart/create', async (request) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     assertWaitingForSource(asset);
     await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId));
-    const sourceKey = getSourceKey(asset.id, nanoid(12));
+    const sourceKey = getSourceKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
 
     const created = await s3Client.send(new CreateMultipartUploadCommand({
       Bucket: env.S3_BUCKET,
@@ -340,12 +396,12 @@ export async function assetRoutes(app: FastifyInstance) {
     }));
     if (!created.UploadId) throw new AppError(502, 'Storage did not return an upload id');
 
-    const [updated] = await db.update(assets).set({ sourceKey })
-      .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
-    if (updated.affectedRows === 0) {
+    if (!(await recordUploadAttempt(asset.id, asset.sourceKey, sourceKey))) {
       await s3Client.send(new AbortMultipartUploadCommand({ Bucket: env.S3_BUCKET, Key: sourceKey, UploadId: created.UploadId })).catch(() => {});
-      throw new AppError(409, 'Asset already has a source');
+      assertWaitingForSource(await findAssetOrFail(request.params.id, request.orgId));
+      throw new AppError(409, CONCURRENT_UPLOAD);
     }
+    await discardUploadAttempt(asset.id, asset.sourceKey);
 
     return { data: { uploadId: created.UploadId, partSize: MULTIPART_PART_SIZE, key: sourceKey } };
   });
@@ -436,7 +492,7 @@ export async function assetRoutes(app: FastifyInstance) {
       // `source_key` with the `uploaded` status is the only one the worker
       // reads, so an attempt that loses (or whose session dies before it moves
       // its file) can never overwrite or stand in for the committed source.
-      const attemptId = nanoid(12);
+      const attemptId = nanoid(ID_LENGTH.UPLOAD_ATTEMPT);
       const sourceKey = getSourceKey(asset.id, attemptId);
       const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       await mkdir(uploadDir, { recursive: true });
@@ -618,6 +674,12 @@ export async function assetRoutes(app: FastifyInstance) {
   /* Delete asset (hard delete: DB + S3) */
   app.delete<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
+
+    // An unfinished multipart upload holds parts that no listing shows, and the
+    // sweep only knows assets that still exist: abort it now.
+    if (asset.status === ASSET_STATUS.CREATED && sourceKeyAsset(asset.sourceKey) === asset.id) {
+      await abortMultipartUploadsAt(asset.sourceKey!);
+    }
 
     // Delete all S3 objects under sources/{id}/, playback/{id}/ and uploads/{id}/
     const prefixes = [

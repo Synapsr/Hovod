@@ -24,7 +24,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
-import { HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { AbortMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Redis } from 'ioredis';
 
 if (!process.env.HOVOD_TEST_STACK) {
@@ -150,6 +150,34 @@ async function listKeys(prefix) {
 }
 async function objectExists(key) {
   try { await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key })); return true; } catch { return false; }
+}
+/** Unfinished multipart uploads at exactly `key`. */
+async function uploadsAt(key) {
+  return ((await s3.send(new ListMultipartUploadsCommand({ Bucket: S3_BUCKET, Prefix: key }))).Uploads ?? []).filter((u) => u.Key === key);
+}
+/** Objects and multipart uploads that belong to no Hovod asset (another application sharing the bucket). */
+async function plantForeign(objects, uploads) {
+  for (const key of objects) await s3.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: 'foreign' }));
+  for (const key of uploads) await s3.send(new CreateMultipartUploadCommand({ Bucket: S3_BUCKET, Key: key }));
+}
+async function assertForeignKept(objects, uploads) {
+  for (const key of objects) assert.ok(await objectExists(key), `${key} kept`);
+  for (const key of uploads) assert.equal((await uploadsAt(key)).length, 1, `${key} kept`);
+}
+async function removeForeign(objects, uploads) {
+  for (const key of objects) await s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key })).catch(() => {});
+  for (const key of uploads) {
+    for (const u of await uploadsAt(key).catch(() => [])) {
+      await s3.send(new AbortMultipartUploadCommand({ Bucket: S3_BUCKET, Key: key, UploadId: u.UploadId })).catch(() => {});
+    }
+  }
+}
+/** The worker's maintenance sweep, run against one test database. */
+async function sweepWith(dbName, now) {
+  const { sweepAbandonedUploads } = await import('../../worker/dist/maintenance.js');
+  const { createDb } = await import('@hovod/db');
+  const handle = createDb(dbUrl(dbName));
+  try { return await sweepAbandonedUploads(handle.db, s3, S3_BUCKET, now); } finally { await handle.pool.end(); }
 }
 
 /** Start an upload, send `bytes`, then drop the connection after `delayMs`. */
@@ -411,6 +439,30 @@ await resetDb('hovod_it_selfhost');
     r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/complete`, { uploadId: legacyUploadId, parts: [{ PartNumber: 1, ETag: legacyPart.headers.get('etag') }] }, freshToken);
     assert.equal(r.status, 200, JSON.stringify(r.json));
     ok('legacy `pro` plan value, 50 GiB stored, minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
+
+    // The worker's maintenance sweep runs in self-host too, where the bucket is
+    // often shared: only this installation's abandoned uploads may go.
+    const shForeignObjects = ['uploads/other-app/report.pdf', 'uploads/ZyXwVuTsRqPo/NmLkJiHgFeDc.mp4'];
+    const shForeignUploads = ['sources/other-app/backup.tar', 'sources/ZyXwVuTsRqPo/input.NmLkJiHgFeDc.mp4'];
+    try {
+      await plantForeign(shForeignObjects, shForeignUploads);
+      r = await api(port, 'POST', '/v1/assets', { title: 'Abandoned' }, freshToken);
+      const shAbandoned = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${shAbandoned}/upload-url`, {}, freshToken);
+      const shAbandonedKey = r.json.data.sourceKey;
+      assert.equal((await fetch(r.json.data.uploadUrl, { method: 'PUT', body: new Uint8Array(1024), headers: { 'content-type': 'video/mp4' } })).status, 200);
+      r = await api(port, 'POST', '/v1/assets', { title: 'Abandoned multipart' }, freshToken);
+      const shAbandonedMp = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${shAbandonedMp}/multipart/create`, {}, freshToken);
+      const shAbandonedMpKey = r.json.data.key;
+      await sweepWith('hovod_it_selfhost', new Date(Date.now() + 8 * 86_400_000));
+      assert.equal(await objectExists(shAbandonedKey), false);
+      assert.equal((await uploadsAt(shAbandonedMpKey)).length, 0);
+      await assertForeignKept(shForeignObjects, shForeignUploads);
+      ok('self-host maintenance sweep: this installation\'s abandoned uploads go, foreign objects and multipart uploads in the same bucket stay');
+    } finally {
+      await removeForeign(shForeignObjects, shForeignUploads);
+    }
 
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');
@@ -862,23 +914,70 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     ok('an upload that does not fit → 402 storage_limit, the staging object and its copy deleted');
     await c.query("DELETE FROM assets WHERE id = 'itfill'");
 
-    // Abandoned uploads: the worker's maintenance sweep removes them once past their TTL, never before.
-    const { sweepAbandonedUploads } = await import('../../worker/dist/maintenance.js');
-    r = await api(port, 'POST', '/v1/assets', { title: 'abandoned' }, tokenA);
-    const ab = r.json.data.id;
-    r = await api(port, 'POST', `/v1/assets/${ab}/upload-url`, {}, tokenA);
-    const abKey = r.json.data.sourceKey;
-    assert.equal((await putBytes(r.json.data.uploadUrl, 5_000)).status, 200);
-    r = await api(port, 'POST', `/v1/assets/${ab}/multipart/create`, {}, tokenA);
-    const pendingUploads = async () => ((await s3.send(new ListMultipartUploadsCommand({ Bucket: S3_BUCKET }))).Uploads ?? [])
-      .filter((u) => u.Key?.startsWith(`sources/${ab}/`)).length;
-    assert.equal(await pendingUploads(), 1);
-    await sweepAbandonedUploads(s3, S3_BUCKET, new Date());
-    assert.equal(await objectSize(abKey), 5_000); assert.equal(await pendingUploads(), 1);
-    const swept = await sweepAbandonedUploads(s3, S3_BUCKET, new Date(Date.now() + 8 * 86_400_000));
-    assert.equal(await objectSize(abKey), null); assert.equal(await pendingUploads(), 0);
-    assert.ok(swept.stagingObjects >= 1 && swept.multipartUploads >= 1, JSON.stringify(swept));
-    ok('the maintenance sweep deletes abandoned staging objects and aborts unfinished multipart uploads, never fresh ones');
+    // One upload attempt per asset: every URL writes the same staging object, and a
+    // new attempt replaces the previous one (its staging object or multipart upload goes).
+    const openUploads = async (key) => (await uploadsAt(key)).length;
+    r = await api(port, 'POST', '/v1/assets', { title: 'attempts' }, tokenA);
+    const att = r.json.data.id;
+    const urls = [];
+    for (let i = 0; i < 4; i++) {
+      r = await api(port, 'POST', `/v1/assets/${att}/upload-url`, {}, tokenA);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      urls.push(r.json.data);
+    }
+    assert.equal(new Set(urls.map((u) => u.sourceKey)).size, 1);
+    for (const u of urls) assert.equal((await putBytes(u.uploadUrl, 1_000_000)).status, 200);
+    assert.equal(await objectCount(`uploads/${att}/`), 1);
+    ok('four upload URLs of one asset write one staging object (1 MB held, not 4)');
+    r = await api(port, 'POST', `/v1/assets/${att}/multipart/create`, {}, tokenA);
+    const firstMp = r.json.data.key;
+    assert.equal(await objectCount(`uploads/${att}/`), 0, 'the staging object of the replaced attempt is deleted');
+    r = await api(port, 'POST', `/v1/assets/${att}/multipart/create`, {}, tokenA);
+    const secondMp = r.json.data;
+    assert.equal(await openUploads(firstMp), 0, 'the replaced multipart upload is aborted');
+    assert.equal(await openUploads(secondMp.key), 1);
+    assert.equal((await assetRow(att)).source_key, secondMp.key);
+    r = await api(port, 'POST', `/v1/assets/${att}/upload-url`, {}, tokenA);
+    assert.equal(await openUploads(secondMp.key), 0);
+    assert.equal((await assetRow(att)).source_key, r.json.data.sourceKey);
+    ok('a new upload attempt replaces the previous one: staging object deleted, multipart upload aborted, the asset records the new one');
+
+    // The worker's maintenance sweep: only this installation's abandoned uploads,
+    // never anything else in the bucket, never before their TTL.
+    const foreignObjects = ['uploads/other-app/report.pdf', 'uploads/AbCdEfGhIjKl/MnOpQrStUvWx.mp4', `uploads/${att}/notes.txt`];
+    const foreignUploads = ['sources/other-app/backup.tar', 'sources/AbCdEfGhIjKl/input.MnOpQrStUvWx.mp4', `sources/${att}/input.mp4.tmp`];
+    try {
+      await plantForeign(foreignObjects, foreignUploads);
+      r = await api(port, 'POST', '/v1/assets', { title: 'abandoned' }, tokenA);
+      const ab = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${ab}/upload-url`, {}, tokenA);
+      const abKey = r.json.data.sourceKey;
+      assert.equal((await putBytes(r.json.data.uploadUrl, 5_000)).status, 200);
+      r = await api(port, 'POST', '/v1/assets', { title: 'abandoned multipart' }, tokenA);
+      const abm = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${abm}/multipart/create`, {}, tokenA);
+      const abmKey = r.json.data.key;
+      // `pre` is ready and its URL was replayed after confirmation (above): that staging object is not needed.
+      const replayed = await listKeys(`uploads/${pre}/`);
+      assert.equal(replayed.length, 1);
+      const at = (ms) => new Date(Date.now() + ms);
+
+      await sweepWith('hovod_it_cloud', at(0));
+      assert.ok(await objectExists(replayed[0]), 'nothing younger than an upload URL is touched');
+      await sweepWith('hovod_it_cloud', at(2 * 3_600_000));
+      assert.equal(await objectExists(replayed[0]), false, 'the replayed staging object of a ready asset goes after an hour');
+      assert.equal(await objectSize(abKey), 5_000); assert.equal(await openUploads(abmKey), 1);
+      await assertForeignKept(foreignObjects, foreignUploads);
+      await sweepWith('hovod_it_cloud', at(7 * 3_600_000));
+      assert.equal(await objectSize(abKey), null); assert.equal(await openUploads(abmKey), 1);
+      const swept = await sweepWith('hovod_it_cloud', at(8 * 86_400_000));
+      assert.equal(await openUploads(abmKey), 0);
+      assert.ok(swept.multipartUploads >= 1, JSON.stringify(swept));
+      await assertForeignKept(foreignObjects, foreignUploads);
+      ok('the maintenance sweep removes this installation\'s abandoned uploads (unneeded after 1 h, the awaited one after its TTL) and never a foreign object or multipart upload');
+    } finally {
+      await removeForeign(foreignObjects, foreignUploads);
+    }
 
     // members limit (business: 10) — fill with pending invitations
     for (let i = 0; i < 9; i++) {

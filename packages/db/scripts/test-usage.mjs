@@ -14,6 +14,7 @@ const {
   usageMonthKey, usageResetDate, storageLimitBytes, quotaReached, quotaWouldExceed, quotaMessage, PLAN_LIMITS, GRACE_DAYS,
   TRIAL, TRIAL_DAYS_DEFAULT, isTrialing, limitsForSubscription, trialQuotaMessage, minutesQuotaRefusal,
   subscriptionMode, modeAllowsWrites, storageLimitMessage, isDeadlock, withDeadlockRetry, DEADLOCK_ATTEMPTS,
+  stagingKeyAsset, sourceKeyAsset,
 } = await import(path.join(PKG_ROOT, 'dist', 'index.js'));
 
 test('month key is UTC YYYY-MM', () => {
@@ -144,4 +145,29 @@ test('a deadlocked transaction is retried a bounded number of times, nothing els
   calls = 0;
   await assert.rejects(withDeadlockRetry(async () => { calls += 1; throw new Error('quota'); }), /quota/);
   assert.equal(calls, 1);
+});
+
+test('upload keys: only the exact shapes Hovod writes name an asset', () => {
+  assert.equal(stagingKeyAsset('uploads/a1b2c3d4e5f6/Zx9_-Yw8Vu7T.mp4'), 'a1b2c3d4e5f6');
+  assert.equal(sourceKeyAsset('sources/a1b2c3d4e5f6/input.Zx9_-Yw8Vu7T.mp4'), 'a1b2c3d4e5f6');
+  assert.equal(sourceKeyAsset('sources/a1b2c3d4e5f6/input.mp4'), 'a1b2c3d4e5f6', 'uploads made before attempts existed');
+  for (const foreign of [
+    'uploads/other-app/report.pdf',
+    'uploads/a1b2c3d4e5f6/notes.txt',
+    'uploads/a1b2c3d4e5f6/Zx9_-Yw8Vu7T.mp4.bak',
+    'uploads/a1b2c3d4e5f/Zx9_-Yw8Vu7T.mp4',
+    'uploads/a1b2c3d4e5f6/sub/Zx9_-Yw8Vu7T.mp4',
+    'backup/uploads/a1b2c3d4e5f6/Zx9_-Yw8Vu7T.mp4',
+    '',
+    null,
+  ]) assert.equal(stagingKeyAsset(foreign), null, String(foreign));
+  for (const foreign of [
+    'sources/other-app/backup.tar',
+    'sources/a1b2c3d4e5f6/input.mp4.tmp',
+    'sources/a1b2c3d4e5f6/other.mp4',
+    'sources/a1b2c3d4e5f6/input.short.mp4',
+    'sources/a1b2c3d4e5f6/input.Zx9_-Yw8Vu7T.mov',
+    'uploads/a1b2c3d4e5f6/Zx9_-Yw8Vu7T.mp4',
+    undefined,
+  ]) assert.equal(sourceKeyAsset(foreign), null, String(foreign));
 });

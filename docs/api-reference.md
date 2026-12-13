@@ -437,7 +437,7 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete**: the row (renditions, jobs and playback sessions cascade) and every S3 object under `sources/{id}/` and `playback/{id}/`. Irreversible; there is no `deleted` state and no trash.
+**Hard delete**: the row (renditions, jobs and playback sessions cascade), every S3 object under `sources/{id}/`, `playback/{id}/` and `uploads/{id}/`, and an unfinished multipart upload of the asset. Irreversible; there is no `deleted` state and no trash.
 
 ```json
 { "data": { "id": "a1b2c3d4e5f6", "deleted": true } }
@@ -457,7 +457,7 @@ PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
 POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
 ```
 
-The URL is valid for 1 hour and writes to a staging object (`sourceKey`, under `uploads/`). `upload-complete` copies it to a new key that no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
+The URL is valid for 1 hour and writes to a staging object (`sourceKey`, under `uploads/{id}/`). An asset has one staging object: calling `upload-url` again returns a fresh URL for the same object. `upload-complete` copies it to a new key that no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
 
 Uploading is only possible while the asset is `created`: `upload-url` and `upload-complete` answer `409` once it has a source (a repeated confirmation changes nothing). In cloud mode, a source that does not fit in the plan's storage answers `402` `storage_limit` and is deleted.
 
@@ -471,7 +471,7 @@ POST /v1/assets/:id/multipart/complete      { uploadId, parts: [{ PartNumber, ET
 POST /v1/assets/:id/multipart/abort         { uploadId }                     → { id, aborted: true }
 ```
 
-`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own key. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker.
+`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own key (`key`, under `sources/{id}/`). An asset has one upload in progress: a new `create` (or an `upload-url`) aborts the previous multipart upload, whose part URLs and completion then fail, and a new `create` deletes a staging object left by `upload-url`. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker (see [Upload cleanup](configuration.md#upload-cleanup)).
 
 The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 parts in parallel, retries each part up to 3 times with a fresh presigned URL, and resumes from the parts it recorded in `sessionStorage`.
 

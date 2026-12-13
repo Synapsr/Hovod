@@ -124,6 +124,8 @@ export type AnalyticsPeriod = (typeof ANALYTICS_PERIODS)[number];
 /** ID lengths for nanoid generation */
 export const ID_LENGTH = {
   ASSET: 12,
+  /** One upload attempt of an asset (`uploads/{asset}/{attempt}.mp4`, `sources/{asset}/input.{attempt}.mp4`). */
+  UPLOAD_ATTEMPT: 12,
   PLAYBACK: 16,
   JOB: 12,
   AI_JOB: 12,

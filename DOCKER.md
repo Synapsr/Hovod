@@ -346,6 +346,8 @@ docker compose up -d mysql redis minio minio-init
 | `S3_SECRET_ACCESS_KEY` | S3 secret key |
 | `S3_PUBLIC_BASE_URL` | Public URL of the bucket (HLS playback, posters) — not needed by the `worker` role |
 
+Hovod writes under `sources/`, `uploads/` and `playback/` in the bucket, which can be shared. Every hour the worker deletes abandoned presigned uploads (`uploads/{assetId}/…`) and aborts abandoned multipart uploads (`sources/{assetId}/…`), but only keys of the exact shape Hovod writes whose asset belongs to this installation's database; nothing else in the bucket is touched. See [Upload cleanup](docs/configuration.md#upload-cleanup).
+
 ### Required for external services / split roles
 
 | Variable | Description |

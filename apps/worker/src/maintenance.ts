@@ -3,19 +3,30 @@
  *
  * - expired `usage_reservations` rows (deleted by primary key in batches, so an
  *   admission never has to range-delete under its org lock);
- * - presigned single-PUT uploads left in the staging prefix (`uploads/`) after
- *   their URL expired without being confirmed — never counted against storage,
- *   so they must not stay;
- * - multipart uploads started under `sources/` and never completed or aborted.
+ * - upload objects of this installation's assets that nothing needs any more:
+ *   presigned staging objects (`uploads/{asset}/{attempt}.mp4`) and unfinished
+ *   multipart uploads (`sources/{asset}/input.{attempt}.mp4`).
+ *
+ * The bucket may be shared (with another application, or another Hovod
+ * installation), so the upload sweep only ever deletes a key that has exactly
+ * one of those shapes (see `@hovod/db` upload-keys) and whose asset is a row of
+ * this database; everything else it lists is left alone. Asset ids are random,
+ * so another installation's uploads never name one of ours. A staging object or
+ * multipart upload is no longer needed once its asset has a source, or once a
+ * newer upload attempt replaced it; the attempt the asset still waits for is
+ * kept until its TTL. Nothing younger than an upload URL's validity is touched.
  *
  * Every step is idempotent: several worker replicas may run it at once.
  */
 import { AbortMultipartUploadCommand, DeleteObjectsCommand, ListMultipartUploadsCommand, ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3';
-import { S3_PATHS, sweepExpiredUsageReservations, type HovodDb } from '@hovod/db';
+import { inArray } from 'drizzle-orm';
+import { assets, ASSET_STATUS, S3_PATHS, sourceKeyAsset, stagingKeyAsset, sweepExpiredUsageReservations, type HovodDb } from '@hovod/db';
 
-/** A staging object older than this is abandoned (the upload URL is valid for 1 h; confirm within 6 h). */
+/** Validity of the presigned URLs the API signs: no younger object is ever touched. */
+export const UPLOAD_URL_TTL_MS = 3_600_000;
+/** The staging object an asset still waits for is abandoned after this (URL valid 1 h; confirm within 6 h). */
 export const STAGING_UPLOAD_TTL_MS = 6 * 3_600_000;
-/** An unfinished multipart upload older than this is abandoned (parts can be resumed until then). */
+/** The multipart upload an asset still waits for is abandoned after this (parts can be resumed until then). */
 export const MULTIPART_UPLOAD_TTL_MS = 7 * 86_400_000;
 const MAINTENANCE_EVERY_MS = 3_600_000;
 const FIRST_RUN_AFTER_MS = 60_000;
@@ -25,35 +36,67 @@ export interface UploadSweep {
   multipartUploads: number;
 }
 
-/** Delete abandoned staging objects and abort abandoned multipart uploads. */
-export async function sweepAbandonedUploads(s3: S3Client, bucket: string, now: Date = new Date()): Promise<UploadSweep> {
+type AssetUploadState = { status: string; sourceKey: string | null };
+
+/** Status and recorded upload key of those of `ids` that are assets of this database. */
+async function assetsOf(db: HovodDb, ids: string[]): Promise<Map<string, AssetUploadState>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await db.select({ id: assets.id, status: assets.status, sourceKey: assets.sourceKey })
+    .from(assets)
+    .where(inArray(assets.id, unique));
+  return new Map(rows.map((r) => [r.id, { status: r.status, sourceKey: r.sourceKey }]));
+}
+
+/**
+ * Whether an upload object of an asset of this database may go: never before
+ * {@link UPLOAD_URL_TTL_MS}; right after when its asset has a source or records
+ * another upload attempt; after `ttlMs` when it is the attempt the asset waits for.
+ */
+function abandoned(asset: AssetUploadState, key: string, ageMs: number, ttlMs: number): boolean {
+  if (ageMs < UPLOAD_URL_TTL_MS) return false;
+  const current = asset.status === ASSET_STATUS.CREATED && asset.sourceKey === key;
+  return !current || ageMs >= ttlMs;
+}
+
+/** Delete abandoned staging objects and abort abandoned multipart uploads of this database's assets. */
+export async function sweepAbandonedUploads(db: HovodDb, s3: S3Client, bucket: string, now: Date = new Date()): Promise<UploadSweep> {
   const result: UploadSweep = { stagingObjects: 0, multipartUploads: 0 };
 
-  const stagingCutoff = now.getTime() - STAGING_UPLOAD_TTL_MS;
   let continuationToken: string | undefined;
   do {
     const page = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: `${S3_PATHS.UPLOADS_PREFIX}/`, ContinuationToken: continuationToken }));
-    const stale = (page.Contents ?? [])
-      .filter((o) => o.Key && o.LastModified && o.LastModified.getTime() < stagingCutoff)
-      .map((o) => ({ Key: o.Key! }));
+    const candidates = (page.Contents ?? []).flatMap((o) => {
+      const assetId = stagingKeyAsset(o.Key);
+      return assetId && o.LastModified ? [{ key: o.Key!, assetId, ageMs: now.getTime() - o.LastModified.getTime() }] : [];
+    });
+    const owners = await assetsOf(db, candidates.map((c) => c.assetId));
+    const stale = candidates.filter((c) => {
+      const asset = owners.get(c.assetId);
+      return !!asset && abandoned(asset, c.key, c.ageMs, STAGING_UPLOAD_TTL_MS);
+    });
     if (stale.length > 0) {
-      await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: stale, Quiet: true } }));
-      result.stagingObjects += stale.length;
+      const deleted = await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: stale.map((c) => ({ Key: c.key })), Quiet: true } }));
+      result.stagingObjects += stale.length - (deleted.Errors?.length ?? 0);
     }
     continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
   } while (continuationToken);
 
   // Listed without a prefix and filtered here: MinIO only honours a prefix that
   // is a complete object key.
-  const multipartCutoff = now.getTime() - MULTIPART_UPLOAD_TTL_MS;
   let keyMarker: string | undefined;
   let uploadIdMarker: string | undefined;
   for (;;) {
     const page = await s3.send(new ListMultipartUploadsCommand({ Bucket: bucket, KeyMarker: keyMarker, UploadIdMarker: uploadIdMarker }));
-    for (const upload of page.Uploads ?? []) {
-      if (!upload.Key?.startsWith(`${S3_PATHS.SOURCES_PREFIX}/`) || !upload.UploadId) continue;
-      if (!upload.Initiated || upload.Initiated.getTime() >= multipartCutoff) continue;
-      await s3.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: upload.Key, UploadId: upload.UploadId }))
+    const candidates = (page.Uploads ?? []).flatMap((u) => {
+      const assetId = sourceKeyAsset(u.Key);
+      return assetId && u.UploadId && u.Initiated ? [{ key: u.Key!, uploadId: u.UploadId, assetId, ageMs: now.getTime() - u.Initiated.getTime() }] : [];
+    });
+    const owners = await assetsOf(db, candidates.map((c) => c.assetId));
+    for (const c of candidates) {
+      const asset = owners.get(c.assetId);
+      if (!asset || !abandoned(asset, c.key, c.ageMs, MULTIPART_UPLOAD_TTL_MS)) continue;
+      await s3.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: c.key, UploadId: c.uploadId }))
         .then(() => { result.multipartUploads += 1; })
         .catch(() => { /* finished or aborted meanwhile */ });
     }
@@ -74,7 +117,7 @@ export async function runMaintenance(db: HovodDb, s3: S3Client, bucket: string):
     console.warn(`[maintenance] usage reservation sweep failed: ${(err as Error).message}`);
   }
   try {
-    const swept = await sweepAbandonedUploads(s3, bucket);
+    const swept = await sweepAbandonedUploads(db, s3, bucket);
     if (swept.stagingObjects || swept.multipartUploads) {
       console.log(`[maintenance] removed ${swept.stagingObjects} abandoned upload(s), aborted ${swept.multipartUploads} multipart upload(s)`);
     }
