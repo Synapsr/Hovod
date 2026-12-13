@@ -39,7 +39,8 @@ async function columns(pool, table) {
     'SELECT COLUMN_NAME AS c, COLUMN_TYPE AS ty, IS_NULLABLE AS n FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION',
     [table],
   );
-  return Object.fromEntries(rows.map((r) => [r.c, `${r.ty} ${r.n}`]));
+  // MariaDB includes BIGINT's display width. Keep signedness and TINYINT(1) intact.
+  return Object.fromEntries(rows.map((r) => [r.c, `${r.ty.replace(/^bigint\(\d+\)/, 'bigint')} ${r.n}`]));
 }
 async function tables(pool) {
   const [rows] = await pool.query('SELECT TABLE_NAME AS t FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME');

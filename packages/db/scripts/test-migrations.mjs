@@ -228,9 +228,9 @@ async function withPool(url, fn) {
 
 async function tables(pool) {
   const [rows] = await pool.query(
-    'SELECT TABLE_NAME AS t FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME',
+    'SELECT TABLE_NAME AS t FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()',
   );
-  return rows.map((r) => r.t);
+  return rows.map((r) => r.t).sort();
 }
 
 async function column(pool, table, col) {
@@ -239,7 +239,19 @@ async function column(pool, table, col) {
        FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
     [table, col],
   );
-  return rows[0] ?? null;
+  const result = rows[0];
+  // MariaDB's JSON alias is LONGTEXT with a JSON_VALID constraint. Plain
+  // LONGTEXT must still fail the schema check.
+  if (result?.dataType === 'longtext') {
+    const [checks] = await pool.query(
+      `SELECT c.CHECK_CLAUSE AS clause FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS c
+       JOIN INFORMATION_SCHEMA.TABLE_CONSTRAINTS t USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME)
+       WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = ? AND t.CONSTRAINT_TYPE = 'CHECK'`,
+      [table],
+    );
+    if (checks.some(r => r.clause.toLowerCase().replaceAll('`', '') === `json_valid(${col})`)) result.dataType = 'json';
+  }
+  return result ?? null;
 }
 
 async function applied(pool) {
