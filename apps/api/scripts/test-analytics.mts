@@ -12,20 +12,67 @@
  *      sessions, plus owner / unknown / NaN / not-ready edge cases) → asserts
  *      the computed analytics (views, watch time, retention, engagement…).
  *
- * Env overrides: HOVOD_ANALYTICS_TEST_PORT (default 33308), HOVOD_ANALYTICS_TEST_CONTAINER
- * (default hovod-analytics-test), HOVOD_ANALYTICS_TEST_IMAGE (default mysql:8.4).
+ * By default every run gets its own container (hovod-analytics-test-<pid>-<random>) published
+ * on a free loopback port chosen by Docker, so runs never collide; the container is removed
+ * (with its volume) when the run ends, fails or is interrupted. Only the container this run
+ * created is ever removed.
+ *
+ * Env overrides: HOVOD_ANALYTICS_TEST_PORT (fixed host port instead of one chosen by Docker),
+ * HOVOD_ANALYTICS_TEST_CONTAINER (fixed container name; a stale container of that name is
+ * replaced), HOVOD_ANALYTICS_TEST_IMAGE (default mysql:8.4), HOVOD_ANALYTICS_TEST_URL.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
 
-const PORT = Number(process.env.HOVOD_ANALYTICS_TEST_PORT ?? 33308);
-const CONTAINER = process.env.HOVOD_ANALYTICS_TEST_CONTAINER ?? 'hovod-analytics-test';
+const FIXED_PORT = process.env.HOVOD_ANALYTICS_TEST_PORT ? Number(process.env.HOVOD_ANALYTICS_TEST_PORT) : null;
+const FIXED_CONTAINER = process.env.HOVOD_ANALYTICS_TEST_CONTAINER || null;
+const CONTAINER = FIXED_CONTAINER ?? `hovod-analytics-test-${process.pid}-${randomBytes(3).toString('hex')}`;
 const IMAGE = process.env.HOVOD_ANALYTICS_TEST_IMAGE ?? 'mysql:8.4';
 const EXTERNAL = process.env.HOVOD_ANALYTICS_TEST_URL; // e.g. mysql://root:root@127.0.0.1:3306
-const serverUrl = EXTERNAL ?? `mysql://root:root@127.0.0.1:${PORT}`;
+
+function sh(cmd: string, args: string[]) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8' });
+  return { code: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
+}
+
+/** Host port Docker published for the container's 3306/tcp. */
+function publishedPort(container: string): number {
+  const r = sh('docker', ['port', container, '3306/tcp']);
+  const m = r.code === 0 ? r.out.match(/:(\d+)\s*$/m) : null;
+  if (!m) throw new Error(`docker port failed: ${r.out}`);
+  return Number(m[1]);
+}
+
+let serverUrl = EXTERNAL ?? '';
+if (!EXTERNAL) {
+  if (sh('docker', ['version', '--format', '{{.Server.Version}}']).code !== 0) {
+    console.log('docker CLI unavailable and HOVOD_ANALYTICS_TEST_URL not set — nothing to test against');
+    process.exit(0);
+  }
+  // An explicit HOVOD_ANALYTICS_TEST_CONTAINER name is the caller's own: replace a stale one.
+  if (FIXED_CONTAINER) sh('docker', ['rm', '-f', '-v', CONTAINER]);
+  const run = sh('docker', [
+    'run', '-d', '--rm', '--name', CONTAINER, '-p', `127.0.0.1:${FIXED_PORT ?? ''}:3306`,
+    '-e', 'MYSQL_ROOT_PASSWORD=root', '-e', 'MARIADB_ROOT_PASSWORD=root', IMAGE,
+  ]);
+  if (run.code !== 0) throw new Error(`docker run failed: ${run.out}`);
+  // Remove only the container this run created, on normal exit, failure and signals.
+  let removed = false;
+  const removeContainer = () => {
+    if (removed) return;
+    removed = true;
+    const rm = sh('docker', ['rm', '-f', '-v', CONTAINER]);
+    console.log(`\n  removed container ${CONTAINER}${rm.code === 0 ? '' : ` (docker rm failed: ${rm.out})`}`);
+  };
+  process.on('exit', removeContainer);
+  process.on('SIGINT', () => process.exit(130));
+  process.on('SIGTERM', () => process.exit(143));
+  serverUrl = `mysql://root:root@127.0.0.1:${FIXED_PORT ?? publishedPort(CONTAINER)}`;
+}
 const rootUrl = `${serverUrl}/mysql`;
 const dbUrl = (db: string) => `${serverUrl}/${db}`;
 
@@ -56,11 +103,6 @@ function ok(label: string, fn: () => void) {
   }
 }
 
-function sh(cmd: string, args: string[]) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8' });
-  return { code: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
-}
-
 async function waitForMysql() {
   let lastErr: unknown;
   for (let i = 0; i < 90; i++) {
@@ -77,23 +119,7 @@ async function waitForMysql() {
   throw new Error(`MySQL not ready: ${(lastErr as Error)?.message}`);
 }
 
-if (!EXTERNAL) {
-  if (sh('docker', ['version', '--format', '{{.Server.Version}}']).code !== 0) {
-    console.log('docker CLI unavailable and HOVOD_ANALYTICS_TEST_URL not set — nothing to test against');
-    process.exit(0);
-  }
-  sh('docker', ['rm', '-f', CONTAINER]);
-  const run = sh('docker', [
-    'run', '-d', '--name', CONTAINER, '-p', `${PORT}:3306`,
-    '-e', 'MYSQL_ROOT_PASSWORD=root', '-e', 'MARIADB_ROOT_PASSWORD=root', IMAGE,
-  ]);
-  if (run.code !== 0) throw new Error(`docker run failed: ${run.out}`);
-  process.on('exit', () => {
-    const rm = sh('docker', ['rm', '-f', CONTAINER]);
-    console.log(`\n  removed container ${CONTAINER}${rm.code === 0 ? '' : ` (docker rm failed: ${rm.out})`}`);
-  });
-}
-console.log(`\nAnalytics checks (${EXTERNAL ? serverUrl : `${IMAGE} on :${PORT}`})`);
+console.log(`\nAnalytics checks (${EXTERNAL ? serverUrl : `${IMAGE} at ${serverUrl}`})`);
 
 const quiet = { info() {}, warn() {} };
 
