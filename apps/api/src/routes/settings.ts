@@ -7,6 +7,8 @@ import { settings, ID_LENGTH, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client } from '../s3.js';
+import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
+import { inspectImage } from '../services/image-sniff.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -94,41 +96,31 @@ export async function settingsRoutes(app: FastifyInstance) {
 
   /* ── PUT logo upload (binary) ──────────────────────────── */
   app.register(async function logoUpload(scope) {
-    scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('*', function (_req, payload, done) {
-      done(null, payload);
-    });
+    useRawBufferParser(scope);
 
-    scope.put<{ Body: AsyncIterable<Buffer> }>('/v1/settings/logo', {
-      bodyLimit: 5_242_880, // 5 MB
+    scope.put<{ Body: Buffer }>('/v1/settings/logo', {
+      bodyLimit: BODY_LIMITS.LOGO,
     }, async (request) => {
+      // Type and dimensions come from the file itself (PNG, JPEG or WebP only —
+      // SVG is refused because it can carry scripts once served publicly)
+      const image = inspectImage(request.body);
       const row = await ensureSettingsRow(request.orgId);
-
-      const contentType = request.headers['content-type'] || 'image/png';
-      const extMap: Record<string, string> = {
-        'image/png': 'png',
-        'image/jpeg': 'jpg',
-        'image/svg+xml': 'svg',
-        'image/webp': 'webp',
-      };
-      const ext = extMap[contentType] || 'png';
-      const logoKey = `${S3_PATHS.SETTINGS_PREFIX}/${row.id}/logo.${ext}`;
-
-      const chunks: Buffer[] = [];
-      for await (const chunk of request.body) {
-        chunks.push(chunk);
-      }
-      const buffer = Buffer.concat(chunks);
+      const logoKey = `${S3_PATHS.SETTINGS_PREFIX}/${row.id}/logo.${image.ext}`;
 
       await s3Client.send(new PutObjectCommand({
         Bucket: env.S3_BUCKET,
         Key: logoKey,
-        Body: buffer,
-        ContentType: contentType,
+        Body: request.body,
+        ContentType: image.mime,
         ACL: 'public-read',
       }));
 
       await db.update(settings).set({ logoKey }).where(eq(settings.id, row.id));
+
+      // A logo of another format leaves its previous object behind: remove it
+      if (row.logoKey && row.logoKey !== logoKey) {
+        await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: row.logoKey })).catch(() => {});
+      }
 
       return {
         data: { logoUrl: `${env.S3_PUBLIC_BASE_URL}/${logoKey}` },

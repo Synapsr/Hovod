@@ -2,7 +2,6 @@ import { createWriteStream } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
@@ -20,6 +19,8 @@ import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { generateVttFromSegments } from '../services/vtt.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { assertCanStartEncoding } from '../services/usage.js';
+import { BODY_LIMITS, PayloadTooLargeError, assertContentLengthWithin, formatBytes, streamWithLimit, useRawBufferParser } from '../services/body-limit.js';
+import { inspectImage } from '../services/image-sniff.js';
 import { LIST_DEFAULT_LIMIT, parseAssetListQuery, metadataFilterConditions, hasAssetListFilters } from '../services/asset-list.js';
 
 const customMetadataSchema = z.record(
@@ -337,25 +338,30 @@ export async function assetRoutes(app: FastifyInstance) {
     });
 
     scope.put<{ Params: { id: string } }>('/v1/assets/:id/upload', {
-      bodyLimit: 5_368_709_120, // 5 GB
+      bodyLimit: BODY_LIMITS.VIDEO_UPLOAD,
     }, async (request, reply) => {
       const asset = await findAssetOrFail(request.params.id, request.orgId);
       if (asset.status !== ASSET_STATUS.CREATED) {
         return reply.code(409).send({ error: 'Asset already has a source' });
       }
+      // The streamed body bypasses Fastify's own accounting: check the declared
+      // size here and count the bytes actually received below.
+      assertContentLengthWithin(request.headers['content-length'], BODY_LIMITS.VIDEO_UPLOAD);
 
       const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       await mkdir(uploadDir, { recursive: true });
       const filePath = path.join(uploadDir, 'input.mp4');
 
       try {
-        await pipeline(request.body as Readable, createWriteStream(filePath));
+        await streamWithLimit(request.body as Readable, BODY_LIMITS.VIDEO_UPLOAD, createWriteStream(filePath));
       } catch (err) {
         // A client that disconnects mid-upload (or blows the body limit) used to
         // leave a truncated input.mp4 behind that the worker would happily try to
         // transcode. Drop it and leave the asset in `created` so it can be retried.
         await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
-        const hint = 'Upload was interrupted before the file was complete — please retry';
+        const hint = err instanceof PayloadTooLargeError
+          ? `File exceeds the ${formatBytes(BODY_LIMITS.VIDEO_UPLOAD)} direct upload limit — use the multipart upload instead`
+          : 'Upload was interrupted before the file was complete — please retry';
         await db.update(assets)
           .set({ status: ASSET_STATUS.CREATED, sourceKey: null, errorMessage: hint })
           .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)))
@@ -553,34 +559,22 @@ export async function assetRoutes(app: FastifyInstance) {
 
   /* Upload custom thumbnail */
   app.register(async function thumbnailUpload(scope) {
-    scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('*', function (_req, payload, done) {
-      done(null, payload);
-    });
+    useRawBufferParser(scope);
 
-    scope.put<{ Params: { id: string }; Body: AsyncIterable<Buffer> }>('/v1/assets/:id/thumbnail', {
-      bodyLimit: 10_485_760, // 10 MB
+    scope.put<{ Params: { id: string }; Body: Buffer }>('/v1/assets/:id/thumbnail', {
+      bodyLimit: BODY_LIMITS.THUMBNAIL,
     }, async (request) => {
       const asset = await findAssetOrFail(request.params.id, request.orgId);
-      const contentType = (request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      const extMap: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
-      const ext = extMap[contentType];
-      if (!ext) throw new AppError(400, 'Unsupported image type — use JPG, PNG, or WebP');
+      // Type and dimensions come from the file itself, never from the Content-Type header
+      const image = inspectImage(request.body);
       // Unique key per upload so the public URL changes on every replacement (cache-bust by design)
-      const thumbnailKey = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/custom-thumbnail-${nanoid(8)}.${ext}`;
-
-      const chunks: Buffer[] = [];
-      for await (const chunk of request.body) {
-        chunks.push(chunk);
-      }
-      const buffer = Buffer.concat(chunks);
-      if (buffer.length === 0) throw new AppError(400, 'Empty image file');
+      const thumbnailKey = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/custom-thumbnail-${nanoid(8)}.${image.ext}`;
 
       await s3Client.send(new PutObjectCommand({
         Bucket: env.S3_BUCKET,
         Key: thumbnailKey,
-        Body: buffer,
-        ContentType: contentType,
+        Body: request.body,
+        ContentType: image.mime,
         ACL: 'public-read',
       }));
 

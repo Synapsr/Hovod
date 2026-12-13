@@ -3,7 +3,8 @@
  * Cloud-mode integration: boots the built API (apps/api/dist) in self-host mode
  * and in cloud mode with placeholder Stripe keys against a real MySQL / Redis / S3
  * and exercises the HTTP contracts (signup, /me, entitlement 402s, plan limits,
- * invitations, password reset + CLI, signed-webhook dedupe, boot refusal).
+ * invitations, password reset + CLI, signed-webhook dedupe, upload size and image
+ * type limits, boot refusal).
  *
  * Needs `npm run build -w @hovod/api` and a test stack. Enable with HOVOD_TEST_STACK=1
  * (skips otherwise); override the defaults with:
@@ -16,6 +17,7 @@
  * subscription webhooks) — no real Stripe account is touched.
  */
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
@@ -92,6 +94,35 @@ async function api(port, method, path, body, token, headers = {}) {
   let json = null;
   try { json = await r.json(); } catch {}
   return { status: r.status, json };
+}
+
+/** Raw request through node:http: chunked unless a content-length header is given. */
+function rawSend(port, method, path, chunks, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path, headers });
+    let answered = false;
+    req.on('response', (res) => {
+      answered = true;
+      let raw = '';
+      res.on('data', (d) => { raw += d; });
+      res.on('end', () => {
+        let json = null;
+        try { json = JSON.parse(raw); } catch {}
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on('error', (err) => { if (!answered) reject(err); });
+    for (const c of chunks) req.write(c);
+    req.end();
+  });
+}
+
+/** Minimal PNG header (signature + IHDR) — enough for the type and dimension checks. */
+function tinyPng(width, height) {
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0); ihdr.write('IHDR', 4, 'latin1');
+  ihdr.writeUInt32BE(width, 8); ihdr.writeUInt32BE(height, 12); ihdr.set([8, 6, 0, 0, 0], 16);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.alloc(16)]);
 }
 
 /* ═══ 1. Self-host ═══════════════════════════════════════════ */
@@ -204,6 +235,29 @@ await resetDb('hovod_it_selfhost');
     r = await api(port, 'POST', '/v1/auth/login', { email: 'owner@example.test', password: 'newpassword1' });
     assert.equal(r.status, 200); ok('login with the new password → 200');
     const freshToken = r.json.data.token;
+
+    // Upload limits and image validation on the real routes
+    const auth = { authorization: `Bearer ${freshToken}` };
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [svg], { ...auth, 'content-type': 'image/svg+xml' });
+    assert.equal(r.status, 415); assert.equal(r.json.code, 'unsupported_image_type'); ok('SVG logo → 415 unsupported_image_type');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [Buffer.from('<html><script>alert(1)</script></html>')], { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 415); ok('HTML sent as image/png → 415 (type read from the bytes)');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/svg+xml' });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.match(r.json.data.logoUrl, /\/logo\.png$/); ok('PNG logo (whatever the header says) → 200, stored as .png');
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', Array.from({ length: 6 }, () => Buffer.alloc(1024 * 1024)), auth);
+    assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('6 MiB chunked logo (no Content-Length) → 413 payload_too_large');
+
+    r = await api(port, 'POST', '/v1/assets', { title: 'Limits' }, freshToken);
+    const limitsAsset = r.json.data.id;
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/thumbnail`, [tinyPng(40000, 20)], { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 422); assert.equal(r.json.code, 'image_too_large'); ok('thumbnail above the pixel cap → 422 image_too_large');
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/thumbnail`, Array.from({ length: 11 }, () => Buffer.alloc(1024 * 1024)), { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 413); ok('11 MiB chunked thumbnail → 413');
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/upload`, [], { ...auth, 'content-type': 'video/mp4', 'content-length': String(6 * 1024 ** 3) });
+    assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('direct upload declaring 6 GiB → 413 before reading');
+    r = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
+    assert.equal(r.json.data.status, 'created'); ok('asset still `created` (retryable)');
 
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');
@@ -329,6 +383,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     r = await api(port, 'POST', '/v1/billing/webhook', evt('evt_1', 'customer.created', { id: 'cus_1' }));
     assert.equal(r.status, 400); ok('webhook without signature → 400');
     const p1 = evt('evt_1', 'customer.created', { id: 'cus_1' });
+    r = await rawSend(port, 'POST', '/v1/billing/webhook', [Buffer.alloc(1024 * 1024, 0x20), Buffer.alloc(1024 * 1024 + 1, 0x20)], { 'content-type': 'application/json', 'stripe-signature': sign(p1) });
+    assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('webhook body above 2 MiB (chunked) → 413');
     r = await api(port, 'POST', '/v1/billing/webhook', p1, undefined, { 'stripe-signature': 't=1,v1=deadbeef' });
     assert.equal(r.status, 400); ok('webhook with a bad signature → 400');
     r = await api(port, 'POST', '/v1/billing/webhook', p1, undefined, { 'stripe-signature': sign(p1) });
