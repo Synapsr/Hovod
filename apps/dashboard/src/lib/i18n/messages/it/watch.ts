@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Caricamento...',
+  videoNotFound: 'Video non trovato',
+  videoNotFoundHint: 'Il link potrebbe essere errato, oppure il video è stato rimosso o non è ancora pronto.',
+  chapters: 'Capitoli',
+  chapterCount: {
+    one: '{count} capitolo',
+    other: '{count} capitoli',
+  },
+  currentChapter: 'In riproduzione',
+  transcript: 'Trascrizione',
+  search: 'Cerca...',
+  noResults: 'Nessun risultato',
+  poweredBy: 'Realizzato con',
+  lightMode: 'Passa al tema chiaro',
+  darkMode: 'Passa al tema scuro',
+  showMore: 'Mostra di più',
+  showLess: 'Mostra meno',
+  download: 'Scarica',
+  downloadFailed: 'Impossibile avviare il download. Riprova tra un momento.',
+  share: 'Condividi',
+  shareTitle: 'Condividi questo video',
+  shareLink: 'Link',
+  shareStartAt: 'Inizia da {time}',
+  shareEmbed: 'Codice di incorporamento',
+  shareNative: 'Condividi con un’app…',
+  publishedOn: 'Pubblicato il {date}',
+  reactions: 'Reazioni',
+  moreReactions: 'Altre reazioni',
+  reactionCount: {
+    one: '{label}: {count} reazione',
+    other: '{label}: {count} reazioni',
+  },
+  reactionFailed: 'La tua reazione non è stata salvata. Riprova.',
+  reactionHeart: 'Adoro',
+  reactionFire: 'Fantastico',
+  reactionClap: 'Applausi',
+  reactionLaugh: 'Divertente',
+  reactionMindblown: 'Sbalorditivo',
+  reactionSad: 'Triste',
+};
+
+export default watch;

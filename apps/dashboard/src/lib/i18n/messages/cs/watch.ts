@@ -1,0 +1,47 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Načítání...',
+  videoNotFound: 'Video nenalezeno',
+  videoNotFoundHint: 'Odkaz může být nesprávný, nebo bylo video smazáno či ještě není připravené.',
+  chapters: 'Kapitoly',
+  chapterCount: {
+    one: '{count} kapitola',
+    few: '{count} kapitoly',
+    other: '{count} kapitol',
+  },
+  currentChapter: 'Právě hraje',
+  transcript: 'Přepis',
+  search: 'Hledat...',
+  noResults: 'Nenalezeny žádné shody',
+  poweredBy: 'Běží na',
+  lightMode: 'Přepnout na světlý režim',
+  darkMode: 'Přepnout na tmavý režim',
+  showMore: 'Zobrazit více',
+  showLess: 'Zobrazit méně',
+  download: 'Stáhnout',
+  downloadFailed: 'Stahování se nepodařilo spustit. Zkuste to za chvíli znovu.',
+  share: 'Sdílet',
+  shareTitle: 'Sdílet toto video',
+  shareLink: 'Odkaz',
+  shareStartAt: 'Začít v čase {time}',
+  shareEmbed: 'Kód pro vložení',
+  shareNative: 'Sdílet přes aplikaci…',
+  publishedOn: 'Zveřejněno {date}',
+  reactions: 'Reakce',
+  moreReactions: 'Další reakce',
+  reactionCount: {
+    one: '{label}: {count} reakce',
+    few: '{label}: {count} reakce',
+    other: '{label}: {count} reakcí',
+  },
+  reactionFailed: 'Vaše reakce nebyla uložena. Zkuste to znovu.',
+  reactionHeart: 'Skvělé',
+  reactionFire: 'Pecka',
+  reactionClap: 'Potlesk',
+  reactionLaugh: 'Vtipné',
+  reactionMindblown: 'Úžasné',
+  reactionSad: 'Smutné',
+};
+
+export default watch;

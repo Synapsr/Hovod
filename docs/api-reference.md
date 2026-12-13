@@ -506,57 +506,7 @@ Streams a completed direct upload still on the shared volume (the file named by 
 
 ## Uploading
 
-Three ways in. Pick **presigned** for files under ~16 MB, **multipart** for anything bigger, and **direct** only when the browser cannot reach your storage.
-
-### 1. Presigned single `PUT`
-
-```
-POST /v1/assets/:id/upload-url    → { uploadUrl, sourceKey, method: "PUT" }
-PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
-POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
-```
-
-The URL is valid for 15 minutes and writes to a staging object (`sourceKey`, under `uploads/{id}/`). An asset has one staging object: calling `upload-url` again returns a fresh URL for the same object. `upload-complete` copies it to a new key that no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
-
-Uploading is only possible while the asset is `created`: `upload-url` and `upload-complete` answer `409` once it has a source (a repeated confirmation changes nothing). In cloud mode, a source that does not fit in the plan's storage answers `402` `storage_limit` and is deleted.
-
-### 2. S3 multipart (large, resumable)
-
-```
-POST /v1/assets/:id/multipart/create        → { uploadId, partSize, key }
-POST /v1/assets/:id/multipart/part-url      { uploadId, partNumber }        → { url }
-PUT  <url>                                   (one 16 MB part, keep the ETag)
-POST /v1/assets/:id/multipart/complete      { uploadId, parts: [{ PartNumber, ETag }] }
-POST /v1/assets/:id/multipart/abort         { uploadId }                     → { id, aborted: true }
-```
-
-`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own key (`key`, under `sources/{id}/`). An asset has one upload in progress: a new `create` (or an `upload-url`) aborts the previous multipart upload, whose part URLs and completion then fail, and a new `create` deletes a staging object left by `upload-url`. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker (see [Upload cleanup](configuration.md#upload-cleanup)).
-
-The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 parts in parallel, retries each part up to 3 times with a fresh presigned URL, and resumes from the parts it recorded in `sessionStorage`.
-
-### 3. Direct upload through the API
-
-```
-PUT /v1/assets/:id/upload      (raw file body, up to 5 GB)
-```
-
-Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). Every request writes its own file (`input.<attempt>.mp4`), and the asset becomes `uploaded` only once that complete file is in place, in the same transaction that records its name as `sourceKey`: until then the asset reads as `created` and cannot be processed, a concurrent upload of the same asset answers `409`, and any failure leaves the asset `created` with no file of this request left behind. The worker reads only the file named by `sourceKey`, so a failed attempt can never replace the committed source. If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint. A body above 5 GB is refused with `413 payload_too_large` — up front when `Content-Length` says so, otherwise as soon as the 5 GB mark is crossed — with the same cleanup, so the asset can be retried (use the multipart upload for larger files).
-
-### 4. Import from a URL
-
-```
-POST /v1/assets/:id/import      { sourceUrl }
-```
-
-Sets the source to an external URL and moves the asset to `uploaded`; the worker downloads it when transcoding.
-
-The URL is validated before it is stored and re-validated on every redirect the worker follows (at most 5). It is rejected when it is not `http(s)`, carries credentials (`user:pass@`), uses a port other than 80/443/8080/8443, or resolves to a private, loopback, link-local, multicast or unique-local address (IPv4, IPv6 and IPv4-mapped alike).
-
-```json
-{ "data": { "id": "a1b2c3d4e5f6", "sourceUrl": "https://example.com/video.mp4", "status": "uploaded" } }
-```
-
----
+See the [complete upload workflow](uploads.md#complete-workflow) and [upload methods](uploads.md#choose-an-upload-method).
 
 ## Processing
 
@@ -568,9 +518,9 @@ Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on t
 { "data": { "assetId": "a1b2c3d4e5f6", "jobId": "j1k2l3m4n5o6", "status": "queued" } }
 ```
 
-- Accepted only while the status is `uploaded` or `error` — anything else is `409`.
+- Accepted for `uploaded`, `error` or `ready` — anything else is `409`. Reprocessing a ready asset re-encodes the video and temporarily interrupts playback. See [captions and chapters](ai.md#process-a-video).
 - The BullMQ job id is deterministic (`transcode-<assetId>`), so a double click cannot queue the same asset twice; a live job answers `409`.
-- The queue retries twice with exponential backoff; a deterministic failure (no video stream, quota exhausted) is not retried.
+- The queue makes up to two attempts, with a 30-second delay before the retry. A deterministic failure (no video stream, quota exhausted) is not retried.
 - In cloud mode the API pre-checks the plan and the worker re-checks authoritatively once the source has been probed.
 
 ### `GET /v1/assets/:id/transcript`
@@ -787,19 +737,7 @@ Semantics:
 
 ### Metric definitions
 
-| Metric | Definition |
-|--------|------------|
-| **Views** | Playback sessions that actually started, i.e. at least one second of media played (the built-in player only opens a session then). Server-side: `watched_sec >= 1 OR max_position_sec >= 1` |
-| **Unique viewers** | `COUNT(DISTINCT viewer_id)` — sessions without a viewer id count individually |
-| **Watch time** | `SUM(watched_sec)` — seconds actually played |
-| **Avg. watched** | `AVG(LEAST(1, max_position_sec / duration_sec)) × 100` over views with a known duration |
-| **Completion rate** | Share of views whose furthest position reached 90 % of the duration (×100) |
-| **Retention curve** | 10 deciles: share of views (with a known duration) whose furthest position reached 10 %, 20 %, … 100 % |
-| **Engagement score** | `0.6 × avgWatchPercent + 0.3 × completionRate + 0.1 × (100 − min(100, % of views with an error))`, rounded, 0–100 |
-| **Buffer ratio** | `SUM(buffer_ms) / 1000 / SUM(watched_sec) × 100` |
-| **Peak hour** | UTC hour of the day with the most session starts |
-
-Every metric answers the same window, including the per-asset tiles. Sessions are kept `ANALYTICS_RETENTION_DAYS` days (default 400) and purged daily in batches of 10 000 rows; timestamps are stored and compared in UTC.
+See [analytics](analytics.md#metric-definitions) for definitions, retention and time windows.
 
 ### `GET /v1/assets/:id/analytics?period=30d`
 
@@ -948,95 +886,19 @@ These routes accept a dashboard session only (no API key, no assistant token) an
 
 ## Embeddable player
 
-```
-https://<APP_URL>/embed/:playbackId
-```
-
-`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. It starts at the quality its bandwidth estimate allows (the browser's last measurement, else its network hint; a connection the browser currently reports as slow caps both), never above what the player's size can show, then adapts. A ready-made public page is also available at `/watch/:playbackId`; it accepts the same `t` parameter (e.g. `/watch/p1b2c3d4e5f6g7h8?t=90`, what its **Share** dialog's "Start at" option produces).
-
-A playback is counted as a view only once one second has actually been played; opening a link with `t` and leaving without playing records nothing.
-
-Size the iframe with the video's aspect ratio (the dashboard's **Share** dialog generates this snippet with the real ratio); the player fills the iframe and letterboxes anything of a different ratio, so the frame never scrolls:
-
-```html
-<iframe
-  src="https://app.example.com/embed/p1b2c3d4e5f6g7h8"
-  title="Video player"
-  style="aspect-ratio:16/9;width:100%;border:0"
-  allow="autoplay; fullscreen; picture-in-picture"
-  allowfullscreen
-></iframe>
-```
+Use the [player guide](player.md) for iframe sizing, controls and watch pages.
 
 ### Embed parameters
 
-All optional query-string parameters, e.g. `/embed/p1b2c3d4e5f6g7h8?autoplay=1&muted=1&t=42&cc=1`.
-
-| Parameter | Value | Description |
-|-----------|-------|-------------|
-| `autoplay` | `1` | Attempt to start immediately. Browsers block unmuted autoplay without a user gesture — when blocked, the player retries **muted**. The host page must grant it with `allow="autoplay"` |
-| `muted` | `1` | Start muted (recommended with `autoplay=1`) |
-| `loop` | `1` | Restart when the video ends (the replay screen is not shown) |
-| `t` | seconds | Start position, e.g. `t=90` starts at 1:30. Capped at 24 h |
-| `cc` | `1` | Show captions by default when the asset has AI subtitles. Without it captions start off (the viewer's last choice is remembered for the browser session) |
-| `color` | `#rrggbb` | Accent colour (progress bar, active quality). Overrides the organization's primary colour. URL-encode the `#` as `%23` |
-| `title` | text | Title overlay shown while the controls are visible (≤ 200 characters, URL-encoded) |
-
-Unknown values are ignored; `1` and `true` are both accepted for flags.
-
-**Controls**: play/pause, seek bar (segmented by chapters when the asset has some), volume, captions, playback speed (0.5×–2×), quality (Auto or a fixed rendition), picture-in-picture where the browser supports it, and fullscreen. On narrow players speed, quality and picture-in-picture move into the Settings menu.
-
-**Keyboard shortcuts** (when the player is focused): `Space`/`K` play-pause, `←`/`→` ±5 s, `J`/`L` ±10 s, `↑`/`↓` volume, `M` mute, `F` fullscreen, `C` captions, `0`–`9` seek to 0–90 %. On touch devices the first tap reveals the controls and the second toggles playback.
-
----
+See [embed parameters](player.md#embed-parameters) for flags, start time, captions, color and title.
 
 ## Webhooks
 
-Set `WEBHOOK_URL` (instance-wide) and/or an organization's `webhookUrl` (`PATCH /v1/orgs/:orgId`) to receive `POST`s:
-
-```json
-{ "type": "asset.ready", "data": { }, "timestamp": "2026-09-04T12:05:30.000Z" }
-```
-
-| `type` | When |
-|--------|------|
-| `asset.ready` | Transcoding finished and playback is available |
-| `asset.error` | Transcoding failed (`data.errorMessage`) |
-| `asset.deleted` | An asset was deleted |
-| `ai.completed` | Transcription / subtitles / chapters finished |
-| `ai.failed` | The AI phase failed |
-
-Delivery is asynchronous and never blocks the asset pipeline. Each request goes out over a fresh HTTPS connection (`User-Agent: Hovod-Webhook/1`): the target must use **https** and pass the SSRF guard, and the address is checked again when the connection opens, so a DNS change after validation cannot redirect it to a private network. The certificate is verified against the original hostname, redirects are not followed, the whole delivery (DNS, connection and response) must finish within **10 s**, and at most 16 KiB of the response is read. A non-2xx status, a timeout or a network error counts as a failure and is logged with the event type and the target's hostname only. **There are no retries yet**: durable delivery with backoff and a delivery log is on the roadmap.
-
----
+See [webhooks](webhooks.md) for receiver configuration, event payloads and delivery behavior.
 
 ## Complete workflow
 
-```bash
-BASE=http://localhost:3000
-
-TOKEN=$(curl -s -X POST $BASE/v1/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"me@example.com","password":"secret123"}' | jq -r .data.token)
-AUTH="Authorization: Bearer $TOKEN"
-
-# 1. Create an asset
-ASSET_ID=$(curl -s -X POST $BASE/v1/assets -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"title":"Demo Video"}' | jq -r .data.id)
-
-# 2. Presigned upload
-UPLOAD_URL=$(curl -s -X POST $BASE/v1/assets/$ASSET_ID/upload-url -H "$AUTH" | jq -r .data.uploadUrl)
-curl -X PUT "$UPLOAD_URL" -H 'Content-Type: video/mp4' --data-binary @my-video.mp4
-curl -s -X POST $BASE/v1/assets/$ASSET_ID/upload-complete -H "$AUTH"
-
-# 3. Transcode
-curl -s -X POST $BASE/v1/assets/$ASSET_ID/process -H "$AUTH"
-
-# 4. Poll
-until [ "$(curl -s $BASE/v1/assets/$ASSET_ID -H "$AUTH" | jq -r .data.status)" = "ready" ]; do sleep 5; done
-
-# 5. Share
-curl -s $BASE/v1/assets/$ASSET_ID/playback -H "$AUTH" | jq
-```
+[Create, upload, transcode and share a video](uploads.md#complete-workflow) with curl and jq.
 
 ## Asset lifecycle
 

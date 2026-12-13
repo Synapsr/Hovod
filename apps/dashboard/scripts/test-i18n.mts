@@ -279,11 +279,11 @@ test('every English text that shows a count is one plural entry, not a key pair'
   }
 });
 
-test('French, German and Spanish keep their full translations', async () => {
-  for (const locale of ['fr', 'de', 'es']) {
-    assert.deepEqual(missingKeys(await loadReal(locale)), [], locale);
+test('complete locales keep their full translations', async () => {
+  for (const locale of LOCALES.filter((l) => l !== 'en')) {
+    assert.deepEqual(missingKeys(await loadReal(locale), locale), [], locale);
   }
-  assert.ok(missingKeys(await loadReal('pl')).length > 0, 'Polish is partial for now');
+  assert.ok(missingKeys({ common: { save: 'Zapisz' } }).length > 0, 'partial translations report missing keys');
   assert.ok(Array.isArray(sameAsEnglishKeys(await loadReal('fr'))));
 });
 

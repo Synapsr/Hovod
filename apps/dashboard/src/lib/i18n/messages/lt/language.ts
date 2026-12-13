@@ -6,6 +6,8 @@ const language: Messages<'language'> = {
   noResults: 'Kalba nerasta',
   changed: 'Kalba pakeista į {language}',
   loadFailed: 'Nepavyko perjungti į {language}',
+  saveFailed: 'Nepavyko išsaugoti kalbos paskyroje',
+  saveFailedDesc: 'Kalba taikoma tik šioje naršyklėje. Jei norite ją naudoti kituose įrenginiuose, vėliau pasirinkite dar kartą.',
   trigger: 'Kalba: {language}',
 };
 

@@ -4,21 +4,52 @@ Hovod is a monorepo with four packages that work together to provide a complete 
 
 ## System Overview
 
+In [development Compose](deployment.md#docker-compose-development-only), open http://localhost:3002 for the dashboard and API. Port 3000 is internal. When running the apps on the host with hot reload, Vite serves the dashboard on port 3001 and the API listens on port 3000.
+
 ```
-┌──────────────┐         ┌─────────────────────────────────────────────┐
-│              │         │              Docker Compose                 │
-│   Browser /  │  HTTP   │  ┌─────────┐    ┌───────┐    ┌──────────┐  │
-│   Client     ├────────►│  │   API   ├───►│ MySQL │    │  RustFS  │  │
-│              │         │  │ :3000   │    │ :3306 │    │  (S3)    │  │
-└──────────────┘         │  └────┬────┘    └───────┘    │  :9000   │  │
-                         │       │                      └────▲─────┘  │
-┌──────────────┐         │       │ BullMQ                    │        │
-│              │  HTTP   │       ▼                           │        │
-│  Dashboard   ├────────►│  ┌─────────┐    ┌───────┐        │        │
-│  :3001       │         │  │  Redis  │◄───┤Worker ├────────┘        │
-│              │         │  │  :6379  │    │(FFmpeg)│                 │
-└──────────────┘         │  └─────────┘    └────────┘                 │
-                         └─────────────────────────────────────────────┘
+Browser ─┬─ Dashboard SPA ─┐
+         └─ /embed bundle ─┤
+                           ▼
+                 API (Fastify :3000) ─────────────────── Redis (BullMQ)
+                           ├──── MySQL (state) ───────────────┤
+                           │                                  ▼
+                           │                        Worker (FFmpeg + AI)
+                           ▼                                  │
+                    S3 / CDN  ◄──────────── HLS output ───────┘
+```
+
+Video playback is served **directly from S3** (or your CDN in front of it). The API serves the dashboard and handles metadata and coordination.
+
+## Tech stack
+
+| Technology | Purpose |
+|------------|---------|
+| **TypeScript** | Every package, strict mode |
+| **Fastify** | REST API with Zod validation, Helmet, rate limiting |
+| **FFmpeg** | Transcoding to H.264 HLS |
+| **BullMQ + Redis** | Job queue with retries, backoff and stalled-job recovery |
+| **MySQL / MariaDB + Drizzle ORM** | State, with versioned SQL migrations |
+| **React + Vite + Tailwind CSS v4** | Dashboard SPA, TanStack Query data layer |
+| **hls.js** | Embeddable adaptive player (standalone bundle) |
+| **S3-compatible storage** | Sources, HLS output and delivery |
+
+### Project structure
+
+```
+hovod/
+├── apps/
+│   ├── api/                  # Fastify REST API (also serves the built dashboard)
+│   ├── worker/               # FFmpeg transcode + AI worker
+│   └── dashboard/            # React SPA + standalone /embed bundle
+├── packages/
+│   └── db/                   # Drizzle schemas, constants, migrations + runner
+│       └── migrations/       # 0001_baseline.sql, 0002_…, applied at boot
+├── docker/                   # s6-overlay service definitions and boot hook
+├── scripts/                  # hovod-backup / hovod-restore / doc checks
+├── docs/                     # API reference, configuration, deployment, cloud
+├── Dockerfile                # The single image (HOVOD_ROLE=allinone|api|worker)
+├── docker-compose.yml        # Development stack
+└── docker-compose.prod.yml   # Split deployment example
 ```
 
 ## Packages
@@ -29,7 +60,7 @@ Hovod is a monorepo with four packages that work together to provide a complete 
 
 The API server is the central entry point. It handles all asset management, generates signed upload URLs, enqueues transcode jobs, and serves playback information.
 
-- All routes are defined in a single `src/index.ts`
+- Registers routes from `src/routes/`, `src/mcp/` and `src/oauth/` in `src/index.ts`
 - Applies pending SQL migrations from `packages/db/migrations` on startup (see [Database Migrations](#database-migrations))
 - Environment variables validated with Zod at startup
 - Enqueues transcode jobs to BullMQ via Redis
@@ -40,8 +71,8 @@ The API server is the central entry point. It handles all asset management, gene
 
 The worker consumes jobs from the Redis queue and processes videos using FFmpeg.
 
-- Downloads source video from S3 or external URL
-- Runs FFmpeg for each rendition (360p, 720p, 1080p)
+- Reads direct uploads from `UPLOAD_DIR` or downloads the source from S3 or an external URL
+- Runs FFmpeg for each rendition (see [transcoding pipeline](#transcoding-pipeline))
 - Generates HLS segments (6s, H.264/AAC) and master playlist
 - Uploads output to S3 under `playback/{assetId}/`
 - Updates asset and job status in MySQL
@@ -54,7 +85,7 @@ A single-page application for managing assets and previewing playback.
 
 - Upload videos via signed URLs with progress tracking
 - Import videos from external URLs
-- Monitor transcoding status (polls every 5s)
+- Monitor transcoding status
 - Embeddable HLS player at `/embed/:playbackId` using hls.js
 
 ### `packages/db` — Shared Database Layer
@@ -160,7 +191,7 @@ install, second no-op boot, legacy repair, failing migration and concurrent boot
 |--------|------|-------------|
 | `id` | `VARCHAR(36)` | Primary key, UUID |
 | `asset_id` | `VARCHAR(36)` | Foreign key to assets |
-| `quality` | `VARCHAR(32)` | `360p`, `720p`, or `1080p` |
+| `quality` | `VARCHAR(32)` | Rung in the [transcoding ladder](#transcoding-pipeline) |
 | `width` | `INT` | Resolution width |
 | `height` | `INT` | Resolution height |
 | `bitrate_kbps` | `INT` | Video bitrate |
@@ -191,8 +222,7 @@ their DDL in `packages/db/migrations/` and their Drizzle definitions in
 `playback_sessions` (migration `0002`) holds one row per playback session and is the
 only analytics table: the player's event batches are folded into it with a single
 `INSERT … ON DUPLICATE KEY UPDATE` per session, and every analytics number is an
-aggregation over it for the requested period (see `docs/api-reference.md` →
-*Analytics*). The migration imports the history of the former `analytics_events`
+aggregation over it for the requested period (see [Analytics](analytics.md)). The migration imports the history of the former `analytics_events`
 table and drops the v0.x event / rollup tables. Timestamps are written in UTC — the
 mysql2 pool is pinned to `timezone: 'Z'` and each connection runs
 `SET time_zone = '+00:00'`. The worker purges sessions older than
@@ -231,9 +261,11 @@ source's short side so nothing is ever upscaled:
 
 ```
 hovod-vod/
+├── settings/                     ← organization branding
+├── uploads/{assetId}/            ← staged presigned uploads
 ├── sources/
 │   └── {assetId}/
-│       └── input.<attempt>.mp4    ← original upload (input.mp4 for presigned/multipart uploads); a direct upload is archived here from UPLOAD_DIR/{assetId}/ once the asset is ready, then the local directory is removed
+│       └── input.<attempt>.mp4    ← original upload (input.mp4 for legacy uploads); a direct upload is archived here from UPLOAD_DIR/{assetId}/ once the asset is ready, then the local directory is removed
 └── playback/
     └── {assetId}/
         ├── master.m3u8            ← HLS master playlist
@@ -248,7 +280,7 @@ hovod-vod/
             └── segment_000.ts ...
 ```
 
-- **`sources/`** — Private. Only accessible via pre-signed URLs.
+- **`sources/`** and **`uploads/`** — Private. See [upload cleanup](configuration.md#upload-cleanup).
 - **`playback/`** — Public read. Anonymous download is enabled for HLS delivery.
 
 ## ID Conventions
@@ -259,3 +291,37 @@ hovod-vod/
 | Playback ID | `nanoid(16)` | 16 characters |
 | Job ID | `nanoid(12)` | 12 characters |
 | Rendition ID | `crypto.randomUUID()` | UUID v4 |
+
+## Inside the image
+
+The image is built from the `Dockerfile` at the repository root and contains:
+
+| Component | Details |
+|-----------|---------|
+| Node.js 22 | API, worker (production dependencies only, no npm at runtime) |
+| Dashboard | Pre-built SPA served by the API on the same port (`@fastify/static`) |
+| FFmpeg | Debian package (transcoding, thumbnails) |
+| MariaDB 10.11 | Embedded database, used unless `DATABASE_URL` is set |
+| Redis 7 | Embedded queue, used unless `REDIS_URL` is set |
+| [s6-overlay](https://github.com/just-containers/s6-overlay) v3 | Process supervisor (PID 1) |
+| `hovod-backup` / `hovod-restore` | Backup tooling for the embedded database |
+
+### Process supervision
+
+s6-overlay runs as PID 1 and supervises every process:
+
+- **Boot order**: `mariadb-init` prepares the database before `mariadb` starts. The API and worker wait for the embedded services to be ready (a real database login and a Redis `PING`).
+- **Crash recovery**: if the API, the worker, MariaDB or Redis dies, s6 restarts it automatically.
+- **Ordered shutdown** on `SIGTERM` (`docker stop`): API and worker first (they get up to 30 s to finish in-flight requests/jobs), then Redis and MariaDB (`Normal shutdown`, InnoDB flushed).
+- **Privileges**: the API and worker run as the unprivileged `hovod` user, MariaDB as `mysql`, Redis as `redis`. The supervisor and boot hook run as root.
+- **Fail fast**: a boot hook error (missing required variables, invalid `HOVOD_ROLE`) stops the container immediately with a clear message and exit code 78, before anything is started.
+
+Useful commands:
+
+```bash
+docker exec hovod s6-svstat /run/service/api      # up (pid 274) 3600 seconds
+docker exec hovod s6-svstat /run/service/worker
+docker exec hovod s6-rc -d change worker           # stop the worker (e.g. maintenance)
+docker exec hovod s6-rc -u change worker           # start it again
+docker exec hovod s6-svc -r /run/service/api       # restart the API only
+```

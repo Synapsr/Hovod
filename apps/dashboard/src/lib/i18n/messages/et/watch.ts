@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Laadimine...',
+  videoNotFound: 'Videot ei leitud',
+  videoNotFoundHint: 'Link võib olla vale või video on eemaldatud või pole veel valmis.',
+  chapters: 'Peatükid',
+  chapterCount: {
+    one: '{count} peatükk',
+    other: '{count} peatükki',
+  },
+  currentChapter: 'Praegu esitamisel',
+  transcript: 'Transkriptsioon',
+  search: 'Otsing...',
+  noResults: 'Vasteid ei leitud',
+  poweredBy: 'Platvorm:',
+  lightMode: 'Lülitu heledale režiimile',
+  darkMode: 'Lülitu tumedale režiimile',
+  showMore: 'Näita rohkem',
+  showLess: 'Näita vähem',
+  download: 'Laadi alla',
+  downloadFailed: 'Allalaadimine ei käivitunud. Proovi hetke pärast uuesti.',
+  share: 'Jaga',
+  shareTitle: 'Jaga videot',
+  shareLink: 'Link',
+  shareStartAt: 'Alusta ajast {time}',
+  shareEmbed: 'Manustamiskood',
+  shareNative: 'Jaga rakendusega…',
+  publishedOn: 'Avaldatud {date}',
+  reactions: 'Reaktsioonid',
+  moreReactions: 'Rohkem reaktsioone',
+  reactionCount: {
+    one: '{label}: {count} reaktsioon',
+    other: '{label}: {count} reaktsiooni',
+  },
+  reactionFailed: 'Reaktsiooni ei salvestatud. Proovi uuesti.',
+  reactionHeart: 'Armastan',
+  reactionFire: 'Tuli',
+  reactionClap: 'Aplaus',
+  reactionLaugh: 'Naljakas',
+  reactionMindblown: 'Uskumatu',
+  reactionSad: 'Kurb',
+};
+
+export default watch;

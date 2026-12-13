@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Läser in...',
+  videoNotFound: 'Videon hittades inte',
+  videoNotFoundHint: 'Länken kan vara fel, eller så har videon tagits bort eller är inte klar än.',
+  chapters: 'Kapitel',
+  chapterCount: {
+    one: '{count} kapitel',
+    other: '{count} kapitel',
+  },
+  currentChapter: 'Spelas nu',
+  transcript: 'Transkription',
+  search: 'Sök...',
+  noResults: 'Inga träffar',
+  poweredBy: 'Drivs av',
+  lightMode: 'Byt till ljust läge',
+  darkMode: 'Byt till mörkt läge',
+  showMore: 'Visa mer',
+  showLess: 'Visa mindre',
+  download: 'Ladda ned',
+  downloadFailed: 'Nedladdningen kunde inte starta. Försök igen om en stund.',
+  share: 'Dela',
+  shareTitle: 'Dela den här videon',
+  shareLink: 'Länk',
+  shareStartAt: 'Börja vid {time}',
+  shareEmbed: 'Inbäddningskod',
+  shareNative: 'Dela med en app…',
+  publishedOn: 'Publicerad {date}',
+  reactions: 'Reaktioner',
+  moreReactions: 'Fler reaktioner',
+  reactionCount: {
+    one: '{label}: {count} reaktion',
+    other: '{label}: {count} reaktioner',
+  },
+  reactionFailed: 'Din reaktion sparades inte. Försök igen.',
+  reactionHeart: 'Älskar',
+  reactionFire: 'Grymt',
+  reactionClap: 'Applåder',
+  reactionLaugh: 'Roligt',
+  reactionMindblown: 'Häpnadsväckande',
+  reactionSad: 'Ledsen',
+};
+
+export default watch;

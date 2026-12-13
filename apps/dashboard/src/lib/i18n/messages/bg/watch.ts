@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Зареждане...',
+  videoNotFound: 'Видеоклипът не е намерен',
+  videoNotFoundHint: 'Връзката може да е грешна или видеоклипът е изтрит или все още не е готов.',
+  chapters: 'Глави',
+  chapterCount: {
+    one: '{count} глава',
+    other: '{count} глави',
+  },
+  currentChapter: 'Възпроизвежда се',
+  transcript: 'Транскрипция',
+  search: 'Търсене...',
+  noResults: 'Няма намерени съвпадения',
+  poweredBy: 'Задвижвано от',
+  lightMode: 'Превключване към светъл режим',
+  darkMode: 'Превключване към тъмен режим',
+  showMore: 'Показване на повече',
+  showLess: 'Показване на по-малко',
+  download: 'Изтегляне',
+  downloadFailed: 'Изтеглянето не можа да започне. Опитайте отново след малко.',
+  share: 'Споделяне',
+  shareTitle: 'Споделяне на видеоклипа',
+  shareLink: 'Връзка',
+  shareStartAt: 'Начало от {time}',
+  shareEmbed: 'Код за вграждане',
+  shareNative: 'Споделяне с приложение…',
+  publishedOn: 'Публикуван на {date}',
+  reactions: 'Реакции',
+  moreReactions: 'Още реакции',
+  reactionCount: {
+    one: '{label}: {count} реакция',
+    other: '{label}: {count} реакции',
+  },
+  reactionFailed: 'Реакцията ви не беше запазена. Опитайте отново.',
+  reactionHeart: 'Харесва ми',
+  reactionFire: 'Огън',
+  reactionClap: 'Аплодисменти',
+  reactionLaugh: 'Забавно',
+  reactionMindblown: 'Впечатляващо',
+  reactionSad: 'Тъжно',
+};
+
+export default watch;
