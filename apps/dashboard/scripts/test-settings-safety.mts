@@ -42,7 +42,7 @@ function token(sub: string, org: string, iat = 1): string {
 
 /* ─── Writes bound to the organization they were edited in ─── */
 
-test('a write bound to organization A is never sent once the session is organization B', async () => {
+test('a write bound to organization A is never sent once the session is organization B', async (t) => {
   store.set(TOKEN_KEY, token('u1', 'orgA'));
   const bound = currentIdentity();
   assert.deepEqual(bound, { userId: 'u1', orgId: 'orgA' });
@@ -65,10 +65,13 @@ test('a write bound to organization A is never sent once the session is organiza
   assert.equal(sent.length, 0);
 
   // A refreshed token for the same account and organization (password change) still saves.
-  store.set(TOKEN_KEY, token('u1', 'orgA', 2));
+  const now = Date.now();
+  const refreshed = token('u1', 'orgA', 2);
+  store.set(TOKEN_KEY, refreshed);
+  t.mock.method(Date, 'now', () => now + 2000);
   await api('/v1/settings', { method: 'PATCH', body: '{}', session: bound });
   assert.equal(sent.length, 1);
-  assert.equal((sent[0]!.init.headers as Record<string, string>).Authorization, `Bearer ${token('u1', 'orgA', 2)}`);
+  assert.equal((sent[0]!.init.headers as Record<string, string>).Authorization, `Bearer ${refreshed}`);
   assert.ok(!('session' in (sent[0]!.init.headers as object)));
 });
 

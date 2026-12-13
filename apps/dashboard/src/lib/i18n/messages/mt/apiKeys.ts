@@ -27,6 +27,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Irrevoka ċavetta tal-API',
   revokeConfirm: 'Żgur li trid tirrevoka “{name}”?',
   revokeWarning: 'L-applikazzjonijiet li jużaw din iċ-ċavetta jitilfu l-aċċess minnufih.',
+  failedPermissions: 'Ma setgħux jitgħabbew il-permessi tiegħek għaċ-ċwievet tal-API.',
   failedLoad: 'Iċ-ċwievet tal-API ma setgħux jitgħabbew',
   failedCreate: 'Iċ-ċavetta ma setgħetx tinħoloq',
   failedRevoke: 'Iċ-ċavetta ma setgħetx tiġi revokata',
@@ -39,6 +40,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Ara l-lista tal-vidjows, id-dettalji tad-daqq u l-analitika.',
   writeHint: 'Ukoll tella’, editja u ħassar vidjows u ibdel l-issettjar.',
   expires: 'Jiskadi',
+  expiresSoon: 'Jiskadi dalwaqt',
   expired: 'Skada',
   days: {
     one: '{count} jum',

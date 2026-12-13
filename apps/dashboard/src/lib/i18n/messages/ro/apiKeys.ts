@@ -25,6 +25,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Revocă cheia API',
   revokeConfirm: 'Sigur doriți să revocați „{name}”?',
   revokeWarning: 'Orice aplicație care folosește această cheie va pierde accesul imediat.',
+  failedPermissions: 'Nu s-au putut încărca permisiunile tale pentru cheile API.',
   failedLoad: 'Cheile API nu au putut fi încărcate',
   failedCreate: 'Cheia nu a putut fi creată',
   failedRevoke: 'Cheia nu a putut fi revocată',
@@ -37,6 +38,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Listare videoclipuri și vizualizare detalii de redare și statistici.',
   writeHint: 'Include și încărcarea, editarea, ștergerea videoclipurilor și modificarea setărilor.',
   expires: 'Expiră',
+  expiresSoon: 'Expiră în curând',
   expired: 'Expirată',
   days: {
     one: '{count} zi',

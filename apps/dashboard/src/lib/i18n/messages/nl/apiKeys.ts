@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'API-sleutel intrekken',
   revokeConfirm: 'Weet je zeker dat je ‘{name}’ wilt intrekken?',
   revokeWarning: 'Applicaties die deze sleutel gebruiken, verliezen meteen hun toegang.',
+  failedPermissions: 'Je rechten voor API-sleutels konden niet worden geladen.',
   failedLoad: 'API-sleutels konden niet worden geladen',
   failedCreate: 'De sleutel kon niet worden aangemaakt',
   failedRevoke: 'De sleutel kon niet worden ingetrokken',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Video’s weergeven en afspeelgegevens en statistieken bekijken.',
   writeHint: 'Ook video’s uploaden, bewerken en verwijderen en instellingen wijzigen.',
   expires: 'Verloopt',
+  expiresSoon: 'Verloopt binnenkort',
   expired: 'Verlopen',
   days: {
     one: '{count} dag',

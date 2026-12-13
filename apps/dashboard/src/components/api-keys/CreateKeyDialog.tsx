@@ -55,6 +55,7 @@ export function CreateKeyDialog({ url, readOnly, onCreated, onClose }: {
             { value: 'read', label: k.read, detail: k.readHint },
             { value: 'write', label: k.write, detail: k.writeHint, disabled: readOnly },
           ]} />
+          {readOnly && <p className="text-xs text-fg-muted">{t.billing.readonlyBanner}</p>}
           <Select label={k.expires} value={preset} onChange={(e) => setPreset(e.target.value)}>
             <option value="never">{t.common.never}</option>
             {[30, 90].map(days => <option key={days} value={days}>{fmt.plural(days, k.days)}</option>)}

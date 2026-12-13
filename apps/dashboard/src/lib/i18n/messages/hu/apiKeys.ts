@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'API-kulcs visszavonása',
   revokeConfirm: 'Biztosan visszavonja a(z) „{name}” kulcsot?',
   revokeWarning: 'A kulcsot használó alkalmazások azonnal elveszítik hozzáférésüket.',
+  failedPermissions: 'Nem sikerült betölteni az API-kulcsokhoz tartozó jogosultságaidat.',
   failedLoad: 'Nem sikerült betölteni az API-kulcsokat',
   failedCreate: 'Nem sikerült létrehozni a kulcsot',
   failedRevoke: 'Nem sikerült visszavonni a kulcsot',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Videók listázása, lejátszási adatok és elemzések megtekintése.',
   writeHint: 'Emellett videók feltöltése, szerkesztése, törlése és beállítások módosítása.',
   expires: 'Lejárat',
+  expiresSoon: 'Hamarosan lejár',
   expired: 'Lejárt',
   days: {
     one: '{count} nap',

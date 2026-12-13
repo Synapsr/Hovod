@@ -26,6 +26,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Unieważnij klucz API',
   revokeConfirm: 'Czy na pewno chcesz unieważnić „{name}”?',
   revokeWarning: 'Wszystkie aplikacje korzystające z tego klucza natychmiast utracą dostęp.',
+  failedPermissions: 'Nie udało się wczytać Twoich uprawnień do kluczy API.',
   failedLoad: 'Nie udało się wczytać kluczy API',
   failedCreate: 'Nie udało się utworzyć klucza',
   failedRevoke: 'Nie udało się unieważnić klucza',
@@ -38,6 +39,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Wyświetlanie listy filmów, szczegółów odtwarzania i statystyk.',
   writeHint: 'Dodatkowo przesyłanie, edycja i usuwanie filmów oraz zmiana ustawień.',
   expires: 'Wygasa',
+  expiresSoon: 'Wkrótce wygaśnie',
   expired: 'Wygasł',
   days: {
     one: '{count} dzień',

@@ -25,6 +25,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Odvolať API kľúč',
   revokeConfirm: 'Naozaj chcete odvolať „{name}“?',
   revokeWarning: 'Všetky aplikácie používajúce tento kľúč okamžite stratia prístup.',
+  failedPermissions: 'Nepodarilo sa načítať vaše povolenia pre kľúče API.',
   failedLoad: 'Nepodarilo sa načítať API kľúče',
   failedCreate: 'Nepodarilo sa vytvoriť kľúč',
   failedRevoke: 'Nepodarilo sa odvolať kľúč',
@@ -37,6 +38,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Zobrazenie zoznamu videí, detailov prehrávania a analytiky.',
   writeHint: 'Navyše nahrávanie, úprava a odstraňovanie videí a zmena nastavení.',
   expires: 'Platnosť do',
+  expiresSoon: 'Čoskoro vyprší',
   expired: 'Vypršal',
   days: {
     one: '{count} deň',

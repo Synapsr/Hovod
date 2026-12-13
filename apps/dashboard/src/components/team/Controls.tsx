@@ -12,7 +12,7 @@ export function RadioCards({ legend, name, choices }: {
     <fieldset className="min-w-0 space-y-2">
       <legend className="mb-2 text-sm font-semibold">{legend}</legend>
       {choices.map(({ value, label, detail, disabled }, index) => (
-        <label key={value} className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-strong p-3 has-checked:border-accent-text has-checked:bg-accent-subtle has-disabled:cursor-default has-disabled:border-border">
+        <label key={value} className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-strong p-3 has-checked:border-accent-text has-checked:bg-accent-subtle has-disabled:cursor-default has-disabled:border-border has-disabled:opacity-50">
           <input type="radio" name={name} value={value} defaultChecked={index === 0} disabled={disabled}
             className="mt-0.5 size-4 shrink-0 accent-accent" />
           <span>
@@ -66,7 +66,7 @@ export function PlanUsage({ count, limit, label, warning, testId }: {
 
 // Keep expiry labels and available quota current on a page left open.
 export function useExpiryClock(items: { expiresAt: string | null }[] | undefined) {
-  const [, tick] = useState(0);
+  const [minute, tick] = useState(0);
   const now = Date.now();
   const next = items?.reduce((deadline, item) => {
     const time = item.expiresAt ? Date.parse(item.expiresAt) : 0;
@@ -74,8 +74,8 @@ export function useExpiryClock(items: { expiresAt: string | null }[] | undefined
   }, Infinity);
   useEffect(() => {
     if (!next || !Number.isFinite(next)) return;
-    const timer = window.setTimeout(() => tick(n => n + 1), Math.min(60_000, next - now));
+    const timer = window.setTimeout(() => tick(n => n + 1), Math.min(60_000, next - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [now, next]);
+  }, [minute, next]);
   return now;
 }

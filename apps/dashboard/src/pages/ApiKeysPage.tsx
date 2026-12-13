@@ -50,7 +50,7 @@ export function ApiKeysPage() {
     if (!value) return t.common.never;
     switch (expiryStatus(value, now)) {
       case 'expired': return <Badge tone="danger" title={fmt.date(value)}>{k.expired}</Badge>;
-      case 'soon': return <Badge tone="warning" icon={<IconClock size={12} />}>{date(value)}</Badge>;
+      case 'soon': return <Badge tone="warning" icon={<IconClock size={12} />}><span className="sr-only">{k.expiresSoon} </span>{date(value)}</Badge>;
       default: return date(value);
     }
   }
@@ -67,7 +67,7 @@ export function ApiKeysPage() {
       </header>
       {!me && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm text-fg-muted">
-          {t.common.failedToLoad}<Button size="sm" onClick={refetch}>{t.common.retry}</Button>
+          {k.failedPermissions}<Button size="sm" onClick={refetch}>{t.common.retry}</Button>
         </div>
       )}
       {role === 'member' && (

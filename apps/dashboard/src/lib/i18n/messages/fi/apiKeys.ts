@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Peruuta API-avain',
   revokeConfirm: 'Haluatko varmasti peruuttaa avaimen ”{name}”?',
   revokeWarning: 'Tätä avainta käyttävät sovellukset menettävät käyttöoikeuden heti.',
+  failedPermissions: 'API-avainten käyttöoikeuksiasi ei voitu ladata.',
   failedLoad: 'API-avaimia ei voitu ladata',
   failedCreate: 'Avainta ei voitu luoda',
   failedRevoke: 'Avainta ei voitu peruuttaa',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Videoiden listaus sekä toistotietojen ja analytiikan katselu.',
   writeHint: 'Lisäksi videoiden lähetys, muokkaus ja poisto sekä asetusten muuttaminen.',
   expires: 'Vanhenee',
+  expiresSoon: 'Vanhenee pian',
   expired: 'Vanhentunut',
   days: {
     one: '{count} päivä',

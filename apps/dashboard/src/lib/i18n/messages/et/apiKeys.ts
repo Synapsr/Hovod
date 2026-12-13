@@ -24,6 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Tühista API-võti',
   revokeConfirm: 'Kas tühistada võti „{name}“?',
   revokeWarning: 'Seda võtit kasutavad rakendused kaotavad kohe juurdepääsu.',
+  failedPermissions: 'Teie API-võtmete õigusi ei saanud laadida.',
   failedLoad: 'API-võtmeid ei saanud laadida',
   failedCreate: 'Võtme loomine nurjus',
   failedRevoke: 'Võtme tühistamine nurjus',
@@ -36,6 +37,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Videote loetlemine, taasesituse andmete ja analüütika vaatamine.',
   writeHint: 'Lisaks videote üleslaadimine, muutmine ja kustutamine ning seadete muutmine.',
   expires: 'Aegub',
+  expiresSoon: 'Aegub peagi',
   expired: 'Aegunud',
   days: {
     one: '{count} päev',

@@ -25,6 +25,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Atšaukti API raktą',
   revokeConfirm: 'Ar tikrai atšaukti raktą „{name}“?',
   revokeWarning: 'Šį raktą naudojančios programos iškart neteks prieigos.',
+  failedPermissions: 'Nepavyko įkelti jūsų API raktų leidimų.',
   failedLoad: 'Nepavyko įkelti API raktų',
   failedCreate: 'Nepavyko sukurti rakto',
   failedRevoke: 'Nepavyko atšaukti rakto',
@@ -37,6 +38,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Peržiūrėti vaizdo įrašų sąrašą, atkūrimo duomenis ir analitiką.',
   writeHint: 'Taip pat įkelti, redaguoti ir ištrinti vaizdo įrašus bei keisti nustatymus.',
   expires: 'Galioja iki',
+  expiresSoon: 'Netrukus baigs galioti',
   expired: 'Nebegalioja',
   days: {
     one: '{count} diena',

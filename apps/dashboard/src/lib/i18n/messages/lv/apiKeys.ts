@@ -25,6 +25,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Atsaukt API atslēgu',
   revokeConfirm: 'Vai tiešām atsaukt atslēgu “{name}”?',
   revokeWarning: 'Lietotnes, kas izmanto šo atslēgu, uzreiz zaudēs piekļuvi.',
+  failedPermissions: 'Neizdevās ielādēt jūsu API atslēgu atļaujas.',
   failedLoad: 'Neizdevās ielādēt API atslēgas',
   failedCreate: 'Neizdevās izveidot atslēgu',
   failedRevoke: 'Neizdevās atsaukt atslēgu',
@@ -37,6 +38,7 @@ const apiKeys: Messages<'apiKeys'> = {
   readHint: 'Skatīt video sarakstu, atskaņošanas datus un analītiku.',
   writeHint: 'Arī augšupielādēt, rediģēt un dzēst video un mainīt iestatījumus.',
   expires: 'Derīgs līdz',
+  expiresSoon: 'Drīz beigsies derīgums',
   expired: 'Beidzies derīgums',
   days: {
     zero: '{count} dienu',
