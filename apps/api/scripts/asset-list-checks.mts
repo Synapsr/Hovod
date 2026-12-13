@@ -36,7 +36,6 @@ export async function checkAssetList(db: ReturnType<typeof createDb>['db']) {
     created_at: 'abcdefg', '-created_at': 'gfedcba',
     title: 'bcdfaeg', '-title': 'geafdcb',
     duration: 'badgcef', '-duration': 'gdabfec',
-    views: 'cdefbga', '-views': 'agbfedc',
   };
   for (const [sort, expected] of Object.entries(orders)) {
     let cursor: string | null = null;
@@ -46,7 +45,6 @@ export async function checkAssetList(db: ReturnType<typeof createDb>['db']) {
       assert.equal(result.data.length, 1);
       const [asset] = result.data;
       assert.equal(asset.views30d, expectedViews.get(asset.id) ?? 0);
-      assert.ok(!('rankViews' in asset));
       seen += asset.id;
       assert.ok(seen.length <= rows.length, sort);
       cursor = result.pagination.nextCursor;
@@ -54,9 +52,14 @@ export async function checkAssetList(db: ReturnType<typeof createDb>['db']) {
     } while (cursor);
     assert.equal(seen, expected, sort);
   }
-  const ranked = await list({ sort: '-views', limit: 1 });
-  assert.ok(!('views30d' in ranked.data[0]) && !('rankViews' in ranked.data[0]));
-  await assert.rejects(list({ sort: 'views', cursor: ranked.pagination.nextCursor }), { statusCode: 400 });
+  assert.deepEqual(await list({ cursor: '' }), initial);
+  const first = await list({ sort: '-duration', limit: 1 });
+  await assert.rejects(list({ sort: 'duration', cursor: first.pagination.nextCursor }), { statusCode: 400 });
+  for (const values of [['+275760-09-13T00:00:00.000Z', 'a'], ['created_at', '-000001-01-01T00:00:00.000Z', 'a']]) {
+    const cursor = Buffer.from(JSON.stringify(values)).toString('base64url');
+    const sort = values.length === 2 ? '-created_at' : 'created_at';
+    await assert.rejects(list({ sort, cursor }), { statusCode: 400 });
+  }
 
   await db.insert(assets).values([
     { ...rows[0], id: 'h', playbackId: 'url', sourceType: SOURCE_TYPE.URL },

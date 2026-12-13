@@ -49,7 +49,7 @@ async function statusCounts(db: Db, filters: SQL[]) {
   };
 }
 
-function recentViews(db: Db, orgId: string, ids?: string[]) {
+function recentViews(db: Db, orgId: string, ids: string[]) {
   const s = alias(playbackSessions, 's');
   return db.select({ assetId: s.assetId, views: count().as('views') })
     .from(s)
@@ -57,16 +57,14 @@ function recentViews(db: Db, orgId: string, ids?: string[]) {
       eq(s.orgId, orgId),
       gte(s.startedAt, periodStart('30d')!),
       sql.raw(VIEW_COND),
-      ids && inArray(s.assetId, ids),
+      inArray(s.assetId, ids),
     ))
     .groupBy(s.assetId);
 }
 
-type PageRow = Pick<typeof assets.$inferSelect, 'id' | 'title' | 'durationSec' | 'createdAt'> & {
-  rankViews?: number;
-};
+type PageRow = Pick<typeof assets.$inferSelect, 'id' | 'title' | 'durationSec' | 'createdAt'>;
 
-function sortKey(sort: Sort, views: SQL<number>): {
+function sortKey(sort: Sort): {
   column: SQLWrapper;
   value: (row: PageRow) => string | number | null;
 } {
@@ -77,20 +75,17 @@ function sortKey(sort: Sort, views: SQL<number>): {
     case 'duration':
     case '-duration':
       return { column: assets.durationSec, value: (row: PageRow) => row.durationSec };
-    case 'views':
-    case '-views':
-      return { column: views, value: (row: PageRow) => row.rankViews! };
     case 'created_at':
     case '-created_at':
       return { column: assets.createdAt, value: (row: PageRow) => row.createdAt.toISOString() };
   }
 }
 
-function pageOrder(sort: Sort, views: SQL<number>, token?: string) {
+function pageOrder(sort: Sort, token?: string) {
   const descending = sort.startsWith('-');
   const order = descending ? desc : asc;
   const after = descending ? lt : gt;
-  const { column, value } = sortKey(sort, views);
+  const { column, value } = sortKey(sort);
   const cursorFor = (row: PageRow) => encodeCursor({ key: value(row), id: row.id }, sort);
 
   // Unknown durations follow all known values in either direction.
@@ -118,15 +113,9 @@ export async function listAssets(db: Db, orgId: string, query: AssetListQuery) {
   if (query.sourceType) filters.push(eq(assets.sourceType, query.sourceType));
   if (query.q) filters.push(like(assets.title, `%${escapeLikePattern(query.q)}%`));
 
-  // Ranking needs the whole organization's aggregate. Other sorts only look up
-  // views for the returned ids, and only if the caller asked for them.
-  const byViews = sort === 'views' || sort === '-views';
-  const ranked = recentViews(db, orgId).as('ranked');
-  const views = sql<number>`coalesce(${ranked.views}, 0)`.mapWith(Number);
-  const { orderBy, cursorFor, where } = pageOrder(sort, views, query.cursor);
+  const { orderBy, cursorFor, where } = pageOrder(sort, query.cursor);
   const columns = query.fields === 'full' ? LIST_COLUMNS_FULL : LIST_COLUMNS;
-  const selection = db.select({ ...columns, ...(byViews ? { rankViews: views } : {}) }).from(assets);
-  const rows = await (byViews ? selection.leftJoin(ranked, eq(assets.id, ranked.assetId)) : selection)
+  const rows = await db.select(columns).from(assets)
     .where(and(...filters, query.status && inArray(assets.status, query.status), where))
     .orderBy(...orderBy)
     .limit(limit + 1);
@@ -144,18 +133,18 @@ export async function listAssets(db: Db, orgId: string, query: AssetListQuery) {
 
   const includeViews = query.include?.includes('views');
   const pageViews = new Map<string, number>();
-  if (includeViews && !byViews && page.length) {
+  if (includeViews && page.length) {
     for (const row of await recentViews(db, orgId, page.map((asset) => asset.id))) {
       pageViews.set(row.assetId, row.views);
     }
   }
 
   return {
-    data: page.map(({ rankViews, ...asset }) => ({
+    data: page.map((asset) => ({
       ...asset,
       thumbnailUrl: getThumbnailUrl(asset.id, asset.status, asset.customThumbnailKey),
       hasCustomThumbnail: !!asset.customThumbnailKey,
-      ...(includeViews ? { views30d: rankViews ?? pageViews.get(asset.id) ?? 0 } : {}),
+      ...(includeViews ? { views30d: pageViews.get(asset.id) ?? 0 } : {}),
     })),
     ...(counts && { counts }),
     pagination: {

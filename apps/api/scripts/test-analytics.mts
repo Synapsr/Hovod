@@ -416,7 +416,7 @@ console.log('\n[C] asset list pagination, counts and views');
   const { db, pool } = createDb(dbUrl('hovod_wpa_ingest'));
   try {
     await checkAssetList(db);
-    console.log('  ok   all eight sorts, filters and analytics');
+    console.log('  ok   all six sorts, filters and analytics');
   } finally {
     await pool.end();
   }

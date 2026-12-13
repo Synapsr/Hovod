@@ -75,7 +75,7 @@ test('LIKE wildcards in a search term are escaped', () => {
 });
 
 test('sort cursors validate direction, key type and id', () => {
-  for (const [sort, key] of [['views', 0], ['duration', null], ['duration', 12], ['title', '雪'.repeat(255)],
+  for (const [sort, key] of [['duration', 0], ['duration', null], ['duration', 12], ['title', '雪'.repeat(255)],
     ['created_at', '2026-01-02T03:04:05.000Z']]) {
     const cursor = { key, id: 'a' };
     const token = encodeCursor(cursor, sort);
@@ -83,8 +83,18 @@ test('sort cursors validate direction, key type and id', () => {
     assert.equal(decodeCursor(token, '-' + sort), null);
     assert.equal(decodeCursor(token, '-created_at'), null);
   }
-  for (const [sort, key] of [['views', null], ['views', -1], ['duration', '4'], ['duration', 1.1],
+  for (const [sort, key] of [['duration', -1], ['duration', '4'], ['duration', 1.1],
     ['title', 9], ['title', 'a'.repeat(256)], ['created_at', '2026-02-31T00:00:00.000Z']]) {
     assert.equal(decodeCursor(encodeCursor({ key, id: 'a' }, sort), sort), null);
+  }
+});
+
+test('creation cursors accept only years from 1970 through 2038', () => {
+  for (const sort of ['created_at', '-created_at']) {
+    for (const year of ['-000001', '1969', '1970', '2038', '2039', '+275760']) {
+      const cursor = { key: `${year}-01-01T00:00:00.000Z`, id: 'a' };
+      const expected = year === '1970' || year === '2038' ? cursor : null;
+      assert.deepEqual(decodeCursor(encodeCursor(cursor, sort), sort), expected);
+    }
   }
 });

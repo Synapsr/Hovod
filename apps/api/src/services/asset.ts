@@ -1,10 +1,9 @@
-import type { AssetListQuery } from './asset-list.js';
 import { eq, and } from 'drizzle-orm';
-import { assets } from '@hovod/db';
-import { S3_PATHS } from '@hovod/db';
+import { assets, S3_PATHS } from '@hovod/db';
 import { db } from '../db.js';
 import { env, appUrl } from '../env.js';
 import { NotFoundError } from '../middleware/error-handler.js';
+import type { AssetListQuery } from './asset-list.js';
 
 /**
  * Find an asset by ID inside an organization, or throw NotFoundError.
@@ -75,9 +74,13 @@ export function decodeCursor(token: string, sort: Sort): AssetCursor | null {
     if (typeof id !== 'string' || !id || id.length > 36) return null;
     switch (sort) {
       case 'created_at':
-      case '-created_at':
-        if (typeof key !== 'string' || new Date(key).toISOString() !== key) return null;
+      case '-created_at': {
+        if (typeof key !== 'string') return null;
+        const date = new Date(key);
+        const year = date.getUTCFullYear();
+        if (year < 1970 || year > 2038 || date.toISOString() !== key) return null;
         break;
+      }
       case 'title':
       case '-title':
         if (typeof key !== 'string' || [...key].length > 255) return null;
@@ -87,9 +90,6 @@ export function decodeCursor(token: string, sort: Sort): AssetCursor | null {
         if (key === null) break;
         if (!Number.isSafeInteger(key) || key < 0) return null;
         break;
-      case 'views':
-      case '-views':
-        if (!Number.isSafeInteger(key) || key < 0) return null;
     }
     return { key, id };
   } catch {
