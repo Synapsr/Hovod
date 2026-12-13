@@ -12,7 +12,13 @@ const richText: Messages<'richText'> = {
   applyLink: 'Applika',
   removeLink: 'Neħħi l-link',
   invalidLink: 'Daħħal indirizz tal-web (https://…) jew link tal-email (mailto:…).',
-  charactersLeft: 'Karattri li fadal: {count}',
+  charactersLeft: {
+    one: 'Fadal {count} karattru',
+    two: 'Fadal {count} karattri',
+    few: 'Fadal {count} karattri',
+    many: 'Fadal {count}-il karattru',
+    other: 'Fadal {count} karattru',
+  },
 };
 
 export default richText;

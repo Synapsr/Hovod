@@ -2,7 +2,13 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Membri',
-  subtitle: 'Membri fl-organizzazzjoni: {count}',
+  subtitle: {
+    one: '{count} membru fl-organizzazzjoni',
+    two: '{count} membri fl-organizzazzjoni',
+    few: '{count} membri fl-organizzazzjoni',
+    many: '{count}-il membru fl-organizzazzjoni',
+    other: '{count} membru fl-organizzazzjoni',
+  },
   member: 'Membru',
   role: 'Rwol',
   joined: 'Data tas-sħubija',
@@ -32,10 +38,14 @@ const members: Messages<'members'> = {
   failedInvite: 'L-istedina ma setgħetx tinħoloq.',
   failedRevokeInvite: 'L-istedina ma setgħetx tiġi kkanċellata',
   failedLoadInvitations: 'L-istediniet ma setgħux jitgħabbew',
-  oneMember: 'Membri fl-organizzazzjoni: {count}',
   noMembers: 'Għad m’hemmx membri',
-  seats: 'Postijiet użati, inklużi l-istediniet pendenti: {count} minn {limit}',
-  oneSeat: 'Postijiet użati: {count} minn {limit}',
+  seats: {
+    one: 'Postijiet użati: {used} minn {count}',
+    two: 'Postijiet użati: {used} minn {count}, inklużi l-istediniet pendenti',
+    few: 'Postijiet użati: {used} minn {count}, inklużi l-istediniet pendenti',
+    many: 'Postijiet użati: {used} minn {count}, inklużi l-istediniet pendenti',
+    other: 'Postijiet użati: {used} minn {count}, inklużi l-istediniet pendenti',
+  },
   memberHint: 'Tella’ u mmaniġġja vidjows, ara l-analitika u d-dettalji taċ-ċwievet tal-API.',
   adminHint: 'Ukoll stieden u neħħi membri u mmaniġġja ċ-ċwievet tal-API.',
   linkCreated: 'Inħolqot il-link tal-istedina',

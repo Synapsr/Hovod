@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Jelenlegi jelszó',
   currentPasswordRequired: 'Adja meg jelenlegi jelszavát',
   newPassword: 'Új jelszó',
-  newPasswordHint: 'Legalább {count} karakter.',
+  newPasswordHint: {
+    one: 'Legalább {count} karakter.',
+    other: 'Legalább {count} karakter.',
+  },
   confirmPassword: 'Új jelszó megerősítése',
-  passwordTooShort: 'Használjon legalább {count} karaktert.',
-  passwordTooLong: 'Legfeljebb {count} karaktert használjon.',
+  passwordTooShort: {
+    one: 'Használjon legalább {count} karaktert.',
+    other: 'Használjon legalább {count} karaktert.',
+  },
+  passwordTooLong: {
+    one: 'Legfeljebb {count} karaktert használjon.',
+    other: 'Legfeljebb {count} karaktert használjon.',
+  },
   passwordMismatch: 'A jelszavak nem egyeznek.',
   wrongCurrentPassword: 'A jelenlegi jelszó hibás.',
   tooManyAttempts: 'Túl sok próbálkozás. Várjon egy percet és próbálja újra.',

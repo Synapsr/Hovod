@@ -2,8 +2,13 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Tráchtanna',
-  count_one: '{count} trácht',
-  count_other: 'Líon na dtráchtanna: {count}',
+  count: {
+    one: '{count} trácht',
+    two: '{count} thrácht',
+    few: '{count} thrácht',
+    many: '{count} dtrácht',
+    other: '{count} trácht',
+  },
   sort: 'Sórtáil tráchtanna',
   sortNewest: 'Na cinn is nua ar dtús',
   sortOldest: 'Na cinn is sine ar dtús',
@@ -24,9 +29,20 @@ const comments: Messages<'comments'> = {
   name: 'Ainm',
   email: 'Ríomhphost',
   invalidEmail: 'Cuir isteach seoladh ríomhphoist bailí.',
-  markers_one: '{count} trácht anseo',
-  markers_other: 'Tráchtanna anseo: {count}',
-  subset: 'Tá na tráchtanna is déanaí le feiceáil ({shown} as {total}). Ní dhéantar ach iad sin a shórtáil.',
+  markers: {
+    one: '{count} trácht anseo',
+    two: '{count} thrácht anseo',
+    few: '{count} thrácht anseo',
+    many: '{count} dtrácht anseo',
+    other: '{count} trácht anseo',
+  },
+  subset: {
+    one: 'Tá na tráchtanna is déanaí le feiceáil ({shown} as {count}). Ní dhéantar ach iad sin a shórtáil.',
+    two: 'Tá na tráchtanna is déanaí le feiceáil ({shown} as {count}). Ní dhéantar ach iad sin a shórtáil.',
+    few: 'Tá na tráchtanna is déanaí le feiceáil ({shown} as {count}). Ní dhéantar ach iad sin a shórtáil.',
+    many: 'Tá na tráchtanna is déanaí le feiceáil ({shown} as {count}). Ní dhéantar ach iad sin a shórtáil.',
+    other: 'Tá na tráchtanna is déanaí le feiceáil ({shown} as {count}). Ní dhéantar ach iad sin a shórtáil.',
+  },
 };
 
 export default comments;

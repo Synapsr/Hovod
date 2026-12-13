@@ -5,19 +5,37 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/hó',
   exclTax: 'adó nélkül',
-  featureEncoding: 'Havi {n} perc kódolás',
-  featureAi: 'Havi {n} perc MI-feldolgozás (átiratok, feliratok, fejezetek)',
-  featureStorage: '{n} GB tárhely',
-  featureMembers: '{n} csapattag',
-  featureApiKeys: '{n} API-kulcs',
+  featureEncoding: {
+    one: 'Havi {count} perc kódolás',
+    other: 'Havi {count} perc kódolás',
+  },
+  featureAi: {
+    one: 'Havi {count} perc MI-feldolgozás (átiratok, feliratok, fejezetek)',
+    other: 'Havi {count} perc MI-feldolgozás (átiratok, feliratok, fejezetek)',
+  },
+  featureStorage: {
+    one: '{count} GB tárhely',
+    other: '{count} GB tárhely',
+  },
+  featureMembers: {
+    one: '{count} csapattag',
+    other: '{count} csapattag',
+  },
+  featureApiKeys: {
+    one: '{count} API-kulcs',
+    other: '{count} API-kulcs',
+  },
   featureViews: 'Korlátlan megtekintés és sávszélesség',
-  featureStreaming: 'Adaptív HLS-streamelés 1080p felbontásig, lejátszó és nyilvános oldalak',
+  featureStreaming: 'Adaptív HLS-streamelés 8K felbontásig, lejátszó és nyilvános oldalak',
   featurePriority: 'Kiemelt támogatás',
   mostPopular: 'Legnépszerűbb',
   selectPlan: 'Kiválasztás',
   choosePlan: 'Csomagválasztás',
   selected: 'Kiválasztva',
-  trialLine: '{days} napos ingyenes próba · bankkártya szükséges · bármikor lemondható',
+  trialLine: {
+    one: '{count} napos ingyenes próba · bankkártya szükséges · bármikor lemondható',
+    other: '{count} napos ingyenes próba · bankkártya szükséges · bármikor lemondható',
+  },
   startTrial: 'Ingyenes próba indítása',
 };
 

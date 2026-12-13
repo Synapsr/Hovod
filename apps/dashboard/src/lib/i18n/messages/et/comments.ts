@@ -2,8 +2,10 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Kommentaarid',
-  count_one: '{count} kommentaar',
-  count_other: '{count} kommentaari',
+  count: {
+    one: '{count} kommentaar',
+    other: '{count} kommentaari',
+  },
   sort: 'Sordi kommentaare',
   sortNewest: 'Uuemad enne',
   sortOldest: 'Vanemad enne',
@@ -24,9 +26,14 @@ const comments: Messages<'comments'> = {
   name: 'Nimi',
   email: 'E-post',
   invalidEmail: 'Sisesta kehtiv e-posti aadress.',
-  markers_one: 'Siin on {count} kommentaar',
-  markers_other: 'Siin on {count} kommentaari',
-  subset: 'Kuvatud on uusimad {shown} kommentaari (kokku {total}). Sortimine kehtib ainult nende kohta.',
+  markers: {
+    one: 'Siin on {count} kommentaar',
+    other: 'Siin on {count} kommentaari',
+  },
+  subset: {
+    one: 'Kuvatud on uusimad {shown} kommentaari (kokku {count}). Sortimine kehtib ainult nende kohta.',
+    other: 'Kuvatud on uusimad {shown} kommentaari (kokku {count}). Sortimine kehtib ainult nende kohta.',
+  },
 };
 
 export default comments;

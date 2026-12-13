@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Praegune parool',
   currentPasswordRequired: 'Sisesta praegune parool',
   newPassword: 'Uus parool',
-  newPasswordHint: 'Vähemalt {count} tähemärki.',
+  newPasswordHint: {
+    one: 'Vähemalt {count} tähemärk.',
+    other: 'Vähemalt {count} tähemärki.',
+  },
   confirmPassword: 'Kinnita uus parool',
-  passwordTooShort: 'Kasutage vähemalt {count} tähemärki.',
-  passwordTooLong: 'Kasutage kuni {count} tähemärki.',
+  passwordTooShort: {
+    one: 'Kasutage vähemalt {count} tähemärki.',
+    other: 'Kasutage vähemalt {count} tähemärki.',
+  },
+  passwordTooLong: {
+    one: 'Kasutage kuni {count} tähemärki.',
+    other: 'Kasutage kuni {count} tähemärki.',
+  },
   passwordMismatch: 'Paroolid ei ühti.',
   wrongCurrentPassword: 'Praegune parool on vale.',
   tooManyAttempts: 'Liiga palju katseid. Oota minut ja proovi uuesti.',

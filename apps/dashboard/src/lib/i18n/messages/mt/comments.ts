@@ -2,8 +2,13 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Kummenti',
-  count_one: '{count} kumment',
-  count_other: 'Għadd ta’ kummenti: {count}',
+  count: {
+    one: '{count} kumment',
+    two: '{count} kummenti',
+    few: '{count} kummenti',
+    many: '{count}-il kumment',
+    other: '{count} kumment',
+  },
   sort: 'Ordna l-kummenti',
   sortNewest: 'L-aktar ġodda l-ewwel',
   sortOldest: 'L-eqdem l-ewwel',
@@ -24,9 +29,20 @@ const comments: Messages<'comments'> = {
   name: 'Isem',
   email: 'Indirizz elettroniku',
   invalidEmail: 'Daħħal indirizz elettroniku validu.',
-  markers_one: '{count} kumment hawn',
-  markers_other: 'Kummenti hawn: {count}',
-  subset: 'Qed jintwerew l-aħħar kummenti ({shown} minn {total}). L-ordni tapplika għal dawn biss.',
+  markers: {
+    one: '{count} kumment hawn',
+    two: '{count} kummenti hawn',
+    few: '{count} kummenti hawn',
+    many: '{count}-il kumment hawn',
+    other: '{count} kumment hawn',
+  },
+  subset: {
+    one: 'Qed jintwerew l-aħħar kummenti ({shown} minn {count}). L-ordni tapplika għal dawn biss.',
+    two: 'Qed jintwerew l-aħħar kummenti ({shown} minn {count}). L-ordni tapplika għal dawn biss.',
+    few: 'Qed jintwerew l-aħħar kummenti ({shown} minn {count}). L-ordni tapplika għal dawn biss.',
+    many: 'Qed jintwerew l-aħħar kummenti ({shown} minn {count}). L-ordni tapplika għal dawn biss.',
+    other: 'Qed jintwerew l-aħħar kummenti ({shown} minn {count}). L-ordni tapplika għal dawn biss.',
+  },
 };
 
 export default comments;

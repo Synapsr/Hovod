@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Saját szerver dokumentációja',
   trialEndsOn: 'Az ingyenes próba vége: {date}. Ezután indul a csomagja',
   trialUsage: 'A próba kerete a teljes próbaidőre szól. A csomag kerete az indulásától érvényes.',
-  trialLeft: 'Ingyenes próba · még {n} nap',
-  trialLeftOne: 'Ingyenes próba · még 1 nap',
+  trialLeft: {
+    one: 'Ingyenes próba · még {count} nap',
+    other: 'Ingyenes próba · még {count} nap',
+  },
   trialLeftToday: 'Ingyenes próba · ma lejár',
   trialLeftTitle: 'Az ingyenes próba vége: {date}. Addig kisebb keretek érvényesek.',
   endTrialNow: 'Előfizetés indítása most',

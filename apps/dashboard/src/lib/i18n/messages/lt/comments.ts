@@ -2,8 +2,11 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Komentarai',
-  count_one: '{count} komentaras',
-  count_other: 'Komentarų: {count}',
+  count: {
+    one: '{count} komentaras',
+    few: '{count} komentarai',
+    other: '{count} komentarų',
+  },
   sort: 'Rikiuoti komentarus',
   sortNewest: 'Pirma naujausi',
   sortOldest: 'Pirma seniausi',
@@ -24,9 +27,16 @@ const comments: Messages<'comments'> = {
   name: 'Vardas',
   email: 'El. paštas',
   invalidEmail: 'Įveskite galiojantį el. pašto adresą.',
-  markers_one: 'Čia yra {count} komentaras',
-  markers_other: 'Komentarų čia: {count}',
-  subset: 'Rodomi tik naujausi komentarai ({shown} iš {total}). Rikiuojami tik jie.',
+  markers: {
+    one: 'Čia yra {count} komentaras',
+    few: 'Čia yra {count} komentarai',
+    other: 'Čia yra {count} komentarų',
+  },
+  subset: {
+    one: 'Rodomi tik naujausi komentarai ({shown} iš {count}). Rikiuojami tik jie.',
+    few: 'Rodomi tik naujausi komentarai ({shown} iš {count}). Rikiuojami tik jie.',
+    other: 'Rodomi tik naujausi komentarai ({shown} iš {count}). Rikiuojami tik jie.',
+  },
 };
 
 export default comments;

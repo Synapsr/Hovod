@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Τρέχων κωδικός',
   currentPasswordRequired: 'Εισαγάγετε τον τρέχοντα κωδικό',
   newPassword: 'Νέος κωδικός',
-  newPasswordHint: 'Τουλάχιστον {count} χαρακτήρες.',
+  newPasswordHint: {
+    one: 'Τουλάχιστον {count} χαρακτήρας.',
+    other: 'Τουλάχιστον {count} χαρακτήρες.',
+  },
   confirmPassword: 'Επιβεβαίωση νέου κωδικού',
-  passwordTooShort: 'Χρησιμοποιήστε τουλάχιστον {count} χαρακτήρες.',
-  passwordTooLong: 'Χρησιμοποιήστε έως {count} χαρακτήρες.',
+  passwordTooShort: {
+    one: 'Χρησιμοποιήστε τουλάχιστον {count} χαρακτήρα.',
+    other: 'Χρησιμοποιήστε τουλάχιστον {count} χαρακτήρες.',
+  },
+  passwordTooLong: {
+    one: 'Χρησιμοποιήστε έως {count} χαρακτήρα.',
+    other: 'Χρησιμοποιήστε έως {count} χαρακτήρες.',
+  },
   passwordMismatch: 'Οι κωδικοί δεν ταιριάζουν.',
   wrongCurrentPassword: 'Ο τρέχων κωδικός είναι λανθασμένος.',
   tooManyAttempts: 'Πάρα πολλές προσπάθειες. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.',

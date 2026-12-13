@@ -12,7 +12,11 @@ const richText: Messages<'richText'> = {
   applyLink: 'Taikyti',
   removeLink: 'Pašalinti nuorodą',
   invalidLink: 'Įveskite žiniatinklio adresą (https://…) arba el. pašto nuorodą (mailto:…).',
-  charactersLeft: 'Liko ženklų: {count}',
+  charactersLeft: {
+    one: 'Liko {count} ženklas',
+    few: 'Liko {count} ženklai',
+    other: 'Liko {count} ženklų',
+  },
 };
 
 export default richText;

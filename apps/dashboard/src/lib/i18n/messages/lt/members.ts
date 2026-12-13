@@ -2,7 +2,11 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Nariai',
-  subtitle: 'Organizacijos narių: {count}',
+  subtitle: {
+    one: 'Organizacijoje yra {count} narys',
+    few: 'Organizacijoje yra {count} nariai',
+    other: 'Organizacijoje yra {count} narių',
+  },
   member: 'Narys',
   role: 'Vaidmuo',
   joined: 'Prisijungė',
@@ -32,10 +36,12 @@ const members: Messages<'members'> = {
   failedInvite: 'Nepavyko sukurti kvietimo.',
   failedRevokeInvite: 'Nepavyko atšaukti kvietimo',
   failedLoadInvitations: 'Nepavyko įkelti kvietimų',
-  oneMember: 'Organizacijos narių: {count}',
   noMembers: 'Narių dar nėra',
-  seats: 'Užimta vietų su laukiančiais kvietimais: {count} iš {limit}',
-  oneSeat: 'Užimta vietų: {count} iš {limit}',
+  seats: {
+    one: 'Užimta {used} iš {count} vietos, įskaitant laukiančius kvietimus',
+    few: 'Užimta {used} iš {count} vietų, įskaitant laukiančius kvietimus',
+    other: 'Užimta {used} iš {count} vietų, įskaitant laukiančius kvietimus',
+  },
   memberHint: 'Įkelti ir tvarkyti vaizdo įrašus, peržiūrėti analitiką ir API raktų duomenis.',
   adminHint: 'Taip pat kviesti ir šalinti narius bei tvarkyti API raktus.',
   linkCreated: 'Kvietimo nuoroda sukurta',

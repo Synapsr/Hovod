@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Ise majutamise dokumentatsioon',
   trialEndsOn: 'Tasuta prooviperiood lõpeb {date}, seejärel algab pakett',
   trialUsage: 'Prooviperioodi piirangud kehtivad kogu prooviajale. Paketi piirangud kehtivad selle algusest.',
-  trialLeft: 'Tasuta prooviperiood · jäänud {n} päeva',
-  trialLeftOne: 'Tasuta prooviperiood · jäänud 1 päev',
+  trialLeft: {
+    one: 'Tasuta prooviperiood · jäänud {count} päev',
+    other: 'Tasuta prooviperiood · jäänud {count} päeva',
+  },
   trialLeftToday: 'Tasuta prooviperiood · lõpeb täna',
   trialLeftTitle: 'Tasuta prooviperiood lõpeb {date}. Seni kehtivad väiksemad mahud.',
   endTrialNow: 'Alusta tellimust kohe',

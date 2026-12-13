@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Tagok',
-  subtitle: 'A szervezet tagjainak száma: {count}',
+  subtitle: {
+    one: 'A szervezet tagjainak száma: {count}',
+    other: 'A szervezet tagjainak száma: {count}',
+  },
   member: 'Tag',
   role: 'Szerepkör',
   joined: 'Csatlakozott',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Nem sikerült létrehozni a meghívót.',
   failedRevokeInvite: 'Nem sikerült visszavonni a meghívót',
   failedLoadInvitations: 'Nem sikerült betölteni a meghívókat',
-  oneMember: 'A szervezet tagjainak száma: {count}',
   noMembers: 'Még nincs tag',
-  seats: 'Foglalt helyek a függő meghívókkal együtt: {count}/{limit}',
-  oneSeat: 'Foglalt helyek: {count}/{limit}',
+  seats: {
+    one: 'Foglalt helyek: {used}/{count}',
+    other: 'Foglalt helyek a függő meghívókkal együtt: {used}/{count}',
+  },
   memberHint: 'Videók feltöltése és kezelése, elemzések és API-kulcsok adatainak megtekintése.',
   adminHint: 'Emellett tagok meghívása, eltávolítása és API-kulcsok kezelése.',
   linkCreated: 'Meghívó hivatkozása létrehozva',

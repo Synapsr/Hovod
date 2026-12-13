@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Alkalmazás',
   removeLink: 'Hivatkozás eltávolítása',
   invalidLink: 'Adjon meg webcímet (https://…) vagy e-mail-hivatkozást (mailto:…).',
-  charactersLeft: 'Hátralévő karakterek: {count}',
+  charactersLeft: {
+    one: 'Hátralévő karakterek: {count}',
+    other: 'Hátralévő karakterek: {count}',
+  },
 };
 
 export default richText;

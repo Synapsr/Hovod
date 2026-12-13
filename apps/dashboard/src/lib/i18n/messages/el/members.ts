@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Μέλη',
-  subtitle: 'Μέλη οργανισμού: {count}',
+  subtitle: {
+    one: '{count} μέλος στον οργανισμό',
+    other: '{count} μέλη στον οργανισμό',
+  },
   member: 'Μέλος',
   role: 'Ρόλος',
   joined: 'Ένταξη',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Αδυναμία δημιουργίας πρόσκλησης.',
   failedRevokeInvite: 'Αδυναμία ακύρωσης πρόσκλησης',
   failedLoadInvitations: 'Αδυναμία φόρτωσης προσκλήσεων',
-  oneMember: 'Μέλη οργανισμού: {count}',
   noMembers: 'Δεν υπάρχουν ακόμα μέλη',
-  seats: 'Θέσεις σε χρήση: {count} από {limit}, μαζί με τις εκκρεμείς προσκλήσεις',
-  oneSeat: 'Θέσεις σε χρήση: {count} από {limit}',
+  seats: {
+    one: 'Θέσεις σε χρήση: {used} από {count}',
+    other: 'Θέσεις σε χρήση: {used} από {count}, μαζί με τις εκκρεμείς προσκλήσεις',
+  },
   memberHint: 'Μεταφόρτωση και διαχείριση βίντεο, προβολή αναλυτικών στοιχείων και στοιχείων κλειδιών API.',
   adminHint: 'Επίσης πρόσκληση και αφαίρεση μελών και διαχείριση κλειδιών API.',
   linkCreated: 'Ο σύνδεσμος πρόσκλησης δημιουργήθηκε',

@@ -2,7 +2,11 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Dalībnieki',
-  subtitle: 'Dalībnieki organizācijā: {count}',
+  subtitle: {
+    zero: 'Organizācijā ir {count} dalībnieku',
+    one: 'Organizācijā ir {count} dalībnieks',
+    other: 'Organizācijā ir {count} dalībnieki',
+  },
   member: 'Dalībnieks',
   role: 'Loma',
   joined: 'Pievienojās',
@@ -32,10 +36,12 @@ const members: Messages<'members'> = {
   failedInvite: 'Neizdevās izveidot uzaicinājumu.',
   failedRevokeInvite: 'Neizdevās atcelt uzaicinājumu',
   failedLoadInvitations: 'Neizdevās ielādēt uzaicinājumus',
-  oneMember: 'Dalībnieki organizācijā: {count}',
   noMembers: 'Vēl nav dalībnieku',
-  seats: 'Aizņemtās vietas, ieskaitot gaidošos uzaicinājumus: {count} no {limit}',
-  oneSeat: 'Aizņemtās vietas: {count} no {limit}',
+  seats: {
+    zero: 'Aizņemtas: {used} no {count} vietām, ieskaitot gaidošos uzaicinājumus',
+    one: 'Aizņemtas: {used} no {count} vietas, ieskaitot gaidošos uzaicinājumus',
+    other: 'Aizņemtas: {used} no {count} vietām, ieskaitot gaidošos uzaicinājumus',
+  },
   memberHint: 'Augšupielādēt un pārvaldīt video, skatīt analītiku un API atslēgu datus.',
   adminHint: 'Arī uzaicināt un noņemt dalībniekus un pārvaldīt API atslēgas.',
   linkCreated: 'Uzaicinājuma saite izveidota',

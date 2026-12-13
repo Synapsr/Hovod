@@ -5,19 +5,37 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/kuu',
   exclTax: 'maksudeta',
-  featureEncoding: 'Kodeerimist kuus: {n} min',
-  featureAi: 'Tehisintellekti kasutus kuus: {n} min (transkriptsioonid, subtiitrid, peatükid)',
-  featureStorage: '{n} GB salvestusruumi',
-  featureMembers: 'Tiimiliikmeid: {n}',
-  featureApiKeys: 'API-võtmeid: {n}',
+  featureEncoding: {
+    one: 'Kodeerimist kuus: {count} min',
+    other: 'Kodeerimist kuus: {count} min',
+  },
+  featureAi: {
+    one: 'Tehisintellekti kasutus kuus: {count} min (transkriptsioonid, subtiitrid, peatükid)',
+    other: 'Tehisintellekti kasutus kuus: {count} min (transkriptsioonid, subtiitrid, peatükid)',
+  },
+  featureStorage: {
+    one: '{count} GB salvestusruumi',
+    other: '{count} GB salvestusruumi',
+  },
+  featureMembers: {
+    one: '{count} tiimiliige',
+    other: '{count} tiimiliiget',
+  },
+  featureApiKeys: {
+    one: '{count} API-võti',
+    other: '{count} API-võtit',
+  },
   featureViews: 'Piiramatu arv vaatamisi ja piiramatu ribalaius',
-  featureStreaming: 'Kohanduv HLS-voog kuni 1080p, pleier ja avalikud lehed',
+  featureStreaming: 'Kohanduv HLS-voog kuni 8K, pleier ja avalikud lehed',
   featurePriority: 'Eelisjärjekorras tugi',
   mostPopular: 'Populaarseim',
   selectPlan: 'Vali',
   choosePlan: 'Vali pakett',
   selected: 'Valitud',
-  trialLine: 'Tasuta prooviperiood: {days} päeva · kaart on vajalik · tühistage igal ajal',
+  trialLine: {
+    one: 'Tasuta prooviperiood: {count} päev · kaart on vajalik · tühistage igal ajal',
+    other: 'Tasuta prooviperiood: {count} päeva · kaart on vajalik · tühistage igal ajal',
+  },
   startTrial: 'Alusta tasuta prooviperioodi',
 };
 

@@ -2,8 +2,11 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Komentāri',
-  count_one: '{count} komentārs',
-  count_other: 'Komentāru skaits: {count}',
+  count: {
+    zero: '{count} komentāru',
+    one: '{count} komentārs',
+    other: '{count} komentāri',
+  },
   sort: 'Kārtot komentārus',
   sortNewest: 'Vispirms jaunākie',
   sortOldest: 'Vispirms vecākie',
@@ -24,9 +27,16 @@ const comments: Messages<'comments'> = {
   name: 'Vārds',
   email: 'E-pasts',
   invalidEmail: 'Ievadiet derīgu e-pasta adresi.',
-  markers_one: 'Šeit ir {count} komentārs',
-  markers_other: 'Komentāru skaits šeit: {count}',
-  subset: 'Tiek rādīti jaunākie komentāri ({shown} no {total}). Kārtošana attiecas tikai uz tiem.',
+  markers: {
+    zero: 'Šeit ir {count} komentāru',
+    one: 'Šeit ir {count} komentārs',
+    other: 'Šeit ir {count} komentāri',
+  },
+  subset: {
+    zero: 'Tiek rādīti jaunākie komentāri ({shown} no {count}). Kārtošana attiecas tikai uz tiem.',
+    one: 'Tiek rādīti jaunākie komentāri ({shown} no {count}). Kārtošana attiecas tikai uz tiem.',
+    other: 'Tiek rādīti jaunākie komentāri ({shown} no {count}). Kārtošana attiecas tikai uz tiem.',
+  },
 };
 
 export default comments;

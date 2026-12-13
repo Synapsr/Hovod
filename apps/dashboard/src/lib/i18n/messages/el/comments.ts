@@ -2,8 +2,10 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Σχόλια',
-  count_one: '{count} σχόλιο',
-  count_other: '{count} σχόλια',
+  count: {
+    one: '{count} σχόλιο',
+    other: '{count} σχόλια',
+  },
   sort: 'Ταξινόμηση σχολίων',
   sortNewest: 'Νεότερα πρώτα',
   sortOldest: 'Παλαιότερα πρώτα',
@@ -24,9 +26,14 @@ const comments: Messages<'comments'> = {
   name: 'Όνομα',
   email: 'Email',
   invalidEmail: 'Εισαγάγετε έγκυρη διεύθυνση email.',
-  markers_one: '{count} σχόλιο εδώ',
-  markers_other: '{count} σχόλια εδώ',
-  subset: 'Εμφανίζονται τα {shown} πιο πρόσφατα σχόλια από τα {total}. Η ταξινόμηση αφορά μόνο αυτά.',
+  markers: {
+    one: '{count} σχόλιο εδώ',
+    other: '{count} σχόλια εδώ',
+  },
+  subset: {
+    one: 'Εμφανίζονται τα {shown} πιο πρόσφατα σχόλια από σύνολο {count}. Η ταξινόμηση αφορά μόνο αυτά.',
+    other: 'Εμφανίζονται τα {shown} πιο πρόσφατα σχόλια από τα {count}. Η ταξινόμηση αφορά μόνο αυτά.',
+  },
 };
 
 export default comments;

@@ -12,7 +12,13 @@ const richText: Messages<'richText'> = {
   applyLink: 'Cuir i bhfeidhm',
   removeLink: 'Bain an nasc',
   invalidLink: 'Cuir isteach seoladh gréasáin (https://…) nó nasc ríomhphoist (mailto:…).',
-  charactersLeft: 'Carachtair fágtha: {count}',
+  charactersLeft: {
+    one: '{count} charachtar fágtha',
+    two: '{count} charachtar fágtha',
+    few: '{count} charachtar fágtha',
+    many: '{count} gcarachtar fágtha',
+    other: '{count} carachtar fágtha',
+  },
 };
 
 export default richText;

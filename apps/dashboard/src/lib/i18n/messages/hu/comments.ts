@@ -2,8 +2,10 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Hozzászólások',
-  count_one: '{count} hozzászólás',
-  count_other: '{count} hozzászólás',
+  count: {
+    one: '{count} hozzászólás',
+    other: '{count} hozzászólás',
+  },
   sort: 'Hozzászólások rendezése',
   sortNewest: 'Legújabb elöl',
   sortOldest: 'Legrégebbi elöl',
@@ -24,9 +26,14 @@ const comments: Messages<'comments'> = {
   name: 'Név',
   email: 'E-mail-cím',
   invalidEmail: 'Adjon meg érvényes e-mail-címet.',
-  markers_one: '{count} hozzászólás itt',
-  markers_other: '{count} hozzászólás itt',
-  subset: 'Összesen {total} hozzászólásból a legutóbbi {shown} látható. A rendezés ezekre vonatkozik.',
+  markers: {
+    one: '{count} hozzászólás itt',
+    other: '{count} hozzászólás itt',
+  },
+  subset: {
+    one: 'Összesen {count} hozzászólásból a legutóbbi {shown} látható. A rendezés ezekre vonatkozik.',
+    other: 'Összesen {count} hozzászólásból a legutóbbi {shown} látható. A rendezés ezekre vonatkozik.',
+  },
 };
 
 export default comments;

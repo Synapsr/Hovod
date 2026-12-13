@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Rakenda',
   removeLink: 'Eemalda link',
   invalidLink: 'Sisesta veebiaadress (https://…) või e-posti link (mailto:…).',
-  charactersLeft: 'Tähemärke jäänud: {count}',
+  charactersLeft: {
+    one: 'Jäänud on {count} tähemärk',
+    other: 'Jäänud on {count} tähemärki',
+  },
 };
 
 export default richText;

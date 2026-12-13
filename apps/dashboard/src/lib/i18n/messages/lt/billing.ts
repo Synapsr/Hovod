@@ -50,8 +50,11 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Diegimo savo serveryje dokumentacija',
   trialEndsOn: 'Nemokamas bandymas baigsis {date}, tada įsigalios planas',
   trialUsage: 'Bandymo limitai taikomi visam bandymui. Plano limitai įsigalios pradėjus jį naudoti.',
-  trialLeft: 'Nemokamas bandymas · liko {n} d.',
-  trialLeftOne: 'Nemokamas bandymas · liko 1 diena',
+  trialLeft: {
+    one: 'Nemokamas bandymas · liko {count} diena',
+    few: 'Nemokamas bandymas · liko {count} dienos',
+    other: 'Nemokamas bandymas · liko {count} dienų',
+  },
   trialLeftToday: 'Nemokamas bandymas · baigiasi šiandien',
   trialLeftTitle: 'Nemokamas bandymas baigsis {date}. Iki tol taikomi mažesni limitai.',
   endTrialNow: 'Pradėti prenumeratą dabar',

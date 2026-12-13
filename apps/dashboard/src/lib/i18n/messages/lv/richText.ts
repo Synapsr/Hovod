@@ -12,7 +12,11 @@ const richText: Messages<'richText'> = {
   applyLink: 'Lietot',
   removeLink: 'Noņemt saiti',
   invalidLink: 'Ievadiet tīmekļa adresi (https://…) vai e-pasta saiti (mailto:…).',
-  charactersLeft: 'Atlikušās rakstzīmes: {count}',
+  charactersLeft: {
+    zero: 'Atlikušo rakstzīmju skaits: {count}',
+    one: 'Atlikusi {count} rakstzīme',
+    other: 'Atlikušas {count} rakstzīmes',
+  },
 };
 
 export default richText;

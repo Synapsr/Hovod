@@ -2,7 +2,13 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Baill',
-  subtitle: 'Baill san eagraíocht: {count}',
+  subtitle: {
+    one: '{count} bhall san eagraíocht',
+    two: '{count} bhall san eagraíocht',
+    few: '{count} bhall san eagraíocht',
+    many: '{count} mball san eagraíocht',
+    other: '{count} ball san eagraíocht',
+  },
   member: 'Ball',
   role: 'Ról',
   joined: 'Dáta cláraithe',
@@ -32,10 +38,14 @@ const members: Messages<'members'> = {
   failedInvite: 'Níorbh fhéidir an cuireadh a chruthú.',
   failedRevokeInvite: 'Níorbh fhéidir an cuireadh a chealú',
   failedLoadInvitations: 'Níorbh fhéidir na cuirí a lódáil',
-  oneMember: 'Baill san eagraíocht: {count}',
   noMembers: 'Níl baill ann fós',
-  seats: 'Suíocháin in úsáid, cuirí ar feitheamh san áireamh: {count} as {limit}',
-  oneSeat: 'Suíocháin in úsáid: {count} as {limit}',
+  seats: {
+    one: 'In úsáid: {used} as {count} shuíochán',
+    two: 'In úsáid: {used} as {count} shuíochán, cuirí ar feitheamh san áireamh',
+    few: 'In úsáid: {used} as {count} shuíochán, cuirí ar feitheamh san áireamh',
+    many: 'In úsáid: {used} as {count} suíochán, cuirí ar feitheamh san áireamh',
+    other: 'In úsáid: {used} as {count} suíochán, cuirí ar feitheamh san áireamh',
+  },
   memberHint: 'Uaslódáil agus bainistigh físeáin, féach ar anailísíocht agus sonraí eochracha API.',
   adminHint: 'Tabhair cuireadh do bhaill, bain baill agus bainistigh eochracha API freisin.',
   linkCreated: 'Cruthaíodh an nasc cuiridh',

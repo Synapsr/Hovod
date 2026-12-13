@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Εφαρμογή',
   removeLink: 'Αφαίρεση συνδέσμου',
   invalidLink: 'Εισαγάγετε διεύθυνση ιστού (https://…) ή σύνδεσμο email (mailto:…).',
-  charactersLeft: 'Χαρακτήρες που απομένουν: {count}',
+  charactersLeft: {
+    one: 'Απομένει {count} χαρακτήρας',
+    other: 'Απομένουν {count} χαρακτήρες',
+  },
 };
 
 export default richText;

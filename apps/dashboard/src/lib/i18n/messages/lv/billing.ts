@@ -50,8 +50,11 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Dokumentācija izvietošanai savā serverī',
   trialEndsOn: 'Bezmaksas izmēģinājums beigsies {date}, tad sāksies plāns',
   trialUsage: 'Izmēģinājuma limiti attiecas uz visu izmēģinājumu. Plāna limiti stāsies spēkā, kad tas sāksies.',
-  trialLeft: 'Bezmaksas izmēģinājums · atlikušas {n} d.',
-  trialLeftOne: 'Bezmaksas izmēģinājums · atlikusi 1 diena',
+  trialLeft: {
+    zero: 'Bezmaksas izmēģinājums · atlikušo dienu skaits: {count}',
+    one: 'Bezmaksas izmēģinājums · atlikusi {count} diena',
+    other: 'Bezmaksas izmēģinājums · atlikušas {count} dienas',
+  },
   trialLeftToday: 'Bezmaksas izmēģinājums · beidzas šodien',
   trialLeftTitle: 'Bezmaksas izmēģinājums beigsies {date}. Līdz tam ir spēkā mazāki limiti.',
   endTrialNow: 'Sākt abonementu tagad',
