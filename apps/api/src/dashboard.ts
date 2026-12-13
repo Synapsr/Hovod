@@ -18,15 +18,6 @@ export function registerDashboard(
   app.register(fastifyStatic, {
     root: dashboardDir,
     wildcard: false,
-    // Hashed assets (js/css) are immutable — cache forever
-    // index.html must always be revalidated to pick up new deploys
-    setHeaders(res, filePath) {
-      if (filePath.endsWith('.html')) {
-        res.setHeader('Cache-Control', 'no-cache');
-      } else {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-    },
   });
 
   // The embed player ships as its own lightweight entry (embed.html) so third-party pages
