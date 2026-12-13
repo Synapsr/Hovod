@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { APP_LOCALES, users, type AppLocale, type createDb } from '@hovod/db';
 
 type Database = ReturnType<typeof createDb>['db'];

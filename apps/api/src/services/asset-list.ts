@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { assets, ASSET_STATUS, METADATA_LIMITS, SOURCE_TYPE } from '@hovod/db';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
 export const LIST_DEFAULT_LIMIT = 50;
 export const LIST_MAX_LIMIT = 200;

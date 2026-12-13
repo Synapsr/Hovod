@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
 const envSchema = z.object({
   REDIS_URL: z.string().default('redis://redis:6379'),

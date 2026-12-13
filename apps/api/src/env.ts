@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
 const bool = (defaultValue: 'true' | 'false') =>
   z.string().default(defaultValue).transform((v) => v === 'true' || v === '1');

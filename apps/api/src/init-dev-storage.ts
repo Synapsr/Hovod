@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CreateBucketCommand, HeadBucketCommand, PutBucketPolicyCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
 import { S3_PATHS } from '@hovod/db';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { configureBucketCors } from './bucket-cors.js';
 
 const env = z.object({

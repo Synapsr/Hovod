@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { users, organizations, orgMembers, passwordResets, ID_LENGTH, ORG_ROLE, PLAN, TOKEN_TTL, type Plan } from '@hovod/db';
 import { db } from '../db.js';
 import { env, isCloud, appUrl, emailEnabled } from '../env.js';

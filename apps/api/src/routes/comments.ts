@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, desc, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { nanoid } from 'nanoid';
 import { assets, comments, reactions, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS } from '@hovod/db';
 import { db } from '../db.js';
