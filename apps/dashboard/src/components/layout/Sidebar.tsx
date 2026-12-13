@@ -4,6 +4,63 @@ import { OrgSwitcher } from './OrgSwitcher.js';
 import { logout, scheduleExpiryLogout } from '../../lib/auth.js';
 import { useSubscription } from '../SubscriptionGate.js';
 import { useT, LOCALES } from '../../lib/i18n/index.js';
+import { HovodLogo } from '../HovodLogo.js';
+import { THEME_PREFERENCES, setThemePreference, useThemePreference, type ThemePreference } from '../../lib/theme.js';
+
+const THEME_ICONS: Record<ThemePreference, React.ReactNode> = {
+  system: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  ),
+  light: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  ),
+  dark: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
+  ),
+};
+
+/** System / Light / Dark, saved per browser. */
+function AppearanceControl() {
+  const { t } = useT();
+  const { preference } = useThemePreference();
+  const labels: Record<ThemePreference, string> = {
+    system: t.nav.themeSystem,
+    light: t.nav.themeLight,
+    dark: t.nav.themeDark,
+  };
+  return (
+    <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-1">
+      <span id="appearance-label" className="text-xs font-medium text-fg-subtle">{t.nav.appearance}</span>
+      <div role="group" aria-labelledby="appearance-label" className="flex items-center gap-0.5 p-0.5 rounded-md border border-border bg-background">
+        {THEME_PREFERENCES.map((p) => (
+          <button
+            key={p}
+            type="button"
+            aria-pressed={preference === p}
+            aria-label={labels[p]}
+            title={labels[p]}
+            onClick={() => setThemePreference(p)}
+            className={`w-7 h-6 flex items-center justify-center rounded-sm transition-colors ${
+              preference === p
+                ? 'bg-surface-raised text-fg shadow-sm'
+                : 'text-fg-subtle hover:text-fg'
+            }`}
+          >
+            {THEME_ICONS[p]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface SidebarProps {
   mobileOpen: boolean;
@@ -15,10 +72,10 @@ function NavItem({ to, label, icon }: { to: string; label: string; icon: React.R
     <NavLink
       to={to}
       className={({ isActive }) =>
-        `flex items-center gap-3 px-3 py-2.5 mx-3 rounded-lg text-sm font-medium transition-colors ${
+        `flex items-center gap-3 px-3 py-2.5 mx-3 rounded-md text-sm transition-colors ${
           isActive
-            ? 'bg-surface-raised/80 text-fg-soft'
-            : 'text-fg-muted hover:text-fg-body hover:bg-surface-raised/40'
+            ? 'bg-accent-subtle text-fg font-bold [&>span]:text-accent-text'
+            : 'font-semibold text-fg-muted hover:text-fg hover:bg-surface-raised/60'
         }`
       }
     >
@@ -56,24 +113,19 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed top-0 left-0 z-50 h-full w-[260px] bg-background border-r border-border/60 flex flex-col transition-transform lg:translate-x-0 lg:static lg:z-auto ${
+        className={`fixed top-0 left-0 z-50 h-full w-[260px] bg-surface border-r border-border flex flex-col transition-transform lg:translate-x-0 lg:static lg:z-auto ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Logo — always Hovod branding, tinted with org primary color */}
+        {/* Logo — Hovod branding, never the org accent */}
         <div className="flex items-center justify-between h-14 px-5 shrink-0">
-          <a href="/videos" className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-accent text-accent-foreground flex items-center justify-center" aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 14 14" fill="currentColor">
-                <path d="M3 1v12l9.5-6z" />
-              </svg>
-            </div>
-            <span className="text-[15px] font-semibold tracking-tight text-fg">Hovod</span>
+          <a href="/videos" className="flex items-center rounded-md" aria-label="Hovod">
+            <HovodLogo className="h-7 w-auto" title="" />
           </a>
           {/* Mobile close */}
           <button
             onClick={onClose}
-            className="lg:hidden w-7 h-7 flex items-center justify-center rounded-md text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+            className="lg:hidden w-7 h-7 flex items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
             aria-label={t.nav.closeMenu}
           >
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -143,8 +195,10 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
           />
         </nav>
 
-        {/* Footer — Language + User */}
+        {/* Footer — Appearance + Language + User */}
         <div className="shrink-0 border-t border-border/60">
+          <AppearanceControl />
+
           {/* Language switcher */}
           <div className="flex items-center justify-center gap-1 px-4 py-2">
             {LOCALES.map((l) => (
@@ -153,7 +207,7 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
                 onClick={() => setLocale(l)}
                 className={`px-2 py-1 text-xs rounded-md transition-colors ${
                   locale === l
-                    ? 'bg-surface-raised text-fg-soft font-medium'
+                    ? 'bg-surface-raised text-fg font-medium'
                     : 'text-fg-subtle hover:text-fg-secondary hover:bg-surface-raised/40'
                 }`}
               >
@@ -165,13 +219,13 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
           {/* User info */}
           {user ? (
             <div className="flex items-center gap-3 px-4 py-3 border-t border-border/40">
-              <div className="w-8 h-8 rounded-full bg-accent/20 border border-accent-emphasis/30 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-full bg-accent/20 border border-accent/30 flex items-center justify-center shrink-0">
                 <span className="text-xs font-semibold text-accent-text uppercase">
                   {user.name.charAt(0)}
                 </span>
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-fg-body truncate">{user.name}</p>
+                <p className="text-sm font-medium text-fg truncate">{user.name}</p>
                 <p className="text-xs text-fg-subtle truncate">{user.email}</p>
               </div>
               <button

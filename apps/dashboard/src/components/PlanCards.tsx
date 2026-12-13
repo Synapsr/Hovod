@@ -16,7 +16,7 @@ function RadioDot({ checked }: { checked: boolean }) {
     <span
       aria-hidden="true"
       className={`shrink-0 w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
-        checked ? 'border-accent-emphasis bg-accent-emphasis' : 'border-border-hover bg-transparent'
+        checked ? 'border-accent bg-accent' : 'border-border-hover bg-transparent'
       }`}
     >
       {checked && <span className="w-1.5 h-1.5 rounded-full bg-accent-foreground" />}
@@ -65,7 +65,7 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
 
         <div className="flex items-center gap-2">
           {asRadio && <RadioDot checked={isSelected} />}
-          <span className="text-sm font-semibold text-fg-soft">{label}</span>
+          <span className="text-sm font-semibold text-fg">{label}</span>
           {isSelected && (
             <span className="text-[10px] font-medium text-accent-text uppercase tracking-wider">{t.plans.selected}</span>
           )}
@@ -88,7 +88,7 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
     );
 
     const frame = `relative flex flex-col rounded-2xl border p-5 text-left transition-colors ${
-      isSelected ? 'border-accent-emphasis/60 bg-accent-emphasis/[0.06]' : 'border-border/60 bg-surface/60'
+      isSelected ? 'border-accent/60 bg-accent/[0.06]' : 'border-border/60 bg-surface/60'
     }`;
 
     // Radio mode: a label wrapping a real input, so the whole card is the hit
@@ -131,7 +131,7 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
           className={`mt-5 h-9 w-full text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
             plan.id === 'pro'
               ? 'bg-accent text-accent-foreground hover:bg-accent-hover'
-              : 'border border-border-strong text-fg-body hover:bg-surface-raised'
+              : 'border border-border-strong text-fg hover:bg-surface-raised'
           }`}
         >
           {isPending ? t.billing.opening : ctaLabel}

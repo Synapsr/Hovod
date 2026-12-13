@@ -183,7 +183,7 @@ export function VideoDetailPage() {
           <button
             onClick={() => refetch()}
             disabled={isFetching}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
           >
             {isFetching ? t.common.loading : t.common.retry}
           </button>
@@ -211,7 +211,7 @@ export function VideoDetailPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-lg font-semibold truncate">{asset.title}</h1>
+          <h1 className="text-page-title truncate">{asset.title}</h1>
           <StatusBadge status={asset.status} />
         </div>
         <div className="shrink-0 ml-3 flex items-center gap-2">
@@ -260,7 +260,7 @@ export function VideoDetailPage() {
               </div>
               <button
                 onClick={() => setEmbedOpen(true)}
-                className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg-soft transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="16 18 22 12 16 6" />
@@ -271,7 +271,7 @@ export function VideoDetailPage() {
               <div className="relative" ref={dlRef}>
                 <button
                   onClick={() => setDlOpen(!dlOpen)}
-                  className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg-soft transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg transition-colors flex items-center gap-1.5 cursor-pointer"
                   title={t.common.download}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -296,7 +296,7 @@ export function VideoDetailPage() {
                       className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-surface-raised transition-colors text-left cursor-pointer"
                     >
                       <div>
-                        <div className="text-xs font-medium text-fg-body">{t.videoDetail.original}</div>
+                        <div className="text-xs font-medium text-fg">{t.videoDetail.original}</div>
                         <div className="text-[10px] text-fg-subtle">{t.videoDetail.sourceFile}</div>
                       </div>
                       <span className="text-[11px] text-fg-muted tabular-nums">
@@ -343,7 +343,7 @@ export function VideoDetailPage() {
               <div className="w-px h-5 bg-surface-hover/40 mx-1" />
               <button
                 onClick={() => setSettingsOpen(true)}
-                className="h-8 px-2.5 text-xs rounded-lg bg-surface-raised text-fg-muted hover:bg-surface-hover hover:text-fg-body transition-colors flex items-center cursor-pointer"
+                className="h-8 px-2.5 text-xs rounded-lg bg-surface-raised text-fg-muted hover:bg-surface-hover hover:text-fg transition-colors flex items-center cursor-pointer"
                 title={t.videoDetail.videoSettings}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -372,7 +372,7 @@ export function VideoDetailPage() {
               <button
                 onClick={() => setConfirmDelete(false)}
                 disabled={deleting}
-                className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-muted hover:text-fg-body transition-colors disabled:opacity-50"
+                className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
               >
                 {t.common.cancel}
               </button>
@@ -454,7 +454,7 @@ export function VideoDetailPage() {
                     <button
                       onClick={() => setConfirmAiRetry(false)}
                       disabled={retryMutation.isPending}
-                      className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-muted hover:text-fg-body transition-colors disabled:opacity-50 cursor-pointer"
+                      className="h-8 px-3 text-xs font-medium rounded-lg bg-surface-raised text-fg-muted hover:text-fg transition-colors disabled:opacity-50 cursor-pointer"
                     >
                       {t.common.cancel}
                     </button>
@@ -481,7 +481,7 @@ export function VideoDetailPage() {
                   </svg>
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-fg-body tabular-nums">{asset.durationSec ? formatDuration(asset.durationSec) : '\u2014'}</div>
+                  <div className="text-sm font-semibold text-fg tabular-nums">{asset.durationSec ? formatDuration(asset.durationSec) : '\u2014'}</div>
                   <div className="text-[10px] text-fg-subtle">{t.videoDetail.duration}</div>
                 </div>
               </div>
@@ -492,7 +492,7 @@ export function VideoDetailPage() {
                   </svg>
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-fg-body">{new Date(asset.createdAt).toLocaleDateString()}</div>
+                  <div className="text-sm font-semibold text-fg">{new Date(asset.createdAt).toLocaleDateString()}</div>
                   <div className="text-[10px] text-fg-subtle">{t.videoDetail.created}</div>
                 </div>
               </div>
@@ -592,7 +592,7 @@ export function VideoDetailPage() {
                         <button
                           type="submit"
                           disabled={metaSaving || !metaKey.trim() || !metaValue.trim()}
-                          className="text-[10px] font-medium px-2 py-1 rounded bg-surface-raised text-fg-muted hover:text-fg-body transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                          className="text-[10px] font-medium px-2 py-1 rounded bg-surface-raised text-fg-muted hover:text-fg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
                         >
                           {metaSaving ? '...' : t.videoDetail.addMetadata}
                         </button>
@@ -629,7 +629,7 @@ export function VideoDetailPage() {
                     const size = r.fileSizeBytes ?? (asset.durationSec ? estimateRenditionSize(r.bitrateKbps, asset.durationSec) : null);
                     return (
                       <div key={r.id} className="flex items-center justify-between py-1.5">
-                        <span className="text-xs font-semibold text-fg-body">{r.quality}</span>
+                        <span className="text-xs font-semibold text-fg">{r.quality}</span>
                         <span className="text-xs text-fg-subtle">
                           {r.width}x{r.height} &middot;{' '}
                           {r.bitrateKbps >= 1000 ? `${(r.bitrateKbps / 1000).toFixed(0)}M` : `${r.bitrateKbps}k`}
@@ -760,14 +760,14 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
           <div className="relative w-16 h-16">
             <svg className="w-16 h-16 animate-spin" viewBox="0 0 64 64" style={{ animationDuration: '2.5s' }}>
               <circle cx="32" cy="32" r="28" fill="none" stroke="var(--hv-surface-raised)" strokeWidth="3" />
-              <circle cx="32" cy="32" r="28" fill="none" strokeWidth="3" strokeLinecap="round" stroke="currentColor" strokeDasharray="100 176" className="text-accent-emphasis" />
+              <circle cx="32" cy="32" r="28" fill="none" strokeWidth="3" strokeLinecap="round" stroke="currentColor" strokeDasharray="100 176" className="text-accent-text" />
             </svg>
             <div className="absolute inset-0 flex items-center justify-center">
               <span className="text-xs font-bold text-accent-text">{activeIdx >= 0 ? `${Math.round(((activeIdx + 0.5) / steps.length) * 100)}%` : '...'}</span>
             </div>
           </div>
           <div className="text-center">
-            <p className="text-sm font-medium text-fg-body">{stepLabel}</p>
+            <p className="text-sm font-medium text-fg">{stepLabel}</p>
           </div>
           {/* Step dots */}
           <div className="flex items-center gap-1">
@@ -777,7 +777,7 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
                 title={step.label}
                 className={`h-1.5 rounded-full transition-all duration-500 ${
                   i < activeIdx
-                    ? 'w-5 bg-accent-emphasis'
+                    ? 'w-5 bg-accent'
                     : i === activeIdx
                       ? 'w-5 bg-accent-text animate-pulse'
                       : 'w-1.5 bg-surface-hover'
@@ -802,7 +802,7 @@ function StatusHero({ status, errorMessage, currentStep, t, onRetry, retrying, r
             </svg>
           </div>
           <div className="text-center">
-            <p className="text-sm font-medium text-fg-body">{t.videoDetail.queuedForTranscoding}</p>
+            <p className="text-sm font-medium text-fg">{t.videoDetail.queuedForTranscoding}</p>
             <p className="text-xs text-fg-subtle mt-1">{t.videoDetail.waitingForWorker}</p>
           </div>
           {/* Bouncing dots */}

@@ -82,7 +82,7 @@ export function PeriodSelector({
   const wrap = size === 'sm'
     ? 'bg-surface-raised/50'
     : 'bg-surface border border-border';
-  const active = size === 'sm' ? 'bg-surface-hover text-fg-soft' : 'bg-surface-raised text-fg-soft';
+  const active = size === 'sm' ? 'bg-surface-hover text-fg' : 'bg-surface-raised text-fg';
   return (
     <div className={`flex items-center ${wrap} rounded-lg overflow-hidden`} role="tablist">
       {PERIODS.map((p) => (
@@ -130,7 +130,7 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
     return (
       <div className="mt-6 p-4 bg-surface-raised/40 rounded-xl flex items-center justify-between gap-3">
         <span className="text-sm text-fg-muted">{t.analytics.loadError}</span>
-        <button onClick={() => refetch()} className="text-xs text-fg-secondary hover:text-fg-soft underline">
+        <button onClick={() => refetch()} className="text-xs text-fg-secondary hover:text-fg underline">
           {t.analytics.retry}
         </button>
       </div>

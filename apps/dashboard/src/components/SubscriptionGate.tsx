@@ -64,7 +64,7 @@ function FullScreen({ children }: { children: React.ReactNode }) {
 function Spinner() {
   return (
     <div className="min-h-screen bg-background flex items-center justify-center" aria-busy="true">
-      <div className="w-6 h-6 rounded-full border-2 border-border-strong border-t-accent-emphasis animate-spin" />
+      <div className="w-6 h-6 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
     </div>
   );
 }
@@ -161,7 +161,7 @@ export function SubscriptionBanner() {
         type="button"
         onClick={() => { setError(''); portal.mutate(); }}
         disabled={portal.isPending}
-        className="shrink-0 h-7 px-3 font-medium rounded-lg bg-surface/60 border border-fg/10 text-fg-soft hover:bg-surface transition-colors disabled:opacity-50"
+        className="shrink-0 h-7 px-3 font-medium rounded-lg bg-surface/60 border border-fg/10 text-fg hover:bg-surface transition-colors disabled:opacity-50"
       >
         {portal.isPending ? t.billing.opening : t.billing.manageBilling}
       </button>
@@ -184,7 +184,7 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
             <line x1="1" y1="10" x2="23" y2="10" />
           </svg>
         </div>
-        <h2 className="text-base font-semibold text-fg-soft text-center mb-1">{t.billing.blockedTitle}</h2>
+        <h2 className="text-base font-semibold text-fg text-center mb-1">{t.billing.blockedTitle}</h2>
         <p className="text-xs text-fg-subtle text-center mb-5">
           {detail.error || limitMessage(detail.code, t)}
         </p>
@@ -195,7 +195,7 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+            className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
           >
             {t.common.close}
           </button>

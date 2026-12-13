@@ -15,7 +15,7 @@ export function UsageBar({
   const isUnlimited = limit === -1;
   const percent = isUnlimited ? 0 : limit > 0 ? Math.min((current / limit) * 100, 100) : 0;
   const color =
-    percent > 90 ? 'bg-danger-solid' : percent > 70 ? 'bg-warning-solid' : 'bg-accent-emphasis';
+    percent > 90 ? 'bg-danger-solid' : percent > 70 ? 'bg-warning-solid' : 'bg-accent';
 
   return (
     <div>

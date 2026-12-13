@@ -11,7 +11,7 @@ import { useSubscription } from '../SubscriptionGate.js';
 import type { PlanId } from '../../lib/types.js';
 
 const PLAN_STYLE: Record<PlanId, string> = {
-  pro: 'text-accent-text bg-accent-subtle border-accent-emphasis/20',
+  pro: 'text-accent-text bg-accent-subtle border-accent/20',
   business: 'text-warning bg-warning-subtle border-warning-border',
 };
 
@@ -148,20 +148,20 @@ export function OrgSwitcher() {
       <button
         onClick={() => { setOpen(!open); setCreating(false); setCreateError(''); }}
         aria-expanded={open}
-        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-surface/50 hover:bg-surface-raised/50 transition-colors"
+        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md bg-background border border-border hover:bg-surface-raised/50 transition-colors"
       >
         {/* Org avatar — logo if available, otherwise first letter */}
         {settings.logoUrl ? (
           <img src={settings.logoUrl} alt={currentOrg.name} className="w-8 h-8 rounded-lg object-contain shrink-0" />
         ) : (
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-accent/20 to-accent/5 border border-accent-emphasis/20 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-accent/20 to-accent/5 border border-accent/20 flex items-center justify-center shrink-0">
             <span className="text-xs font-bold text-accent-text uppercase">
               {currentOrg.name.charAt(0)}
             </span>
           </div>
         )}
         <div className="min-w-0 flex-1 text-left">
-          <div className="text-sm font-medium text-fg-body truncate">{currentOrg.name}</div>
+          <div className="text-sm font-medium text-fg truncate">{currentOrg.name}</div>
           {cloud && <PlanChip plan={currentOrg.plan ?? me?.org.plan ?? null} />}
         </div>
         <svg
@@ -211,7 +211,7 @@ export function OrgSwitcher() {
                     <span className="text-[10px] font-bold text-fg-muted uppercase">{org.name.charAt(0)}</span>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-fg-body truncate">{org.name}</div>
+                    <div className="text-sm font-medium text-fg truncate">{org.name}</div>
                     {cloud && <PlanChip plan={org.plan} />}
                   </div>
                   {isActive && (
@@ -239,7 +239,7 @@ export function OrgSwitcher() {
                   value={newOrgName}
                   onChange={(e) => setNewOrgName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleCreateOrg(); if (e.key === 'Escape') { setCreating(false); setNewOrgName(''); setCreateError(''); } }}
-                  className="w-full h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+                  className="w-full h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
                   disabled={switching}
                 />
                 {cloud && (
@@ -254,7 +254,7 @@ export function OrgSwitcher() {
                             data-selected={isSelected ? 'true' : 'false'}
                             className={`flex flex-col items-start gap-0.5 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
                               isSelected
-                                ? 'border-accent-emphasis/60 bg-accent-emphasis/[0.08]'
+                                ? 'border-accent/60 bg-accent/[0.08]'
                                 : 'border-border-strong/60 bg-surface-raised/40 hover:border-border-hover'
                             } ${switching ? 'opacity-50 cursor-not-allowed' : ''}`}
                           >
@@ -267,7 +267,7 @@ export function OrgSwitcher() {
                               onChange={() => setNewOrgPlan(plan.id)}
                               className="sr-only"
                             />
-                            <span className={`text-xs font-medium ${isSelected ? 'text-fg-soft' : 'text-fg-muted'}`}>
+                            <span className={`text-xs font-medium ${isSelected ? 'text-fg' : 'text-fg-muted'}`}>
                               {plan.id === 'business' ? t.plans.business : t.plans.pro}
                             </span>
                             <span className="text-[10px] text-fg-subtle tabular-nums">
@@ -296,7 +296,7 @@ export function OrgSwitcher() {
                   </button>
                   <button
                     onClick={() => { setCreating(false); setNewOrgName(''); setCreateError(''); }}
-                    className="w-full h-7 text-xs font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised/60 transition-colors"
+                    className="w-full h-7 text-xs font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised/60 transition-colors"
                     disabled={switching}
                   >
                     {t.common.cancel}
@@ -306,7 +306,7 @@ export function OrgSwitcher() {
             ) : (
               <button
                 onClick={() => setCreating(true)}
-                className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-sm text-fg-muted hover:text-fg-body hover:bg-surface-raised/40 transition-colors"
+                className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-sm text-fg-muted hover:text-fg hover:bg-surface-raised/40 transition-colors"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
                   <line x1="12" y1="5" x2="12" y2="19" />

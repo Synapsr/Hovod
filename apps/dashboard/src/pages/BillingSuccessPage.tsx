@@ -99,7 +99,7 @@ export function BillingSuccessPage() {
             </div>
           ) : (
             <div data-testid="billing-success-pending" aria-busy="true">
-              <div className="w-6 h-6 mx-auto mb-4 rounded-full border-2 border-border-strong border-t-accent-emphasis animate-spin" />
+              <div className="w-6 h-6 mx-auto mb-4 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
               <h1 className="text-base font-semibold text-fg mb-1">{t.billing.successTitle}</h1>
               <p className="text-sm text-fg-subtle">{t.billing.successBody}</p>
             </div>

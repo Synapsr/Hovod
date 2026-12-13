@@ -1,0 +1,396 @@
+/* Hovod theme: the Lagoon charter mapped onto the dashboard's semantic tokens.
+   Imported by index.css after Tailwind. The embed entry does not load it: the
+   player stays neutral inside third-party pages. */
+
+/* ─── Fonts ──────────────────────────────────────────────────
+   Bundled locally (the CSP only allows `font-src 'self' data:`). Latin subset,
+   variable weight; licenses next to the files (SIL OFL 1.1). */
+
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/archivo-latin-wght-normal.woff2") format("woff2-variations"),
+    url("./assets/fonts/archivo-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("./assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations"),
+    url("./assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ─── Static theme: fonts, type scale, radii ────────────────
+   Type scale (size / line height): caption 12/16 · ui 14/20 · lead 16/24 ·
+   section 20/26 · title 32/36. Tailwind's xs/sm/base already match the first
+   three; text-xl takes the section line height. Radii follow the charter:
+   4 px on timecodes and chips, 6 px on controls, 8 px on video, 12 px on
+   panels (the largest radius; 2xl/3xl are capped to it). */
+
+@theme {
+  --font-sans: "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-ui: 14px;
+  --text-ui--line-height: 20px;
+  --text-lead: 16px;
+  --text-lead--line-height: 24px;
+  --text-section: 20px;
+  --text-section--line-height: 26px;
+  --text-title: 32px;
+  --text-title--line-height: 36px;
+  --text-xl--line-height: 26px;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 12px;
+  --radius-3xl: 12px;
+
+  --ease-cue: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --default-transition-duration: 160ms;
+  --default-transition-timing-function: var(--ease-cue);
+}
+
+/* `dark:` follows the theme attribute, not the OS setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ─── Semantic design tokens ─────────────────────────────────
+   Components use these roles (bg-surface, text-fg-muted, border-border, …),
+   never raw palette classes. Each role is a CSS variable set per theme on
+   [data-theme] (the <html> element, or any subtree that forces a theme, like
+   the public watch page), exposed to Tailwind through `@theme inline` so
+   opacity modifiers keep working (bg-surface/60).
+
+   Surfaces    background (page) · surface (cards, panels, modals, inputs)
+               surface-raised (secondary buttons, selected items, chips)
+               surface-hover (hover/pressed of raised controls, off toggles)
+               surface-active (hover of controls already on surface-hover)
+   Borders     border (default divider) · border-strong (inputs, controls,
+               essential outlines: 3:1) · border-hover (hovered controls)
+               border-emphasis (focused neutral inputs)
+   Text        fg (titles and body copy) · fg-secondary (secondary labels and
+               buttons) · fg-muted · fg-subtle (metadata) · fg-faint
+               (placeholders, decorative icons) · fg-disabled
+   Accent      derived from one value (see "Organization accent" below):
+               accent (solid fill, progress, selection) · accent-hover
+               accent-strong (dividers on a solid fill) · accent-text (links,
+               accent text, focus) · accent-subtle (tinted background)
+               accent-foreground (text on accent)
+   Status      success · warning · danger · info, each with:
+               <role> (text, icons) · <role>-emphasis (stronger text)
+               <role>-solid (dots, bars, solid buttons) · <role>-subtle
+               (tinted background) · <role>-border (tinted border)
+               <role>-muted (deep tint for gradients and code blocks)
+               plus warning-strong, danger-hover, danger-foreground
+   Brand       logo-tile · logo-mark (the Hovod H, never the org accent)
+   Other       focus-ring (keyboard focus) · overlay (scrims, shadows)
+
+   Colours drawn over video or images (player chrome, thumbnail badges),
+   avatars on generated colours and toggle knobs stay raw on purpose: they do
+   not change with the theme. */
+
+@theme inline {
+  --color-background: var(--hv-background);
+  --color-surface: var(--hv-surface);
+  --color-surface-raised: var(--hv-surface-raised);
+  --color-surface-hover: var(--hv-surface-hover);
+  --color-surface-active: var(--hv-surface-active);
+
+  --color-border: var(--hv-border);
+  --color-border-strong: var(--hv-border-strong);
+  --color-border-hover: var(--hv-border-hover);
+  --color-border-emphasis: var(--hv-border-emphasis);
+
+  --color-fg: var(--hv-fg);
+  --color-fg-secondary: var(--hv-fg-secondary);
+  --color-fg-muted: var(--hv-fg-muted);
+  --color-fg-subtle: var(--hv-fg-subtle);
+  --color-fg-faint: var(--hv-fg-faint);
+  --color-fg-disabled: var(--hv-fg-disabled);
+
+  --color-accent: var(--hv-accent);
+  --color-accent-hover: var(--hv-accent-hover);
+  --color-accent-strong: var(--hv-accent-strong);
+  --color-accent-text: var(--hv-accent-text);
+  --color-accent-subtle: var(--hv-accent-subtle);
+  --color-accent-foreground: var(--hv-accent-foreground);
+
+  --color-success: var(--hv-success);
+  --color-success-emphasis: var(--hv-success-emphasis);
+  --color-success-solid: var(--hv-success-solid);
+  --color-success-subtle: var(--hv-success-subtle);
+  --color-success-border: var(--hv-success-border);
+  --color-success-muted: var(--hv-success-muted);
+
+  --color-warning: var(--hv-warning);
+  --color-warning-strong: var(--hv-warning-strong);
+  --color-warning-emphasis: var(--hv-warning-emphasis);
+  --color-warning-solid: var(--hv-warning-solid);
+  --color-warning-subtle: var(--hv-warning-subtle);
+  --color-warning-border: var(--hv-warning-border);
+  --color-warning-muted: var(--hv-warning-muted);
+
+  --color-danger: var(--hv-danger);
+  --color-danger-emphasis: var(--hv-danger-emphasis);
+  --color-danger-solid: var(--hv-danger-solid);
+  --color-danger-hover: var(--hv-danger-hover);
+  --color-danger-subtle: var(--hv-danger-subtle);
+  --color-danger-border: var(--hv-danger-border);
+  --color-danger-muted: var(--hv-danger-muted);
+  --color-danger-foreground: var(--hv-danger-foreground);
+
+  --color-info: var(--hv-info);
+  --color-info-emphasis: var(--hv-info-emphasis);
+  --color-info-solid: var(--hv-info-solid);
+  --color-info-subtle: var(--hv-info-subtle);
+  --color-info-border: var(--hv-info-border);
+  --color-info-muted: var(--hv-info-muted);
+
+  --color-logo-tile: var(--hv-logo-tile);
+  --color-logo-mark: var(--hv-logo-mark);
+
+  --color-focus-ring: var(--hv-focus-ring);
+  --color-overlay: var(--hv-overlay);
+
+  --shadow-sm: var(--hv-shadow-sm);
+  --shadow-lg: var(--hv-shadow-lg);
+}
+
+/* Lagoon, dark: deep petroleum surfaces, turquoise playhead. */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --hv-background: #071b20;
+  --hv-surface: #0f272c;
+  --hv-surface-raised: #18343a;
+  --hv-surface-hover: #204046;
+  --hv-surface-active: #2a4b51;
+
+  --hv-border: #284347;
+  --hv-border-strong: #618388;
+  --hv-border-hover: #4d6f74;
+  --hv-border-emphasis: #91b0b3;
+
+  --hv-fg: #f1fbfa;
+  --hv-fg-secondary: #d3e5e5;
+  --hv-fg-muted: #b6ced0;
+  --hv-fg-subtle: #91b0b3;
+  --hv-fg-faint: #7495a8;
+  --hv-fg-disabled: #4a6a6f;
+
+  --hv-accent-default: #45efda;
+  --hv-accent-hover-default: #70f9e3;
+  --hv-accent-foreground-default: #04292d;
+  --hv-accent-text-default: #45efda;
+  --hv-accent-subtle-mix: 13%;
+
+  --hv-success: #8ae9a1;
+  --hv-success-emphasis: #b5f2c4;
+  --hv-success-solid: #8ae9a1;
+  --hv-success-subtle: color-mix(in srgb, var(--hv-success) 12%, var(--hv-surface));
+  --hv-success-border: color-mix(in srgb, var(--hv-success) 32%, var(--hv-surface));
+  --hv-success-muted: color-mix(in srgb, var(--hv-success) 16%, var(--hv-background));
+
+  --hv-warning: #ffcb7c;
+  --hv-warning-strong: #ffe3b8;
+  --hv-warning-emphasis: #ffd89c;
+  --hv-warning-solid: #ffcb7c;
+  --hv-warning-subtle: color-mix(in srgb, var(--hv-warning) 12%, var(--hv-surface));
+  --hv-warning-border: color-mix(in srgb, var(--hv-warning) 32%, var(--hv-surface));
+  --hv-warning-muted: color-mix(in srgb, var(--hv-warning) 16%, var(--hv-background));
+
+  --hv-danger: #ff9685;
+  --hv-danger-emphasis: #ffb8ad;
+  --hv-danger-solid: #ff9685;
+  --hv-danger-hover: #ffad9f;
+  --hv-danger-subtle: color-mix(in srgb, var(--hv-danger) 7%, var(--hv-surface));
+  --hv-danger-border: color-mix(in srgb, var(--hv-danger) 32%, var(--hv-surface));
+  --hv-danger-muted: color-mix(in srgb, var(--hv-danger) 16%, var(--hv-background));
+  --hv-danger-foreground: #3a0b05;
+
+  --hv-info: #85c5ff;
+  --hv-info-emphasis: #b0daff;
+  --hv-info-solid: #85c5ff;
+  --hv-info-subtle: color-mix(in srgb, var(--hv-info) 12%, var(--hv-surface));
+  --hv-info-border: color-mix(in srgb, var(--hv-info) 32%, var(--hv-surface));
+  --hv-info-muted: color-mix(in srgb, var(--hv-info) 16%, var(--hv-background));
+
+  --hv-logo-tile: #45efda;
+  --hv-logo-mark: #04292d;
+
+  --hv-overlay: #02181b;
+  --hv-shadow-sm: 0 1px 2px #02181b55;
+  --hv-shadow-lg: 0 20px 36px -14px #002d365c, 0 3px 0 #03181c;
+}
+
+/* Lagoon, light: mint paper, deep teal action carrying white type. */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --hv-background: #f7fbfa;
+  --hv-surface: #eaf3f2;
+  --hv-surface-raised: #ffffff;
+  --hv-surface-hover: #dfecea;
+  --hv-surface-active: #d2e3e1;
+
+  --hv-border: #cedfde;
+  --hv-border-strong: #708c8c;
+  --hv-border-hover: #9fb7b6;
+  --hv-border-emphasis: #516e71;
+
+  --hv-fg: #072a31;
+  --hv-fg-secondary: #1f4349;
+  --hv-fg-muted: #385b60;
+  --hv-fg-subtle: #516e71;
+  --hv-fg-faint: #5f7b7e;
+  --hv-fg-disabled: #9bb1b2;
+
+  --hv-accent-default: #006e69;
+  --hv-accent-hover-default: #005e59;
+  --hv-accent-foreground-default: #f3fffb;
+  --hv-accent-text-default: #006661;
+  --hv-accent-subtle-mix: 10%;
+
+  --hv-success: #136f40;
+  --hv-success-emphasis: #0b5630;
+  --hv-success-solid: #1a8a51;
+  --hv-success-subtle: color-mix(in srgb, var(--hv-success) 8%, var(--hv-surface));
+  --hv-success-border: color-mix(in srgb, var(--hv-success) 28%, var(--hv-surface));
+  --hv-success-muted: color-mix(in srgb, var(--hv-success) 14%, var(--hv-surface-raised));
+
+  --hv-warning: #8d5300;
+  --hv-warning-strong: #5c3600;
+  --hv-warning-emphasis: #704200;
+  --hv-warning-solid: #c27a0e;
+  --hv-warning-subtle: color-mix(in srgb, var(--hv-warning) 8%, var(--hv-surface));
+  --hv-warning-border: color-mix(in srgb, var(--hv-warning) 28%, var(--hv-surface));
+  --hv-warning-muted: color-mix(in srgb, var(--hv-warning) 14%, var(--hv-surface-raised));
+
+  --hv-danger: #ae3024;
+  --hv-danger-emphasis: #8c251b;
+  --hv-danger-solid: #ae3024;
+  --hv-danger-hover: #93271d;
+  --hv-danger-subtle: color-mix(in srgb, var(--hv-danger) 7%, var(--hv-surface));
+  --hv-danger-border: color-mix(in srgb, var(--hv-danger) 28%, var(--hv-surface));
+  --hv-danger-muted: color-mix(in srgb, var(--hv-danger) 14%, var(--hv-surface-raised));
+  --hv-danger-foreground: #ffffff;
+
+  --hv-info: #1a5da4;
+  --hv-info-emphasis: #144a84;
+  --hv-info-solid: #2370c2;
+  --hv-info-subtle: color-mix(in srgb, var(--hv-info) 8%, var(--hv-surface));
+  --hv-info-border: color-mix(in srgb, var(--hv-info) 28%, var(--hv-surface));
+  --hv-info-muted: color-mix(in srgb, var(--hv-info) 14%, var(--hv-surface-raised));
+
+  --hv-logo-tile: #05272e;
+  --hv-logo-mark: #45efda;
+
+  --hv-overlay: #072a31;
+  --hv-shadow-sm: 0 1px 2px #072a3110;
+  --hv-shadow-lg: 0 16px 42px -10px #072a3126;
+}
+
+/* ─── Organization accent ────────────────────────────────────
+   Every accent token comes from one value. Without an override the charter's
+   own accent is used (exact Lagoon values). With an override, the script
+   writes the org colour to --org-accent and sets data-accent="custom" on the
+   root; the tokens are then derived with relative OKLCH, keeping the hue and
+   bounding lightness and chroma per theme:
+     dark  → a bright fill (L 0.72–0.90) with a deep tinted foreground
+     light → a deep fill (L 0.38–0.50) with a near-white foreground
+   so any colour (red, green, yellow…) keeps a readable foreground and a
+   readable accent text on both backgrounds. */
+
+[data-theme] {
+  --hv-accent: var(--hv-accent-default);
+  --hv-accent-hover: var(--hv-accent-hover-default);
+  --hv-accent-foreground: var(--hv-accent-foreground-default);
+  --hv-accent-text: var(--hv-accent-text-default);
+  --hv-accent-subtle: color-mix(in oklab, var(--hv-accent) var(--hv-accent-subtle-mix), var(--hv-background));
+  --hv-accent-strong: color-mix(in oklab, var(--hv-accent) 70%, var(--hv-accent-foreground));
+  --hv-focus-ring: var(--hv-accent-text);
+}
+
+/* Browsers without relative colours: the raw org colour, a black or white
+   foreground computed by the script (--org-accent-on), and an accent text
+   pulled towards the theme's text colour. */
+[data-accent="custom"]:is([data-theme="dark"], [data-theme="light"]),
+[data-accent="custom"] :is([data-theme="dark"], [data-theme="light"]) {
+  --hv-accent: var(--org-accent);
+  --hv-accent-hover: color-mix(in srgb, var(--org-accent) 85%, var(--hv-fg));
+  --hv-accent-foreground: var(--org-accent-on, #ffffff);
+  --hv-accent-text: color-mix(in srgb, var(--org-accent) 60%, var(--hv-fg));
+}
+
+@supports (color: oklch(from red l c h)) {
+  [data-accent="custom"][data-theme="dark"],
+  [data-accent="custom"] [data-theme="dark"] {
+    --hv-accent: oklch(from var(--org-accent) clamp(0.72, l, 0.9) min(c, 0.2) h);
+    --hv-accent-hover: oklch(from var(--org-accent) clamp(0.78, calc(l + 0.06), 0.95) min(c, 0.2) h);
+    --hv-accent-foreground: oklch(from var(--org-accent) 0.22 min(c, 0.05) h);
+    --hv-accent-text: var(--hv-accent);
+  }
+
+  [data-accent="custom"][data-theme="light"],
+  [data-accent="custom"] [data-theme="light"] {
+    --hv-accent: oklch(from var(--org-accent) clamp(0.38, l, 0.5) min(c, 0.16) h);
+    --hv-accent-hover: oklch(from var(--org-accent) clamp(0.32, calc(l - 0.06), 0.44) min(c, 0.16) h);
+    --hv-accent-foreground: oklch(from var(--org-accent) 0.985 min(c, 0.02) h);
+    --hv-accent-text: oklch(from var(--org-accent) clamp(0.36, l, 0.46) min(c, 0.14) h);
+  }
+}
+
+/* ─── Base ───────────────────────────────────────────────── */
+
+@layer base {
+  html {
+    background-color: var(--hv-background);
+  }
+
+  body {
+    background-color: var(--hv-background);
+    color: var(--hv-fg);
+    font-family: var(--font-sans);
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :where(h1, h2, h3, h4) {
+    font-family: var(--font-display);
+  }
+
+  :where(code, kbd, samp, pre, .font-mono) {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+}
+
+/* Page titles: display face, heavy and tight, per the Leader scale. */
+@utility text-page-title {
+  font-family: var(--font-display);
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+  font-weight: 740;
+  letter-spacing: -0.05em;
+
+  @media (width < 40rem) {
+    font-size: 26px;
+    line-height: 30px;
+  }
+}

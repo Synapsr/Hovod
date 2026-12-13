@@ -7,6 +7,7 @@ import { WELCOME_FLAG_KEY } from '../../pages/BillingSuccessPage.js';
 import { PLANS } from '../../lib/plans.js';
 import { Sidebar } from './Sidebar.js';
 import type { PlanId } from '../../lib/types.js';
+import { HovodLogo } from '../HovodLogo.js';
 
 /**
  * One-shot confirmation after Stripe Checkout. `/billing/success` leaves a flag in
@@ -69,7 +70,7 @@ export function DashboardLayout() {
         <header className="lg:hidden sticky top-0 z-20 flex items-center h-14 px-4 bg-background/80 backdrop-blur-md border-b border-border/60">
           <button
             onClick={() => setMobileOpen(true)}
-            className="w-8 h-8 flex items-center justify-center rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
             aria-label={t.nav.openMenu}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -78,17 +79,15 @@ export function DashboardLayout() {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <a href="/videos" className="flex items-center gap-2 ml-3">
+          <a href="/videos" className="flex items-center gap-2 ml-3 text-fg" aria-label="Hovod">
             {settings.logoUrl ? (
-              <img src={settings.logoUrl} alt="Logo" className="w-6 h-6 rounded-lg object-contain" />
+              <>
+                <img src={settings.logoUrl} alt="" className="w-6 h-6 rounded-md object-contain" />
+                <HovodLogo className="h-5 w-auto" title="" />
+              </>
             ) : (
-              <div className="w-6 h-6 rounded-lg bg-accent text-accent-foreground flex items-center justify-center" aria-hidden="true">
-                <svg width="10" height="10" viewBox="0 0 14 14" fill="currentColor">
-                  <path d="M3 1v12l9.5-6z" />
-                </svg>
-              </div>
+              <HovodLogo className="h-6 w-auto" title="" />
             )}
-            <span className="text-sm font-semibold tracking-tight">Hovod</span>
           </a>
         </header>
 

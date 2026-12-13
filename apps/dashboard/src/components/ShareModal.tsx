@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { useSettings } from '../lib/settings-context.js';
+import { playerAccent } from '../lib/accent.js';
 import { CopyField } from './CopyField.js';
 import { useT } from '../lib/i18n/index.js';
 
@@ -42,8 +43,9 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
   const [copiedField, setCopiedField] = useState('');
   const [devOpen, setDevOpen] = useState(false);
 
-  // Embed customization — default to org's accent color
-  const [color, setColor] = useState(settings.primaryColor);
+  // Embed customization — default to the accent the player draws for this org
+  const orgAccent = playerAccent(settings.primaryColor);
+  const [color, setColor] = useState(orgAccent);
   const [showTitle, setShowTitle] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [autoplay, setAutoplay] = useState(false);
@@ -63,7 +65,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
 
   const previewQs = useMemo(() => {
     const params = new URLSearchParams();
-    if (color !== settings.primaryColor) params.set('color', color);
+    if (color !== orgAccent) params.set('color', color);
     if (effectiveTitle) params.set('title', effectiveTitle);
     if (autoplay) params.set('autoplay', '1');
     if (mutedOpt) params.set('muted', '1');
@@ -71,7 +73,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
     if (captions) params.set('cc', '1');
     const qs = params.toString();
     return qs ? `?${qs}` : '';
-  }, [color, effectiveTitle, settings.primaryColor, autoplay, mutedOpt, loop, captions]);
+  }, [color, effectiveTitle, orgAccent, autoplay, mutedOpt, loop, captions]);
 
   const embedUrl = useMemo(() => {
     if (!asset.playbackId) return '';
@@ -99,10 +101,10 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-0">
-          <h2 className="text-base font-semibold text-fg-soft">{t.share.embedVideo}</h2>
+          <h2 className="text-base font-semibold text-fg">{t.share.embedVideo}</h2>
           <button
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-lg text-fg-subtle hover:text-fg-body hover:bg-surface-raised transition-colors"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-fg-subtle hover:text-fg hover:bg-surface-raised transition-colors"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M18 6L6 18M6 6l12 12" />
@@ -135,7 +137,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                   key={preset.value}
                   onClick={() => setColor(preset.value)}
                   className={`w-7 h-7 rounded-full border-2 transition-all hover:scale-110 ${
-                    color === preset.value ? 'border-white scale-110' : 'border-transparent hover:border-border-emphasis'
+                    color === preset.value ? 'border-fg scale-110' : 'border-transparent hover:border-border-emphasis'
                   }`}
                   style={{ backgroundColor: preset.value }}
                   aria-label={preset.label}
@@ -182,7 +184,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder={asset.title}
-                className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
+                className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
                 aria-label="Custom title"
               />
             )}

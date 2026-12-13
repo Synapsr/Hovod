@@ -64,7 +64,7 @@ export function VideosPage() {
       {/* Page header */}
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-lg font-semibold text-fg">{t.videos.title}</h1>
+          <h1 className="text-page-title text-fg">{t.videos.title}</h1>
           <p className="text-sm text-fg-subtle mt-1">{t.videos.subtitle}</p>
         </div>
         <button
@@ -95,7 +95,7 @@ export function VideosPage() {
           onChange={(e) => setSearch(e.target.value)}
           aria-label={t.videos.searchAssets}
           disabled={isError}
-          className="h-9 w-56 px-3 text-sm bg-surface border border-border rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
+          className="h-9 w-56 px-3 text-sm bg-surface border border-border rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
         />
       </div>
 
@@ -121,7 +121,7 @@ export function VideosPage() {
           <button
             onClick={() => refetch()}
             disabled={isFetching}
-            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
+            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
           >
             {isFetching ? t.common.loading : t.common.retry}
           </button>
@@ -154,7 +154,7 @@ export function VideosPage() {
               <button
                 onClick={() => fetchNextPage()}
                 disabled={isFetchingNextPage}
-                className="h-9 px-4 text-sm font-medium rounded-lg bg-surface border border-border text-fg-body hover:bg-surface-raised transition-colors disabled:opacity-50"
+                className="h-9 px-4 text-sm font-medium rounded-lg bg-surface border border-border text-fg hover:bg-surface-raised transition-colors disabled:opacity-50"
               >
                 {isFetchingNextPage ? t.common.loading : 'Load more'}
               </button>

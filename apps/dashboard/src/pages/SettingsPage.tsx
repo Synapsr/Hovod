@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, API_BASE } from '../lib/api.js';
 import { getToken, getUser } from '../lib/auth.js';
-import { useSettings, applyAccentColor } from '../lib/settings-context.js';
+import { useSettings } from '../lib/settings-context.js';
+import { applyAccentColor, DEFAULT_ORG_ACCENT, HOVOD_PLAYER_ACCENT, isCustomAccent } from '../lib/accent.js';
 import { UsageBar } from '../components/UsageBar.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import {
@@ -34,8 +35,9 @@ interface ApiKeyData {
 
 /* ─── Color presets ──────────────────────────────────────── */
 
+// The first entry is the stored default: it shows (and applies) the Hovod accent.
 const COLOR_PRESETS = [
-  '#4f46e5', // indigo
+  DEFAULT_ORG_ACCENT, // Hovod default
   '#2563eb', // blue
   '#7c3aed', // violet
   '#db2777', // pink
@@ -177,30 +179,41 @@ function PlatformSettingsSection() {
         {/* Primary color */}
         <div className="mb-6">
           <label className="text-xs text-fg-subtle mb-2 block">{t.settings.primaryColor}</label>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex gap-1.5">
-              {COLOR_PRESETS.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => handleColorChange(c)}
-                  className={`w-7 h-7 rounded-lg border-2 transition-all ${
-                    primaryColor === c ? 'border-white scale-110' : 'border-transparent hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: c }}
-                  title={c}
-                />
-              ))}
+              {COLOR_PRESETS.map((c) => {
+                const isDefault = c === DEFAULT_ORG_ACCENT;
+                const label = isDefault ? t.settings.defaultColor : c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => handleColorChange(c)}
+                    aria-pressed={primaryColor.toLowerCase() === c}
+                    aria-label={label}
+                    className={`w-7 h-7 rounded-md border-2 transition-all ${
+                      primaryColor.toLowerCase() === c ? 'border-fg scale-110' : 'border-transparent hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: isDefault ? HOVOD_PLAYER_ACCENT : c }}
+                    title={label}
+                  />
+                );
+              })}
             </div>
             <div className="flex items-center gap-2 ml-2">
               <input
                 type="color"
-                value={primaryColor}
+                aria-label={t.settings.primaryColor}
+                value={isCustomAccent(primaryColor) ? primaryColor : HOVOD_PLAYER_ACCENT}
                 onChange={(e) => handleColorChange(e.target.value)}
                 className="w-7 h-7 rounded-lg cursor-pointer border-0 bg-transparent [&::-webkit-color-swatch]:rounded-md [&::-webkit-color-swatch-wrapper]:p-0"
               />
               <input
                 type="text"
-                value={primaryColor}
+                aria-label={t.settings.primaryColor}
+                // The stored default stands for the Hovod accent: show the field empty.
+                value={primaryColor.toLowerCase() === DEFAULT_ORG_ACCENT ? '' : primaryColor}
+                placeholder="Hovod"
                 onChange={(e) => {
                   const v = e.target.value;
                   if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
@@ -224,7 +237,7 @@ function PlatformSettingsSection() {
               className={`h-9 px-4 text-sm font-medium rounded-lg transition-colors ${
                 theme === 'dark'
                   ? 'bg-accent text-accent-foreground'
-                  : 'bg-surface-raised/60 text-fg-muted hover:text-fg-body border border-border-strong/60'
+                  : 'bg-surface-raised/60 text-fg-muted hover:text-fg border border-border-strong/60'
               }`}
             >
               {t.settings.dark}
@@ -234,7 +247,7 @@ function PlatformSettingsSection() {
               className={`h-9 px-4 text-sm font-medium rounded-lg transition-colors ${
                 theme === 'light'
                   ? 'bg-accent text-accent-foreground'
-                  : 'bg-surface-raised/60 text-fg-muted hover:text-fg-body border border-border-strong/60'
+                  : 'bg-surface-raised/60 text-fg-muted hover:text-fg border border-border-strong/60'
               }`}
             >
               {t.settings.light}
@@ -300,7 +313,7 @@ function PlatformSettingsSection() {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-fg-body">{t.settings.autoTranscribe}</p>
+              <p className="text-sm text-fg">{t.settings.autoTranscribe}</p>
               <p className="text-xs text-fg-subtle mt-0.5">{t.settings.autoTranscribeDesc}</p>
             </div>
             <Toggle checked={aiAutoTranscribe} onChange={setAiAutoTranscribe} />
@@ -308,7 +321,7 @@ function PlatformSettingsSection() {
 
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-fg-body">{t.settings.autoChapter}</p>
+              <p className="text-sm text-fg">{t.settings.autoChapter}</p>
               <p className="text-xs text-fg-subtle mt-0.5">{t.settings.autoChapterDesc}</p>
             </div>
             <Toggle checked={aiAutoChapter} onChange={setAiAutoChapter} />
@@ -404,7 +417,7 @@ function CloudSettings() {
         <button
           onClick={() => refetch()}
           disabled={isFetching}
-          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
+          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
         >
           {isFetching ? t.common.loading : t.common.retry}
         </button>
@@ -432,13 +445,13 @@ function CloudSettings() {
         <section className="p-5 bg-surface/60 border border-border/60 rounded-xl">
           <h2 className="text-sm font-semibold text-fg-secondary mb-4">{t.settings.account}</h2>
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-accent/20 border border-accent-emphasis/30 flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-full bg-accent/20 border border-accent/30 flex items-center justify-center shrink-0">
               <span className="text-lg font-semibold text-accent-text uppercase">
                 {me.user.name.charAt(0)}
               </span>
             </div>
             <div>
-              <p className="text-sm font-medium text-fg-body">{me.user.name}</p>
+              <p className="text-sm font-medium text-fg">{me.user.name}</p>
               <p className="text-xs text-fg-subtle">{me.user.email}</p>
             </div>
           </div>
@@ -468,7 +481,7 @@ function CloudSettings() {
                   value={orgName}
                   onChange={(e) => setOrgName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') saveOrgName(); if (e.key === 'Escape') { setEditingName(false); setOrgName(org?.name ?? ''); } }}
-                  className="flex-1 h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+                  className="flex-1 h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
                   autoFocus
                   disabled={savingName}
                 />
@@ -488,12 +501,12 @@ function CloudSettings() {
                 </button>
               </div>
             ) : (
-              <p className="text-sm text-fg-body">{org?.name ?? '\u2014'}</p>
+              <p className="text-sm text-fg">{org?.name ?? '\u2014'}</p>
             )}
           </div>
           <div>
             <p className="text-xs text-fg-subtle mb-1">{t.settings.slug}</p>
-            <p className="text-sm text-fg-body font-mono">{org?.slug ?? '\u2014'}</p>
+            <p className="text-sm text-fg font-mono">{org?.slug ?? '\u2014'}</p>
           </div>
           <div>
             <p className="text-xs text-fg-subtle mb-1">{t.settings.orgId}</p>
@@ -562,7 +575,7 @@ function SubscriptionCard({
         <div>
           <h2 className="text-sm font-semibold text-fg-secondary">{t.billing.subscription}</h2>
           <div className="flex items-center gap-2 mt-1.5">
-            <span className="text-base font-semibold text-fg-soft">{planName}</span>
+            <span className="text-base font-semibold text-fg">{planName}</span>
             <span className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded-full border ${chip.className}`}>
               {chip.label}
             </span>
@@ -625,7 +638,7 @@ export function SettingsPage() {
     <div className="max-w-2xl mx-auto">
       {/* Page Header */}
       <div className="mb-6">
-        <h1 className="text-lg font-semibold text-fg">{t.settings.title}</h1>
+        <h1 className="text-page-title text-fg">{t.settings.title}</h1>
         <p className="text-sm text-fg-subtle mt-1">
           {t.settings.subtitle}
         </p>

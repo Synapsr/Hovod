@@ -91,7 +91,7 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
+            className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
           />
         </div>
 
@@ -183,7 +183,7 @@ function SettingsToggle({
       className="w-full flex items-center justify-between gap-4 p-3 rounded-lg hover:bg-surface-raised/40 transition-colors text-left"
     >
       <div className="min-w-0">
-        <p className="text-sm text-fg-body">{label}</p>
+        <p className="text-sm text-fg">{label}</p>
         <p className="text-xs text-fg-subtle mt-0.5">{description}</p>
       </div>
       <div
