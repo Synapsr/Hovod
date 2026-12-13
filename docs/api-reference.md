@@ -66,12 +66,12 @@ Raw-body endpoints enforce their size limit while the body is read, whether or n
 
 | Endpoint | Limit |
 |----------|-------|
-| `PUT /v1/assets/:id/upload` | 5 GB |
-| `PUT /v1/assets/:id/thumbnail` | 10 MB |
-| `PUT /v1/settings/logo` | 5 MB |
-| `POST /v1/billing/webhook` | 2 MB |
+| `PUT /v1/assets/:id/upload` | 5 GiB (5,368,709,120 bytes) |
+| `PUT /v1/assets/:id/thumbnail` | 10 MiB |
+| `PUT /v1/settings/logo` | 5 MiB |
+| `POST /v1/billing/webhook` | 2 MiB |
 
-Images (thumbnail, logo) are identified from their content, not from the `Content-Type` header, and stored with the detected type. Accepted: PNG, JPEG and WebP, at most 16,384 px per side and 50 megapixels. SVG and any other format are refused.
+Images (thumbnail, logo) are identified from their content, not from the `Content-Type` header, and stored with the detected type. Every replacement is stored under a new object key, so the public URL changes with each upload. Accepted: PNG, JPEG and WebP, at most 16,384 px per side and 50 megapixels. SVG and any other format are refused.
 
 | Status | `code` | Meaning |
 |--------|--------|---------|
@@ -79,6 +79,7 @@ Images (thumbnail, logo) are identified from their content, not from the `Conten
 | `415` | `unsupported_image_type` | The file is not a PNG, JPEG or WebP image (SVG included) |
 | `400` | `invalid_image` | The image is empty or its header is unreadable |
 | `422` | `image_too_large` | The image dimensions exceed the pixel cap |
+| `409` | — | Logo: the logo kept changing while this one was being saved; retry |
 
 ---
 

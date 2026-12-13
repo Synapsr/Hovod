@@ -78,30 +78,60 @@ export function byteLimitTransform(limit: number): Transform & { readonly bytes:
   return transform as Transform & { readonly bytes: number };
 }
 
+/** Wait until `stream` has released its resources (file descriptor included). */
+function untilClosed(stream: Writable): Promise<void> {
+  const emitsClose = (stream as { _writableState?: { emitClose?: boolean } })._writableState?.emitClose !== false;
+  if (stream.closed || !stream.destroyed || !emitsClose) return Promise.resolve();
+  return new Promise((resolve) => stream.once('close', () => resolve()));
+}
+
 /**
  * Stream `source` into `destination` through `byteLimitTransform(limit)` and
- * resolve with the number of bytes written.
+ * resolve with the number of bytes written. On any failure the promise rejects
+ * only once `destination` is closed, so the caller can remove the partial file.
  *
  * The request stream is piped rather than handed to `pipeline()`: a failing
  * pipeline destroys every stream it owns, and destroying the request resets the
  * socket before a 413 can be sent. A source that closes before its end (client
- * disconnect) fails the copy the same way an error would.
+ * disconnect) fails the copy the same way an error would, including when that
+ * happened before this function was called (a closed stream emits nothing more).
  */
-export async function streamWithLimit(source: Readable, limit: number, destination: Writable): Promise<number> {
+export async function streamWithLimit(source: Readable | null | undefined, limit: number, destination: Writable): Promise<number> {
   const counter = byteLimitTransform(limit);
-  const onError = (err: Error) => counter.destroy(err);
+  // The destination is owned by the pipeline from here on: every outcome below
+  // ends or destroys `counter`, which closes the destination.
+  const copied = pipeline(counter, destination);
+  const fail = (err: Error) => counter.destroy(err);
   const onClose = () => {
-    if (!source.readableEnded) counter.destroy(new Error('Request body closed before it was complete'));
+    if (!source?.readableEnded) fail(new Error('Request body closed before it was complete'));
   };
-  source.on('error', onError);
-  source.on('close', onClose);
-  source.pipe(counter);
+
+  if (!source) {
+    fail(new Error('Request body is missing'));
+  } else if (source.errored) {
+    fail(source.errored);
+  } else if ((source.destroyed || source.closed) && !source.readableEnded) {
+    fail(new Error('Request body closed before it was complete'));
+  } else if (source.readableEnded) {
+    // Already fully consumed elsewhere: nothing left to copy
+    counter.end();
+  } else {
+    source.on('error', fail);
+    source.on('close', onClose);
+    source.pipe(counter);
+  }
+
   try {
-    await pipeline(counter, destination);
+    await copied;
     return counter.bytes;
+  } catch (err) {
+    await untilClosed(destination);
+    throw err;
   } finally {
-    source.unpipe(counter);
-    source.off('error', onError);
-    source.off('close', onClose);
+    if (source) {
+      source.unpipe(counter);
+      source.off('error', fail);
+      source.off('close', onClose);
+    }
   }
 }

@@ -202,6 +202,8 @@ npm run dev -w @hovod/dashboard # Dashboard on :3001 (Vite)
 - `--restart unless-stopped` and `--stop-timeout 60` (or `restart:` / `stop_grace_period:` in Compose)
 - Pin an image version (`synapsr/hovod:1`), read the [CHANGELOG](../CHANGELOG.md) before upgrading
 - Put a reverse proxy (nginx, Caddy, Traefik) in front for TLS; raise its body size limit for direct uploads; set `APP_URL` to the public URL
+- Give that proxy an idle (read) timeout for request bodies, such as nginx `client_body_timeout` (60 s by default, measured between two reads): the API itself does not time out a request whose body stops arriving, so a stalled direct upload would otherwise hold a connection and its staging file. An idle timeout only fires when no bytes arrive, so long uploads that keep progressing are not cut
+- Serve the bucket (or the CDN in front of it) with `X-Content-Type-Options: nosniff`: logos and thumbnails are stored with the type detected from their content, and nosniff keeps browsers from second-guessing it
 - Use pre-signed uploads or shared storage for `UPLOAD_DIR` in split deployments
 - Consider `REGISTRATION_ENABLED=false` or `REGISTRATION_ALLOWED_DOMAINS` once your accounts exist
 - Restrict `CORS_ORIGIN` to your real origins — `*` logs a warning at boot in production

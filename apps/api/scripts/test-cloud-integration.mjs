@@ -17,10 +17,14 @@
  * subscription webhooks) — no real Stripe account is touched.
  */
 import { spawn } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
+import { HeadObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 
 if (!process.env.HOVOD_TEST_STACK) {
   console.log('HOVOD_TEST_STACK not set — skipping cloud integration tests');
@@ -34,7 +38,10 @@ const dbUrl = (name) => ROOT.replace(/\/[^/?]*(\?.*)?$/, `/${name}$1`);
 const S3_ENDPOINT = process.env.HOVOD_TEST_S3_ENDPOINT ?? 'http://127.0.0.1:9000';
 const S3_BUCKET = process.env.HOVOD_TEST_S3_BUCKET ?? 'hovod-vod';
 const BASE_PORT = Number(process.env.HOVOD_TEST_PORT ?? 3456);
+const UPLOAD_DIR = mkdtempSync(path.join(os.tmpdir(), 'hovod-it-uploads-'));
+process.on('exit', () => rmSync(UPLOAD_DIR, { recursive: true, force: true }));
 const BASE_ENV = {
+  UPLOAD_DIR,
   PATH: process.env.PATH,
   REDIS_URL: process.env.HOVOD_TEST_REDIS_URL ?? 'redis://127.0.0.1:63790',
   S3_ENDPOINT, S3_REGION: 'us-east-1', S3_BUCKET,
@@ -123,6 +130,46 @@ function tinyPng(width, height) {
   ihdr.writeUInt32BE(13, 0); ihdr.write('IHDR', 4, 'latin1');
   ihdr.writeUInt32BE(width, 8); ihdr.writeUInt32BE(height, 12); ihdr.set([8, 6, 0, 0, 0], 16);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.alloc(16)]);
+}
+
+/** Minimal baseline JPEG (SOI, SOF0 with the dimensions, SOS, EOI). */
+function tinyJpeg(width, height) {
+  const frame = Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), frame, Buffer.from([0xff, 0xda, 0x00, 0x08]), Buffer.alloc(32), Buffer.from([0xff, 0xd9])]);
+}
+
+const s3 = new S3Client({
+  endpoint: S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true,
+  credentials: { accessKeyId: BASE_ENV.S3_ACCESS_KEY_ID, secretAccessKey: BASE_ENV.S3_SECRET_ACCESS_KEY },
+});
+const keyOf = (url) => url.slice(`${BASE_ENV.S3_PUBLIC_BASE_URL}/`.length);
+async function listKeys(prefix) {
+  const r = await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix: prefix }));
+  return (r.Contents ?? []).map((o) => o.Key).sort();
+}
+async function objectExists(key) {
+  try { await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key })); return true; } catch { return false; }
+}
+
+/** Start an upload, send `bytes`, then drop the connection after `delayMs`. */
+function abortedUpload(port, assetPath, headers, bytes, delayMs) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'PUT', path: assetPath, headers });
+    req.on('error', () => {});
+    req.write(bytes, () => setTimeout(() => { req.destroy(); resolve(); }, delayMs));
+  });
+}
+async function mysqlExec(url, sql, params) {
+  const c = await mysql.createConnection(url);
+  try { await c.execute(sql, params); } finally { await c.end(); }
+}
+const uploadFiles = (assetId) => { try { return readdirSync(path.join(UPLOAD_DIR, assetId)).sort(); } catch { return []; } };
+async function waitUntil(cond, label, timeout = 5000) {
+  const start = Date.now();
+  while (!(await cond())) {
+    if (Date.now() - start > timeout) assert.fail(label);
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
 /* ═══ 1. Self-host ═══════════════════════════════════════════ */
@@ -244,7 +291,29 @@ await resetDb('hovod_it_selfhost');
     r = await rawSend(port, 'PUT', '/v1/settings/logo', [Buffer.from('<html><script>alert(1)</script></html>')], { ...auth, 'content-type': 'image/png' });
     assert.equal(r.status, 415); ok('HTML sent as image/png → 415 (type read from the bytes)');
     r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/svg+xml' });
-    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.match(r.json.data.logoUrl, /\/logo\.png$/); ok('PNG logo (whatever the header says) → 200, stored as .png');
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.match(r.json.data.logoUrl, /\/logo-[\w-]{8}\.png$/); ok('PNG logo (whatever the header says) → 200, stored as .png under a new key');
+    const logoPrefix = `${path.posix.dirname(keyOf(r.json.data.logoUrl))}/`;
+    let previousLogo = keyOf(r.json.data.logoUrl);
+    for (let round = 0; round < 5; round++) {
+      const [a, b] = await Promise.all([
+        rawSend(port, 'PUT', '/v1/settings/logo', [tinyJpeg(120, 40)], { ...auth, 'content-type': 'image/jpeg' }),
+        rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/png' }),
+      ]);
+      assert.equal(a.status, 200, JSON.stringify(a.json)); assert.equal(b.status, 200, JSON.stringify(b.json));
+      const current = await api(port, 'GET', '/v1/settings', undefined, freshToken);
+      const currentKey = keyOf(current.json.data.logoUrl);
+      assert.ok([keyOf(a.json.data.logoUrl), keyOf(b.json.data.logoUrl)].includes(currentKey), 'the stored logo is one of the two uploads');
+      assert.ok(await objectExists(currentKey), `round ${round}: the stored logo object exists`);
+      assert.deepEqual(await listKeys(logoPrefix), [currentKey], `round ${round}: displaced logos removed, nothing else`);
+      assert.notEqual(currentKey, previousLogo);
+      previousLogo = currentKey;
+    }
+    ok('two concurrent logo replacements (×5) → both 200, the stored logo exists, displaced objects removed');
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.equal(r.status, 200); assert.equal(r.json.data.deleted, true);
+    assert.deepEqual(await listKeys(logoPrefix), []);
+    r = await api(port, 'GET', '/v1/settings', undefined, freshToken);
+    assert.equal(r.json.data.logoUrl, null); ok('DELETE logo → row cleared, object removed');
     r = await rawSend(port, 'PUT', '/v1/settings/logo', Array.from({ length: 6 }, () => Buffer.alloc(1024 * 1024)), auth);
     assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('6 MiB chunked logo (no Content-Length) → 413 payload_too_large');
 
@@ -258,6 +327,40 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.status, 413); assert.equal(r.json.code, 'payload_too_large'); ok('direct upload declaring 6 GiB → 413 before reading');
     r = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
     assert.equal(r.json.data.status, 'created'); ok('asset still `created` (retryable)');
+
+    // Disconnects on the real route leave nothing behind and the asset retryable
+    const videoHeaders = { ...auth, 'content-type': 'video/mp4' };
+    const interrupted = async (label) => {
+      await waitUntil(async () => {
+        const a = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
+        return /interrupted/.test(a.json.data.errorMessage ?? '') && uploadFiles(limitsAsset).length === 0;
+      }, label);
+      const a = await api(port, 'GET', `/v1/assets/${limitsAsset}`, undefined, freshToken);
+      assert.equal(a.json.data.status, 'created');
+    };
+    await abortedUpload(port, `/v1/assets/${limitsAsset}/upload`, videoHeaders, Buffer.alloc(16), 0);
+    await interrupted('disconnect right after the headers is noticed');
+    ok('direct upload dropped right away → nothing left on disk, asset still `created`');
+    await mysqlExec(dbUrl('hovod_it_selfhost'), 'UPDATE assets SET error_message = NULL WHERE id = ?', [limitsAsset]);
+    await abortedUpload(port, `/v1/assets/${limitsAsset}/upload`, videoHeaders, Buffer.alloc(256 * 1024, 1), 300);
+    await interrupted('disconnect during the copy is noticed');
+    ok('direct upload dropped mid-copy → partial file removed, asset still `created`');
+    const source = Buffer.alloc(4096, 9);
+    r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/upload`, [source], { ...videoHeaders, 'content-length': String(source.length) });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.data.status, 'uploaded');
+    assert.deepEqual(uploadFiles(limitsAsset), ['input.mp4']);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, limitsAsset, 'input.mp4')).equals(source)); ok('retry → 200 uploaded, exact file in place');
+
+    r = await api(port, 'POST', '/v1/assets', { title: 'Race' }, freshToken);
+    const raceAsset = r.json.data.id;
+    const bodies = [Buffer.alloc(200_000, 1), Buffer.alloc(300_000, 2)];
+    const results = await Promise.all(bodies.map((b) => rawSend(port, 'PUT', `/v1/assets/${raceAsset}/upload`, [b], { ...videoHeaders, 'content-length': String(b.length) })));
+    const winners = results.map((x, i) => (x.status === 200 ? i : -1)).filter((i) => i >= 0);
+    assert.equal(winners.length, 1, JSON.stringify(results.map((x) => x.status)));
+    assert.equal(results[1 - winners[0]].status, 409);
+    assert.deepEqual(uploadFiles(raceAsset), ['input.mp4']);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, raceAsset, 'input.mp4')).equals(bodies[winners[0]]));
+    ok('two concurrent direct uploads → one 200 and one 409, the winner\'s bytes in place, no staging file left');
 
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');

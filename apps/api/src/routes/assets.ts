@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
@@ -351,14 +351,19 @@ export async function assetRoutes(app: FastifyInstance) {
       const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       await mkdir(uploadDir, { recursive: true });
       const filePath = path.join(uploadDir, 'input.mp4');
+      // Each request writes its own staging file: two concurrent uploads never
+      // share bytes, and a failure only ever removes the request's own file.
+      const stagingPath = path.join(uploadDir, `input.${nanoid(8)}.part`);
+      const removeStaging = () => rm(stagingPath, { force: true })
+        .catch((err) => request.log.warn({ err, assetId: asset.id }, 'could not remove staged upload'));
 
       try {
-        await streamWithLimit(request.body as Readable, BODY_LIMITS.VIDEO_UPLOAD, createWriteStream(filePath));
+        await streamWithLimit(request.body as Readable | undefined, BODY_LIMITS.VIDEO_UPLOAD, createWriteStream(stagingPath, { flags: 'wx' }));
       } catch (err) {
-        // A client that disconnects mid-upload (or blows the body limit) used to
-        // leave a truncated input.mp4 behind that the worker would happily try to
+        // A client that disconnects (before or during the copy) or blows the body
+        // limit must not leave a truncated source the worker would try to
         // transcode. Drop it and leave the asset in `created` so it can be retried.
-        await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
+        await removeStaging();
         const hint = err instanceof PayloadTooLargeError
           ? `File exceeds the ${formatBytes(BODY_LIMITS.VIDEO_UPLOAD)} direct upload limit — use the multipart upload instead`
           : 'Upload was interrupted before the file was complete — please retry';
@@ -371,13 +376,28 @@ export async function assetRoutes(app: FastifyInstance) {
         throw new AppError(400, hint);
       }
 
+      // Claim the asset first, then move the complete file into place: only the
+      // request that wins the conditional update publishes its bytes. Processing
+      // starts on an explicit request made after this response.
       const sourceKey = getSourceKey(asset.id);
       const updateResult = await db.update(assets)
         .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
         .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
 
       if (updateResult[0].affectedRows === 0) {
+        await removeStaging();
         return reply.code(409).send({ error: 'Asset was modified concurrently' });
+      }
+
+      try {
+        await rename(stagingPath, filePath);
+      } catch (err) {
+        await removeStaging();
+        await db.update(assets)
+          .set({ status: ASSET_STATUS.CREATED, sourceKey: null })
+          .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.UPLOADED)))
+          .catch(() => {});
+        throw err;
       }
 
       return { data: { id: asset.id, sourceKey, status: ASSET_STATUS.UPLOADED } };
@@ -580,7 +600,9 @@ export async function assetRoutes(app: FastifyInstance) {
 
       // Remove the previous custom thumbnail to avoid orphaned objects
       if (asset.customThumbnailKey && asset.customThumbnailKey !== thumbnailKey) {
-        await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.customThumbnailKey })).catch(() => {});
+        const previousKey = asset.customThumbnailKey;
+        await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: previousKey }))
+          .catch((err) => request.log.warn({ key: previousKey, reason: (err as Error).message }, 'could not delete a replaced thumbnail object'));
       }
 
       await db.update(assets).set({ customThumbnailKey: thumbnailKey }).where(eq(assets.id, asset.id));

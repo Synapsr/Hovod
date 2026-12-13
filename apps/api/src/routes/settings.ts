@@ -1,5 +1,5 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { eq, isNull, type SQL } from 'drizzle-orm';
+import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
+import { and, eq, isNull, type SQL } from 'drizzle-orm';
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import { env } from '../env.js';
 import { s3Client } from '../s3.js';
 import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
 import { inspectImage } from '../services/image-sniff.js';
+import { AppError } from '../middleware/error-handler.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -105,7 +106,9 @@ export async function settingsRoutes(app: FastifyInstance) {
       // SVG is refused because it can carry scripts once served publicly)
       const image = inspectImage(request.body);
       const row = await ensureSettingsRow(request.orgId);
-      const logoKey = `${S3_PATHS.SETTINGS_PREFIX}/${row.id}/logo.${image.ext}`;
+      // A new key for every upload: a replacement never overwrites the object
+      // another request is publishing or about to delete (and busts caches).
+      const logoKey = `${S3_PATHS.SETTINGS_PREFIX}/${row.id}/logo-${nanoid(8)}.${image.ext}`;
 
       await s3Client.send(new PutObjectCommand({
         Bucket: env.S3_BUCKET,
@@ -115,12 +118,13 @@ export async function settingsRoutes(app: FastifyInstance) {
         ACL: 'public-read',
       }));
 
-      await db.update(settings).set({ logoKey }).where(eq(settings.id, row.id));
-
-      // A logo of another format leaves its previous object behind: remove it
-      if (row.logoKey && row.logoKey !== logoKey) {
-        await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: row.logoKey })).catch(() => {});
+      const previousKey = await swapLogoKey(row, logoKey);
+      if (previousKey === LOST_RACE) {
+        await deleteLogoObject(logoKey, request.log);
+        throw new AppError(409, 'The logo was changed concurrently — please retry');
       }
+      // Only the request that displaced a key deletes it, once nothing points to it
+      if (previousKey) await deleteLogoObject(previousKey, request.log);
 
       return {
         data: { logoUrl: `${env.S3_PUBLIC_BASE_URL}/${logoKey}` },
@@ -137,12 +141,45 @@ export async function settingsRoutes(app: FastifyInstance) {
       return { data: { deleted: false } };
     }
 
-    await s3Client.send(new DeleteObjectCommand({
-      Bucket: env.S3_BUCKET,
-      Key: row.logoKey,
-    }));
-
-    await db.update(settings).set({ logoKey: null }).where(eq(settings.id, row.id));
-    return { data: { deleted: true } };
+    const previousKey = await swapLogoKey(row, null);
+    if (previousKey === LOST_RACE) {
+      throw new AppError(409, 'The logo was changed concurrently — please retry');
+    }
+    if (previousKey) await deleteLogoObject(previousKey, request.log);
+    return { data: { deleted: previousKey !== null } };
   });
+}
+
+/* ─── Logo replacement ───────────────────────────────────── */
+
+const LOST_RACE = Symbol('lost-race');
+const MAX_LOGO_SWAP_ATTEMPTS = 5;
+
+/**
+ * Point the settings row at `nextKey`, but only while it still holds the key
+ * last observed: a concurrent replacement in between is re-read and the swap
+ * retried, so the key returned is exactly the one this call displaced (and
+ * therefore the only object this call may delete).
+ */
+async function swapLogoKey(row: typeof settings.$inferSelect, nextKey: string | null): Promise<string | null | typeof LOST_RACE> {
+  let observed = row.logoKey;
+  for (let attempt = 0; attempt < MAX_LOGO_SWAP_ATTEMPTS; attempt++) {
+    if (observed === nextKey) return null; // already in the requested state: nothing displaced
+    const [result] = await db.update(settings)
+      .set({ logoKey: nextKey })
+      .where(and(eq(settings.id, row.id), observed === null ? isNull(settings.logoKey) : eq(settings.logoKey, observed)));
+    if (result.affectedRows > 0) return observed;
+    const [current] = await db.select({ logoKey: settings.logoKey }).from(settings).where(eq(settings.id, row.id)).limit(1);
+    if (!current) return LOST_RACE;
+    observed = current.logoKey;
+  }
+  return LOST_RACE;
+}
+
+async function deleteLogoObject(key: string, log: FastifyBaseLogger): Promise<void> {
+  try {
+    await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
+  } catch (err) {
+    log.warn({ key, reason: (err as Error).message }, 'could not delete a replaced logo object');
+  }
 }

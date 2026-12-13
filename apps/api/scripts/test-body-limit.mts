@@ -6,7 +6,8 @@
  *   - the raw-buffer parser enforces bodyLimit with and without Content-Length (413)
  *     and hands over the exact bytes (a Stripe signature still verifies)
  *   - the streamed upload counts bytes, stops at the limit with a 413, removes the
- *     partial file, and treats a client disconnect as an interruption
+ *     partial file, and treats a client disconnect as an interruption, whether it
+ *     happens before or during the copy (the file is always closed first)
  *
  *   npx tsx apps/api/scripts/test-body-limit.mts
  *
@@ -176,7 +177,9 @@ const LIMIT = 1024;
 const WEBHOOK_SECRET = 'whsec_test_body_limit';
 const stripe = new Stripe('sk_test_placeholder');
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'hovod-body-limit-'));
-let lastStream: { outcome: string; fileLeft: boolean; bytes?: number } | null = null;
+let lastStream: { outcome: string; fileLeft: boolean; fdClosed?: boolean; bytes?: number } | null = null;
+/** Held requests of `/stream-held`: the handler waits for `release()` before copying. */
+const held: Array<{ raw: http.IncomingMessage; release: () => void }> = [];
 
 const app = Fastify({ bodyLimit: 1_048_576 });
 registerErrorHandler(app);
@@ -209,6 +212,28 @@ app.register(async (scope) => {
     } catch (err) {
       await rm(file, { force: true });
       lastStream = { outcome: err instanceof PayloadTooLargeError ? 'too_large' : 'interrupted', fileLeft: existsSync(file) };
+      throw err;
+    }
+  });
+});
+
+app.register(async (scope) => {
+  scope.removeAllContentTypeParsers();
+  scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+  // Same as /stream, but the handler stops before the copy (where the real route
+  // awaits the database and the file system) until the test releases it.
+  scope.put('/stream-held', { bodyLimit: LIMIT }, async (request) => {
+    await new Promise<void>((release) => held.push({ raw: request.raw, release }));
+    const file = path.join(tmp, `held-${Date.now()}-${Math.random()}.bin`);
+    const destination = createWriteStream(file);
+    try {
+      const bytes = await streamWithLimit(request.body as Readable, LIMIT, destination);
+      lastStream = { outcome: 'ok', fileLeft: existsSync(file), fdClosed: destination.closed, bytes };
+      return { data: { bytes } };
+    } catch (err) {
+      const fdClosed = destination.closed;
+      await rm(file, { force: true });
+      lastStream = { outcome: 'interrupted', fileLeft: existsSync(file), fdClosed };
       throw err;
     }
   });
@@ -310,6 +335,60 @@ try {
     await waitFor(() => lastStream !== null, 'the handler noticed the disconnect');
     assert.deepEqual(lastStream, { outcome: 'interrupted', fileLeft: false });
     ok('client disconnect mid-upload → interruption, partial file removed');
+
+    // Disconnect before the copy starts: the request is already closed when the
+    // handler reaches streamWithLimit, so no further event will ever fire on it.
+    lastStream = null;
+    await new Promise<void>((resolve) => {
+      const req = http.request({ host: '127.0.0.1', port, method: 'PUT', path: '/stream-held', headers: { 'content-type': 'video/mp4' } });
+      req.on('error', () => {});
+      req.write(Buffer.alloc(300));
+      waitFor(() => held.length === 1, 'the handler is held before the copy').then(() => { req.destroy(); resolve(); });
+    });
+    const early = held.shift()!;
+    await waitFor(() => early.raw.destroyed, 'the server saw the request close');
+    assert.equal(early.raw.readableEnded, false);
+    early.release();
+    await waitFor(() => lastStream !== null, 'the copy of an already closed request settles');
+    assert.deepEqual(lastStream, { outcome: 'interrupted', fileLeft: false, fdClosed: true });
+    ok('client disconnect before the copy starts → rejected, file closed and removed');
+
+    // Disconnect while the held route is copying
+    lastStream = null;
+    await new Promise<void>((resolve) => {
+      const req = http.request({ host: '127.0.0.1', port, method: 'PUT', path: '/stream-held', headers: { 'content-type': 'video/mp4' } });
+      req.on('error', () => {});
+      req.write(Buffer.alloc(200));
+      waitFor(() => held.length === 1, 'the handler is held before the copy').then(async () => {
+        held.shift()!.release();
+        await new Promise((r) => setTimeout(r, 50));
+        req.write(Buffer.alloc(200));
+        await new Promise((r) => setTimeout(r, 50));
+        req.destroy();
+        resolve();
+      });
+    });
+    await waitFor(() => lastStream !== null, 'the handler noticed the disconnect');
+    assert.deepEqual(lastStream, { outcome: 'interrupted', fileLeft: false, fdClosed: true });
+    ok('client disconnect during the copy → rejected, file closed and removed');
+
+    // A complete body read after a delay is still copied in full
+    lastStream = null;
+    const late = send('PUT', '/stream-held', [Buffer.alloc(500, 3)], { 'content-length': '500' });
+    await waitFor(() => held.length === 1, 'the handler is held before the copy');
+    held.shift()!.release();
+    r = await late;
+    assert.equal(r.status, 200); assert.equal((r.json?.data as { bytes: number }).bytes, 500);
+    assert.deepEqual(lastStream, { outcome: 'ok', fileLeft: true, fdClosed: true, bytes: 500 });
+    ok('body fully received before the copy starts → copied in full');
+
+    // No body at all (nothing for the parser to hand over)
+    const missingFile = path.join(tmp, 'missing-body.bin');
+    const missingDest = createWriteStream(missingFile);
+    await assert.rejects(streamWithLimit(undefined, LIMIT, missingDest), /missing/);
+    assert.equal(missingDest.closed, true);
+    await rm(missingFile, { force: true });
+    ok('missing body → rejected with the destination closed');
   }
 } finally {
   await app.close();
