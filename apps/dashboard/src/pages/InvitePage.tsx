@@ -12,7 +12,7 @@ import type { InvitePreview } from '../lib/types.js';
  * creates the account (name + password) or simply joins with the existing one.
  */
 export function InvitePage() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const navigate = useNavigate();
   const { token = '' } = useParams();
 
@@ -37,6 +37,7 @@ export function InvitePage() {
       if (invite?.requiresSignup) {
         body.name = name;
         body.password = password;
+        body.locale = locale;
       }
       const data = await api<{ token: string }>(`/v1/invitations/${encodeURIComponent(token)}/accept`, {
         method: 'POST',

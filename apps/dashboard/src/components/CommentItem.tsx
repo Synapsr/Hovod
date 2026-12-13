@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Comment } from '../lib/types.js';
-import { timeAgo, formatTime } from '../lib/helpers.js';
+import { formatTime } from '../lib/helpers.js';
+import { useT } from '../lib/i18n/index.js';
 
 interface CommentItemProps {
   comment: Comment;
@@ -9,6 +10,7 @@ interface CommentItemProps {
 }
 
 export function CommentItem({ comment, onSeek, isNew }: CommentItemProps) {
+  const { fmt } = useT();
   const [imgError, setImgError] = useState(false);
   const gravatarUrl = `https://www.gravatar.com/avatar/${comment.emailHash}?d=mp&s=80`;
 
@@ -60,7 +62,7 @@ export function CommentItem({ comment, onSeek, isNew }: CommentItemProps) {
             </button>
           )}
           <span className="text-[11px] text-fg-subtle">
-            {timeAgo(comment.createdAt)}
+            {fmt.relativeTime(comment.createdAt)}
           </span>
         </div>
 

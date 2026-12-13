@@ -13,6 +13,7 @@ import { startCheckout } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
+import { appLocaleSchema, publicLocale, setUserLocale, updateMeBody } from '../services/user-locale.js';
 
 const signupBody = z.object({
   email: z.string().email().max(255),
@@ -21,6 +22,8 @@ const signupBody = z.object({
   orgName: z.string().min(1).max(255).optional(),
   /** Cloud only — which subscription the Checkout starts with. */
   plan: z.enum([PLAN.PRO, PLAN.BUSINESS]).optional(),
+  /** Interface language the visitor signed up in; saved on the account. */
+  locale: appLocaleSchema.optional(),
 });
 
 const loginBody = z.object({
@@ -165,6 +168,7 @@ export async function authRoutes(app: FastifyInstance) {
         email: body.email,
         passwordHash: hashPassword(body.password),
         name: body.name,
+        locale: body.locale ?? null,
       });
       await tx.insert(organizations).values({
         id: orgId,
@@ -228,7 +232,7 @@ export async function authRoutes(app: FastifyInstance) {
       env.JWT_SECRET,
     );
 
-    return { data: { token, user: { id: user.id, email: user.email, name: user.name } } };
+    return { data: { token, user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale) } } };
   });
 
   /* ─── Switch organization ────────────────────────────────── */
@@ -258,7 +262,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get('/v1/auth/me', async (request) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
 
-    const [user] = await db.select({ id: users.id, email: users.email, name: users.name, emailVerifiedAt: users.emailVerifiedAt })
+    const [user] = await db.select({ id: users.id, email: users.email, name: users.name, locale: users.locale, emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
       .where(eq(users.id, request.userId))
       .limit(1);
@@ -277,13 +281,24 @@ export async function authRoutes(app: FastifyInstance) {
 
     return {
       data: {
-        user: { id: user.id, email: user.email, name: user.name, emailVerified: !!user.emailVerifiedAt },
+        user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale), emailVerified: !!user.emailVerifiedAt },
         org: described.org,
         cloud: isCloud,
         limits: described.entitlement.limits,
         usage,
       },
     };
+  });
+
+  /* ─── Update the current user (interface language) ──────── */
+  app.patch('/v1/auth/me', async (request) => {
+    if (!request.userId) throw new AppError(401, 'Authentication required');
+    const body = updateMeBody.parse(request.body ?? {});
+
+    const saved = await setUserLocale(db, request.userId, body.locale);
+    if (!saved.found) throw new AppError(404, 'User not found');
+
+    return { data: { user: { id: request.userId, locale: saved.locale } } };
   });
 
   /* ─── Change password ──────────────────────────────────── */

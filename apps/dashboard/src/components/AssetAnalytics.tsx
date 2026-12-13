@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, AssetAnalytics as AssetAnalyticsType } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { formatNumber, formatWatchTime } from '../lib/helpers.js';
 import { StatCard } from './analytics/StatCard.js';
 import { ViewsChart } from './analytics/ViewsChart.js';
 import { RetentionChart } from './analytics/RetentionChart.js';
@@ -103,7 +102,7 @@ export function PeriodSelector({
 }
 
 export function AssetAnalytics({ assetId }: { assetId: string }) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
 
   const { data, isPending, isError, refetch } = useQuery({
@@ -149,14 +148,14 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <StatCard label={t.analytics.totalViews} value={formatNumber(s.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
-        <StatCard label={t.analytics.uniqueViewers} value={formatNumber(s.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
-        <StatCard label={t.analytics.watchTime} value={formatWatchTime(s.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
+        <StatCard label={t.analytics.totalViews} value={fmt.compact(s.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
+        <StatCard label={t.analytics.uniqueViewers} value={fmt.compact(s.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
+        <StatCard label={t.analytics.watchTime} value={fmt.watchTime(s.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
         <StatCard label={t.analytics.avgWatched} value={`${s.avgWatchPercent}%`} icon={Icons.bars} />
         <StatCard label={t.analytics.completionRate} value={`${s.completionRate}%`} icon={Icons.check} hint={t.analytics.completionTooltip} />
         <StatCard label={t.analytics.engagement} value={`${s.engagementScore}`} subValue={t.analytics.outOf100} icon={Icons.pulse} hint={t.analytics.engagementTooltip} />
-        <StatCard label={t.analytics.buffering} value={`${s.bufferRatio}%`} subValue={`${formatNumber(s.bufferCount)}×`} icon={Icons.buffer} hint={t.analytics.bufferingTooltip} />
-        <StatCard label={t.analytics.errors} value={formatNumber(s.errorCount)} subValue={s.errorSessions > 0 ? `${formatNumber(s.errorSessions)} ${t.analytics.views}` : undefined} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
+        <StatCard label={t.analytics.buffering} value={`${s.bufferRatio}%`} subValue={`${fmt.compact(s.bufferCount)}×`} icon={Icons.buffer} hint={t.analytics.bufferingTooltip} />
+        <StatCard label={t.analytics.errors} value={fmt.compact(s.errorCount)} subValue={s.errorSessions > 0 ? `${fmt.compact(s.errorSessions)} ${t.analytics.views}` : undefined} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
       </div>
 
       {/* Views chart */}
@@ -210,7 +209,7 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
                     {r.referrer === '(direct)' ? t.analytics.direct : r.referrer}
                   </span>
                   <span className="text-fg-subtle tabular-nums">
-                    {formatNumber(r.views)} {t.analytics.views}
+                    {fmt.compact(r.views)} {t.analytics.views}
                   </span>
                 </li>
               ))}

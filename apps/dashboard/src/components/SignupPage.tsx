@@ -25,7 +25,7 @@ export function SignupPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const target = safeRedirect(searchParams.get('from'));
-  const { t } = useT();
+  const { t, locale } = useT();
   const { config, cloud, isLoading: configLoading } = useServerConfig();
 
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
@@ -44,7 +44,7 @@ export function SignupPage() {
     setError('');
     setLoading(true);
     try {
-      const body: Record<string, string> = { email, password, name };
+      const body: Record<string, string> = { email, password, name, locale };
       if (orgName.trim()) body.orgName = orgName.trim();
       if (cloud) body.plan = plan;
 

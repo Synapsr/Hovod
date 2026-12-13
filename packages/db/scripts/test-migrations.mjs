@@ -152,7 +152,8 @@ for (const t of finalTables) {
 
 // The migrations cover every column of schema.ts: the CREATE TABLE that finally
 // defines each table (baseline or a later migration) plus the columns later files
-// add with ALTER TABLE ... ADD COLUMN.
+// add with ALTER TABLE ... ADD COLUMN (directly, or as the text of a prepared
+// statement in a re-runnable migration).
 
 /** table name → columns added by migrations after the baseline. */
 const addedColumns = new Map();
@@ -160,7 +161,7 @@ for (const file of files) {
   if (file === BASELINE_MIGRATION) continue;
   for (const stmt of parseMigrationSql(await readFile(path.join(MIGRATIONS_DIR, file), 'utf8'))) {
     const code = stmt.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim();
-    const target = /^ALTER\s+TABLE\s+`?([a-z0-9_]+)`?/i.exec(code)?.[1];
+    const target = /(?:^|')ALTER\s+TABLE\s+`?([a-z0-9_]+)`?/i.exec(code)?.[1];
     if (!target) continue;
     const list = addedColumns.get(target) ?? [];
     for (const m of code.matchAll(/ADD\s+COLUMN\s+`([a-z0-9_]+)`/gi)) list.push(m[1]);

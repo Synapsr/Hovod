@@ -1,0 +1,15 @@
+export default {
+  title: 'Video settings',
+  titleLabel: 'Title',
+  description: 'Description',
+  descriptionPlaceholder: 'Add a description...',
+  publicPage: 'Public page',
+  allowDownload: 'Allow download',
+  allowDownloadDesc: 'Let viewers download the original file',
+  showTranscript: 'Show transcript',
+  showTranscriptDesc: 'Display the transcript below the player',
+  showChapters: 'Show chapters',
+  showChaptersDesc: 'Display the chapter list alongside the player',
+  showComments: 'Show comments',
+  showCommentsDesc: 'Allow viewers to leave comments',
+};

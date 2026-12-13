@@ -226,6 +226,17 @@ export const ENTITLEMENT_MODE = {
 
 export type EntitlementMode = (typeof ENTITLEMENT_MODE)[keyof typeof ENTITLEMENT_MODE];
 
+/**
+ * Interface languages a user can save on their account (`users.locale`).
+ * Same list as the dashboard's `LOCALES` (apps/dashboard/src/lib/i18n/locales.ts).
+ */
+export const APP_LOCALES = [
+  'bg', 'cs', 'da', 'de', 'el', 'en', 'es', 'et', 'fi', 'fr', 'ga', 'hr', 'hu',
+  'it', 'lt', 'lv', 'mt', 'nb', 'nl', 'pl', 'pt', 'ro', 'sk', 'sl', 'sv',
+] as const;
+
+export type AppLocale = (typeof APP_LOCALES)[number];
+
 /** Invitation / password-reset token lifetimes. */
 export const TOKEN_TTL = {
   INVITATION_DAYS: 7,

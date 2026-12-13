@@ -21,7 +21,7 @@ function fillHours(data: AnalyticsHourly[]): AnalyticsHourly[] {
 
 /** Views per UTC hour of the day (the API always returns the 24 buckets). */
 export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   // Follows the theme and the organization accent (src/theme.css).
   const color = 'var(--hv-accent-text)';
   const filled = fillHours(data);
@@ -68,7 +68,7 @@ export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
               color: 'var(--hv-fg)',
             }}
             labelFormatter={(label: unknown) => `${label}:00 – ${label}:59 UTC`}
-            formatter={(value: unknown) => [Number(value).toLocaleString(), t.analytics.totalViews]}
+            formatter={(value: unknown) => [fmt.integer(Number(value)), t.analytics.totalViews]}
           />
           <Bar
             dataKey="views"

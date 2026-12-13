@@ -77,7 +77,7 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
         <p className="text-[11px] text-fg-faint mt-0.5">{t.plans.exclTax}</p>
 
         <ul className="mt-4 space-y-2 flex-1">
-          {planFeatures(plan, t).map((feature) => (
+          {planFeatures(plan, t, locale).map((feature) => (
             <li key={feature} className="flex gap-2 text-xs text-fg-muted leading-relaxed">
               <Check />
               <span>{feature}</span>

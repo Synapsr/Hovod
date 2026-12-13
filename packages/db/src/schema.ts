@@ -215,6 +215,8 @@ export const users = mysqlTable('users', {
   /** Set at subscription activation (cloud) — no separate verification email. */
   emailVerifiedAt: timestamp('email_verified_at'),
   name: varchar('name', { length: 255 }),
+  /** Interface language (one of `APP_LOCALES`); NULL until the user picks one. */
+  locale: varchar('locale', { length: 16 }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
 });

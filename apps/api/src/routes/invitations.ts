@@ -9,6 +9,7 @@ import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
 import { extractCredential, verifySession } from '../middleware/auth.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { hashToken, tokenVersionOf, AUTH_RATE_LIMIT } from './auth.js';
+import { appLocaleSchema } from '../services/user-locale.js';
 
 /**
  * Public invitation endpoints (the token in the URL is the credential):
@@ -23,6 +24,8 @@ const tokenParam = z.object({ token: z.string().min(16).max(128) });
 const acceptBody = z.object({
   password: z.string().min(8).max(128).optional(),
   name: z.string().min(1).max(255).optional(),
+  /** Interface language of a new account (ignored for an existing one). */
+  locale: appLocaleSchema.optional(),
 }).default({});
 
 async function loadInvitation(rawToken: string) {
@@ -115,6 +118,7 @@ export async function invitationRoutes(app: FastifyInstance) {
         email: invite.email,
         passwordHash: hashPassword(body.password),
         name: body.name?.trim() || invite.email.split('@')[0] || null,
+        locale: body.locale ?? null,
         // The invitation was delivered to this address.
         emailVerifiedAt: new Date(),
       });

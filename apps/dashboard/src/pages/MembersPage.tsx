@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../lib/api.js';
 import { getUser } from '../lib/auth.js';
-import { timeAgo } from '../lib/helpers.js';
 import { CopyField, Modal } from '../components/ui/index.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import { useT } from '../lib/i18n/index.js';
@@ -44,7 +43,7 @@ function MemberAvatar({ name, email }: { name: string | null; email: string }) {
 /* ─── Page ───────────────────────────────────────────────── */
 
 export function MembersPage() {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const queryClient = useQueryClient();
   const currentUser = getUser();
   const orgId = currentUser?.org;
@@ -338,7 +337,7 @@ export function MembersPage() {
               </div>
 
               {/* Join date */}
-              <span className="text-xs text-fg-subtle">{timeAgo(member.joinedAt, t.time)}</span>
+              <span className="text-xs text-fg-subtle">{fmt.relativeTime(member.joinedAt)}</span>
 
               {/* Actions */}
               <div className="text-right">
@@ -376,7 +375,7 @@ export function MembersPage() {
                   </div>
                   <p className="text-xs text-fg-subtle truncate mt-0.5">{member.email}</p>
                   <div className="flex items-center justify-between mt-2">
-                    <span className="text-[11px] text-fg-faint">{t.members.joined} {timeAgo(member.joinedAt, t.time)}</span>
+                    <span className="text-[11px] text-fg-faint">{t.members.joined} {fmt.relativeTime(member.joinedAt)}</span>
                     {canManage && !isOwner && !isMe && (
                       <button
                         onClick={() => setRemoveTarget(member)}
@@ -411,7 +410,7 @@ export function MembersPage() {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-fg truncate">{invite.email}</p>
                     <p className="text-[11px] text-fg-faint">
-                      {t.members.invitationExpires.replace('{when}', timeAgo(invite.expiresAt, t.time))}
+                      {t.members.invitationExpires.replace('{when}', fmt.relativeTime(invite.expiresAt))}
                     </p>
                   </div>
                   <RoleBadge role={invite.role} t={t} />

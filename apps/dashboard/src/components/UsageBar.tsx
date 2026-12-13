@@ -11,7 +11,7 @@ export function UsageBar({
   limit: number;
   unit: string;
 }) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const isUnlimited = limit === -1;
   const percent = isUnlimited ? 0 : limit > 0 ? Math.min((current / limit) * 100, 100) : 0;
   const color =
@@ -22,7 +22,7 @@ export function UsageBar({
       <div className="flex items-center justify-between mb-1.5">
         <span className="text-sm text-fg-secondary">{label}</span>
         <span className="text-xs text-fg-subtle tabular-nums">
-          {current.toLocaleString()} / {isUnlimited ? t.common.unlimited : limit.toLocaleString()}{' '}
+          {fmt.integer(current)} / {isUnlimited ? t.common.unlimited : fmt.integer(limit)}{' '}
           {unit}
         </span>
       </div>

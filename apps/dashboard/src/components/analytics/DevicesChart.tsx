@@ -4,7 +4,7 @@ const ORDER = ['desktop', 'mobile', 'tablet', 'unknown'] as const;
 
 /** Views per device type (desktop / mobile / tablet), as horizontal bars. */
 export function DevicesChart({ data }: { data: Record<string, number> }) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   // Follows the theme and the organization accent (src/theme.css).
   const color = 'var(--hv-accent-text)';
 
@@ -41,7 +41,7 @@ export function DevicesChart({ data }: { data: Record<string, number> }) {
             <div className="flex items-center justify-between mb-1">
               <span className="text-fg-muted">{labels[key] ?? key}</span>
               <span className="text-fg-subtle tabular-nums">
-                {value.toLocaleString()} · {pctValue}%
+                {fmt.integer(value)} · {pctValue}%
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-surface-raised overflow-hidden">

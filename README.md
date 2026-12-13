@@ -123,7 +123,7 @@ Point Hovod at any Whisper-compatible endpoint and any OpenAI-compatible LLM —
 | **API keys** | Per-org keys with `read` / `read+write` scopes and optional expiry; revoked automatically when their creator leaves |
 | **REST API** | Paginated listing, presigned and multipart uploads, URL import, playback, analytics, webhooks |
 | **Branding** | Organization logo, primary colour and theme, applied to the player and the public pages |
-| **i18n** | Dashboard in English, French, German and Spanish |
+| **i18n** | Dashboard, sign-in and watch pages in 25 languages (English, French, German and Spanish complete; the others in progress, English fallback) |
 
 ---
 

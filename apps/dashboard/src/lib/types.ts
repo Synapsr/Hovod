@@ -187,6 +187,8 @@ export interface MeUser {
   id: string;
   email: string;
   name: string;
+  /** Interface language saved on the account (`null` until the user picks one). */
+  locale: string | null;
 }
 
 export interface MeOrg {

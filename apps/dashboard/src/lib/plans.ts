@@ -1,5 +1,6 @@
 import type { PlanId, PlanInfo, PlanLimits } from './types.js';
 import type { Translations } from './i18n/index.js';
+import { formatInteger } from './i18n/format.js';
 
 /**
  * The two Hovod Cloud plans, mirroring `PLAN_LIMITS` in `@hovod/db` and the
@@ -78,11 +79,10 @@ export function formatPlanPrice(plan: PlanInfo, locale: string): string {
   }
 }
 
-const fmt = (n: number) => n.toLocaleString();
-
 /** The bullet list shown under a plan card — same wording as the marketing page. */
-export function planFeatures(plan: PlanInfo, t: Translations): string[] {
+export function planFeatures(plan: PlanInfo, t: Translations, locale: string): string[] {
   const l = plan.limits;
+  const fmt = (n: number) => formatInteger(n, locale);
   const features = [
     t.plans.featureEncoding.replace('{n}', fmt(l.encodingMinutes)),
     t.plans.featureAi.replace('{n}', fmt(l.aiMinutes)),

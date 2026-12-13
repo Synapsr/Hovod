@@ -73,19 +73,25 @@ jobs:
           node packages/db/scripts/test-migrations.mjs --static
           node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs
           node --test scripts/test-export.mjs
-          node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs
+          node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs
           npx tsx apps/api/scripts/test-body-limit.mts
           npm test -w @hovod/dashboard
           node scripts/check-endpoint-docs.mjs
           node scripts/check-env-docs.mjs
 
-      - name: Asset filters, JSON repair and org access (MySQL and MariaDB)
+      # Translation coverage per locale, for information: missing keys fall back to English.
+      - name: Translation report
+        run: npm run i18n:report -w @hovod/dashboard
+        continue-on-error: true
+
+      - name: Asset filters, JSON repair, org access and account language (MySQL and MariaDB)
         run: |
           for port in 33306 33307; do
             export HOVOD_TEST_DATABASE_URL="mysql://root:root@127.0.0.1:$port/mysql"
             node --test apps/api/scripts/test-asset-filters.mjs
             node packages/db/scripts/test-migration-0006.mjs
             npx tsx apps/api/scripts/test-org-access.mts
+            node --test apps/api/scripts/test-user-locale.mjs
           done
 
       - &minio-fixture
