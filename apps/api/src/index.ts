@@ -8,7 +8,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
-import { registerErrorHandler } from './middleware/error-handler.js';
+import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
 import { configureBucket } from './s3.js';
 import { healthRoutes } from './routes/health.js';
@@ -27,7 +27,7 @@ import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RAT
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 
 const app = Fastify({
-  logger: true,
+  logger: loggerOptions,
   bodyLimit: 1_048_576, // 1 MB max JSON body
 });
 

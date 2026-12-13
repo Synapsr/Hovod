@@ -30,5 +30,10 @@
     "typecheck": "npm run -ws typecheck",
     "check:env-docs": "node scripts/check-env-docs.mjs",
     "check:endpoints": "node scripts/check-endpoint-docs.mjs"
+  },
+  "overrides": {
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "6.1.6"
+    }
   }
 }

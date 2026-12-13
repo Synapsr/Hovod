@@ -1,3 +1,4 @@
+import { unwrapDbError } from '@hovod/db';
 import { Redis } from 'ioredis';
 import { env, isCloud } from '../env.js';
 import { syncSubscription, orgsWithSubscription, countPendingOrgs } from './billing.js';
@@ -44,7 +45,7 @@ export async function runReconcile(logger: ReconcileLogger = console): Promise<R
       synced += 1;
     } catch (err) {
       failed += 1;
-      logger.warn(`[reconcile] org ${org.id} (${org.stripeSubscriptionId}): ${(err as Error).message}`);
+      logger.warn(`[reconcile] org ${org.id} (${org.stripeSubscriptionId}): ${unwrapDbError(err as Error).message}`);
     }
   }
 
@@ -93,7 +94,7 @@ export function startReconcileScheduler(logger: ReconcileLogger = console): Reco
       }
       return await runReconcile(logger);
     } catch (err) {
-      logger.error(`[reconcile] failed: ${(err as Error).message}`);
+      logger.error(`[reconcile] failed: ${unwrapDbError(err as Error).message}`);
       return null;
     } finally {
       running = false;
