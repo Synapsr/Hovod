@@ -1,17 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { API_BASE } from '../lib/api.js';
-import type { PlaybackData } from '../lib/types.js';
+import { API_BASE } from '../lib/api-base.js';
+import type { Chapter, PlaybackData } from '../lib/types.js';
 import { Player } from './Player.js';
-import { useT } from '../lib/i18n/index.js';
+import { englishEmbedMessages, type EmbedStrings } from './watch/embed-i18n.js';
 
 const PLAYBACK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const MAX_START_TIME = 60 * 60 * 24; // 24h
 
-const THEME = {
-  dark: { bg: '#000000', text: 'text-zinc-400', muted: 'text-zinc-600', spinner: 'border-zinc-700 border-t-zinc-400' },
-  light: { bg: '#ffffff', text: 'text-zinc-600', muted: 'text-zinc-500', spinner: 'border-zinc-300 border-t-zinc-500' },
-};
+/** Letterbox colour around the footage, per the organization's public theme. */
+const BACKGROUND = { dark: '#000000', light: '#ffffff' } as const;
 
 /**
  * Embed query parameters (documented in docs/api-reference.md → "Embed parameters"):
@@ -61,13 +59,23 @@ async function fetchPlayback(playbackId: string): Promise<PlaybackData> {
   return json.data as PlaybackData;
 }
 
-export function EmbedPlayer() {
-  const { t } = useT();
+/** Chapter marks for the seek bar; a missing or malformed file simply leaves the bar whole. */
+async function fetchChapters(url: string): Promise<Chapter[]> {
+  const res = await fetch(url);
+  if (!res.ok) return [];
+  const json = (await res.json()) as { chapters?: unknown };
+  return Array.isArray(json.chapters)
+    ? (json.chapters as Chapter[]).filter((c) => c && typeof c.title === 'string' && Number.isFinite(c.startTime))
+    : [];
+}
+
+export function EmbedPlayer({ strings = englishEmbedMessages.embed }: { strings?: EmbedStrings }) {
   const playbackId = useMemo(readPlaybackId, []);
   const params = useMemo(readEmbedParams, []);
 
   const [data, setData] = useState<PlaybackData | null>(null);
-  const [error, setError] = useState('');
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [failed, setFailed] = useState(false);
 
   // The embed document must never scroll (html/body/#root rules live in player.css)
   useLayoutEffect(() => {
@@ -78,32 +86,39 @@ export function EmbedPlayer() {
 
   useEffect(() => {
     if (!playbackId) {
-      setError(t.embed.notFound);
+      setFailed(true);
       return;
     }
     let cancelled = false;
     fetchPlayback(playbackId)
-      .then((d) => { if (!cancelled) setData(d); })
-      .catch(() => { if (!cancelled) setError(t.embed.notFound); });
+      .then((d) => {
+        if (cancelled) return;
+        setData(d);
+        if (d.ai?.chaptersUrl && d.publicSettings?.showChapters !== false) {
+          fetchChapters(d.ai.chaptersUrl).then((c) => { if (!cancelled) setChapters(c); }).catch(() => {});
+        }
+      })
+      .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [playbackId, t.embed.notFound]);
+  }, [playbackId]);
 
-  const theme = data?.settings?.theme === 'light' ? THEME.light : THEME.dark;
+  const tone = data?.settings?.theme === 'light' ? 'light' : 'dark';
+  const bg = BACKGROUND[tone];
   // Query param color takes priority over org settings color
   const accentColor = params.color || data?.settings?.primaryColor;
 
   useEffect(() => {
-    document.body.style.backgroundColor = theme.bg;
-  }, [theme.bg]);
+    document.body.style.backgroundColor = bg;
+  }, [bg]);
 
-  if (error) {
+  if (failed) {
     return (
-      <div className="fixed inset-0 overflow-hidden flex items-center justify-center" style={{ backgroundColor: theme.bg }}>
-        <div className="text-center px-4">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-red-500 mx-auto mb-3">
+      <div className="he-state" data-tone={tone} style={{ backgroundColor: bg }} role="alert">
+        <div>
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="he-error-icon" aria-hidden="true">
             <circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" />
           </svg>
-          <p className={`text-sm ${theme.text}`}>{error}</p>
+          <p>{strings.notFound}</p>
         </div>
       </div>
     );
@@ -111,15 +126,15 @@ export function EmbedPlayer() {
 
   if (!data) {
     return (
-      <div className={`fixed inset-0 overflow-hidden flex items-center justify-center text-sm ${theme.muted}`} style={{ backgroundColor: theme.bg }}>
-        <div className={`w-5 h-5 rounded-full border-2 animate-spin mr-2 ${theme.spinner}`} />
-        {t.embed.loadingPlayer}
+      <div className="he-state" data-tone={tone} style={{ backgroundColor: bg }} role="status">
+        <span className="he-spinner" aria-hidden="true" />
+        {strings.loadingPlayer}
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 overflow-hidden" style={{ backgroundColor: theme.bg }}>
+    <div className="he-frame" style={{ backgroundColor: bg }}>
       <Player
         url={data.manifestUrl}
         thumbnailVttUrl={data.thumbnailVttUrl}
@@ -131,8 +146,9 @@ export function EmbedPlayer() {
         playerType="embed"
         owner={params.owner}
         subtitlesUrl={data.ai?.subtitlesUrl ?? undefined}
+        chapters={chapters}
         fill
-        backgroundColor={theme.bg}
+        backgroundColor={bg}
         autoplay={params.autoplay}
         muted={params.muted}
         loop={params.loop}

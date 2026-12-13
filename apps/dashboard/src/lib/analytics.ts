@@ -7,7 +7,11 @@
  * (localStorage) so distinct viewers can be counted.
  *
  * Wire contract (docs/api-reference.md → Analytics):
- *  - `view_start` is sent immediately, on the first `timeupdate` past 1 s.
+ *  - `view_start` is sent immediately, once one second has actually been played
+ *    (measured from where playback began, so a `?t=` start offset counts nothing).
+ *  - Nothing that carries a position (seeks, quality switches, pauses, buffering,
+ *    the unload beacon) is sent before that: opening a link and leaving without
+ *    playing records no session. Errors are still reported, without a position.
  *  - `heartbeat` every 10 s while playing, carrying `watchedMs` measured with
  *    wall-clock deltas while the video is actually playing (paused / hidden time
  *    excluded) and the current position.
@@ -16,11 +20,16 @@
  *  - Events carry `owner: true` when the viewer can edit the asset; the server drops them.
  */
 
-const API = (import.meta.env.VITE_API_BASE_URL as string) || '';
+import { API_BASE as API } from './api-base.js';
+
 const HEARTBEAT_INTERVAL = 10_000;
 const BATCH_FLUSH_INTERVAL = 15_000;
 const BATCH_MAX_SIZE = 20;
 const SESSION_IDLE_MS = 30 * 60 * 1000;
+/** Seconds of real playback before a view starts. */
+const VIEW_START_PLAYED_SEC = 1;
+/** A `timeupdate` jump larger than this is a seek, not playback. */
+const MAX_PLAYBACK_STEP_SEC = 2;
 const SESSION_KEY_PREFIX = 'hovod-session:';
 const VIEWER_KEY = 'hovod-viewer';
 const ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -147,6 +156,10 @@ export class PlayerAnalytics {
   /** Milliseconds played since the last heartbeat / flush. */
   private pendingWatchedMs = 0;
   private started = false;
+  /** Media seconds actually played before `view_start` (independent of the start offset). */
+  private playedBeforeStart = 0;
+  /** Last position seen while playing, or null while paused / seeking. */
+  private lastPlayingPosition: number | null = null;
   private bufferStartedAt: number | null = null;
 
   constructor(config: AnalyticsConfig) {
@@ -167,12 +180,24 @@ export class PlayerAnalytics {
     });
 
     const onTimeUpdate = () => {
-      if (this.started || videoEl.currentTime <= 1) return;
+      if (this.started) return;
+      if (videoEl.paused || videoEl.seeking) {
+        this.lastPlayingPosition = null;
+        return;
+      }
+      const position = videoEl.currentTime || 0;
+      if (this.lastPlayingPosition !== null) {
+        const step = position - this.lastPlayingPosition;
+        if (step > 0 && step <= MAX_PLAYBACK_STEP_SEC) this.playedBeforeStart += step;
+      }
+      this.lastPlayingPosition = position;
+      if (this.playedBeforeStart < VIEW_START_PLAYED_SEC) return;
       this.started = true;
       this.send('view_start', { ...snapshot(), qualityHeight: getQualityHeight() });
     };
 
     const onPlaying = () => {
+      this.lastPlayingPosition = videoEl.currentTime || 0;
       if (this.bufferStartedAt !== null) {
         const ms = Date.now() - this.bufferStartedAt;
         this.bufferStartedAt = null;
@@ -183,6 +208,7 @@ export class PlayerAnalytics {
     };
 
     const onPause = () => {
+      this.lastPlayingPosition = null;
       this.pauseClock();
       this.stopHeartbeat();
       if (!videoEl.ended) this.enqueue('pause', snapshot());
@@ -198,6 +224,8 @@ export class PlayerAnalytics {
     };
 
     const onSeeked = () => {
+      // Playback measurement restarts from the new position.
+      this.lastPlayingPosition = videoEl.paused ? null : videoEl.currentTime || 0;
       this.enqueue('seek', snapshot());
     };
 
@@ -273,10 +301,12 @@ export class PlayerAnalytics {
   }
 
   trackError(errorMessage: string, videoEl?: HTMLVideoElement): void {
+    // Before playback the position is only the requested start offset: leave it out.
+    const position = this.started && videoEl;
     this.enqueue('error', {
       errorMessage: errorMessage.slice(0, 255),
-      currentTime: videoEl ? Math.floor(videoEl.currentTime || 0) : undefined,
-      duration: videoEl && Number.isFinite(videoEl.duration) ? Math.floor(videoEl.duration) : undefined,
+      currentTime: position ? Math.floor(videoEl.currentTime || 0) : undefined,
+      duration: position && Number.isFinite(videoEl.duration) ? Math.floor(videoEl.duration) : undefined,
     });
   }
 
@@ -347,6 +377,8 @@ export class PlayerAnalytics {
 
   private enqueue(type: AnalyticsEventType, data: Partial<AnalyticsEventPayload>): void {
     if (this.destroyed) return;
+    // Nothing but errors before real playback (see the header).
+    if (!this.started && type !== 'error') return;
     this.queue.push(this.build(type, data));
     if (this.queue.length >= BATCH_MAX_SIZE) this.flush();
   }

@@ -1,12 +1,57 @@
 /* ─── Hovod player ───────────────────────────────────────────
-   Shared by the dashboard bundle (index.css) and the embed entry (embed.css).
-   The player root is an aspect-ratio box (or fills its parent in embed mode),
-   clips overflow, and is a size container so the subtitle overlay can scale
-   with the player itself rather than with the page. */
+   Shared by the dashboard bundle (index.css: the watch page) and the embed
+   entry (embed.css). Plain CSS on purpose: the chrome is drawn over footage,
+   so its colours are fixed (white on a dark backing) and do not follow the
+   page theme; only the accent (--hp-accent, set from the organization colour
+   by src/lib/accent.ts) marks the playhead, played time and active choices.
+
+   The root is an aspect-ratio box (or fills its parent in the embed), clips
+   overflow and is a size container: the subtitles scale with the player and
+   the control bar collapses its secondary buttons into one Settings menu when
+   the player is narrow. */
 
 .hovod-player {
+  --hp-accent: #6ea2ff;
+  --hp-fg: #ffffff;
+  --hp-fg-muted: rgb(255 255 255 / 0.78);
+  --hp-menu-bg: #18181b;
+  --hp-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --hp-target: 40px;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
   container-type: size;
+  container-name: hovod-player;
   -webkit-tap-highlight-color: transparent;
+  color: var(--hp-fg);
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.hovod-player.hp-fill {
+  height: 100%;
+}
+
+.hovod-player.hp-rounded {
+  border-radius: 10px;
+}
+
+/* Fingers need 44 px; a mouse is fine with a tighter bar. */
+@media (pointer: coarse) {
+  .hovod-player {
+    --hp-target: 44px;
+  }
+}
+
+.hovod-player:focus-visible {
+  box-shadow: inset 0 0 0 3px var(--hp-accent);
+}
+
+.hovod-player[data-controls="hidden"] {
+  cursor: none;
 }
 
 /* Fullscreen: the root becomes the screen, the video letterboxes inside it and the
@@ -16,20 +61,201 @@
   width: 100% !important;
   height: 100% !important;
   aspect-ratio: auto !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
   background: #000 !important;
 }
 
-.hovod-player:fullscreen video,
-.hovod-player:-webkit-full-screen video {
+.hp-video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
 
-/* Subtitles overlay — sized with container query units so they stay legible
-   at every embed size (clamped between 14px and 34px). */
+/* ─── Overlays ─── */
+
+.hp-poster {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 1000ms ease-in-out;
+}
+
+.hp-poster[data-ended] {
+  transition-duration: 600ms;
+}
+
+.hp-poster[data-hidden] {
+  opacity: 0;
+}
+
+.hp-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hp-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.hp-big-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.hp-big-button.hp-interactive {
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background-color 160ms var(--hp-ease);
+}
+
+.hp-big-button.hp-interactive:hover {
+  background: rgb(0 0 0 / 0.75);
+}
+
+.hp-title {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 12px 16px 28px;
+  background: linear-gradient(rgb(0 0 0 / 0.7), transparent);
+  pointer-events: none;
+  font-size: 14px;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
+  transition: opacity 240ms var(--hp-ease);
+}
+
+.hovod-player[data-controls="hidden"] .hp-title {
+  opacity: 0;
+}
+
+.hp-logo {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  pointer-events: none;
+  opacity: 0.8;
+  transition: opacity 500ms var(--hp-ease), transform 500ms var(--hp-ease);
+}
+
+.hp-logo[data-hidden] {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.9);
+}
+
+.hp-logo img {
+  display: block;
+  height: 28px;
+  max-width: 120px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.6));
+}
+
+.hp-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.65);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.hp-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgb(255 255 255 / 0.35);
+  border-top-color: #fff;
+  border-radius: 999px;
+  animation: hp-spin 800ms linear infinite;
+}
+
+@keyframes hp-spin {
+  to { transform: rotate(360deg); }
+}
+
+.hp-error {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 0.82);
+  text-align: center;
+  font-size: 14px;
+}
+
+.hp-error-icon {
+  display: inline-flex;
+  margin-bottom: 12px;
+  color: #ff8c83;
+}
+
+.hp-error p {
+  margin: 0;
+  color: rgb(255 255 255 / 0.85);
+}
+
+.hp-error-retry {
+  margin-top: 16px;
+  min-height: var(--hp-target);
+  padding: 0 16px;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-error-retry:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+
+/* ─── Subtitles ─── sized with container query units so they stay legible at
+   every embed size (clamped between 14 px and 34 px). */
+
 .hovod-subtitles {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5cqh;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
   transition: bottom 200ms ease;
+}
+
+.hovod-player[data-controls="visible"] .hovod-subtitles {
+  bottom: calc(84px + 1cqh);
 }
 
 .hovod-subtitles-box {
@@ -46,9 +272,471 @@
   overflow-wrap: anywhere;
 }
 
-/* Keyboard focus on the seek slider */
-.hovod-seek:focus-visible .hovod-track {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.75);
+.hovod-subtitles-box span {
+  display: block;
+}
+
+/* ─── Control bar ─── */
+
+.hp-controls {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 5;
+  padding: 56px 12px 8px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.72) 57%, rgb(0 0 0 / 0.88));
+  opacity: 1;
+  transition: opacity 240ms var(--hp-ease);
+  pointer-events: none;
+}
+
+.hp-controls > * {
+  pointer-events: auto;
+}
+
+.hovod-player[data-controls="hidden"] .hp-controls {
+  opacity: 0;
+}
+
+.hovod-player[data-controls="hidden"] .hp-controls > * {
+  pointer-events: none;
+}
+
+.hp-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hp-spacer {
+  flex: 1 1 auto;
+}
+
+.hp-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--hp-target);
+  height: var(--hp-target);
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--hp-fg);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 100ms var(--hp-ease), opacity 100ms var(--hp-ease);
+}
+
+.hp-btn:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.hp-btn:focus-visible,
+.hp-volume-slider:focus-visible,
+.hp-menu-item:focus-visible,
+.hp-error-retry:focus-visible,
+.hp-big-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 0;
+  box-shadow: 0 0 0 4px rgb(0 0 0 / 0.75);
+}
+
+.hp-btn[data-off] {
+  color: var(--hp-fg-muted);
+}
+
+.hp-btn svg {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.5));
+}
+
+.hp-text {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-quality {
+  padding: 1px 5px;
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+.hp-quality[data-pending] {
+  opacity: 0.6;
+}
+
+.hp-time {
+  flex: none;
+  padding: 0 8px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
+}
+
+.hp-time-total {
+  color: rgb(255 255 255 / 0.75);
+}
+
+/* Volume: the slider opens beside the button on hover or keyboard focus.
+   Touch devices control volume in hardware, so it stays closed there. */
+
+.hp-volume {
+  display: flex;
+  align-items: center;
+}
+
+.hp-volume-slider {
+  width: 0;
+  height: var(--hp-target);
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  transition: width 160ms var(--hp-ease), opacity 160ms var(--hp-ease), margin 160ms var(--hp-ease);
+}
+
+.hp-volume:hover .hp-volume-slider,
+.hp-volume:focus-within .hp-volume-slider {
+  width: 72px;
+  margin: 0 6px 0 2px;
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .hp-volume-slider {
+    display: none;
+  }
+}
+
+.hp-volume-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #fff var(--hp-volume, 100%), rgb(255 255 255 / 0.3) var(--hp-volume, 100%));
+}
+
+.hp-volume-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #fff var(--hp-volume, 100%), rgb(255 255 255 / 0.3) var(--hp-volume, 100%));
+}
+
+.hp-volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+.hp-volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+/* Narrow players: speed, quality and picture-in-picture move into Settings,
+   the volume slider goes (the mute button and the arrow keys remain), and
+   the total duration goes on the narrowest. */
+.hp-narrow {
+  display: none;
+}
+
+@container hovod-player (max-width: 559px) {
+  .hp-wide {
+    display: none;
+  }
+  .hp-narrow {
+    display: inline-flex;
+  }
+  .hp-controls {
+    padding-inline: 4px;
+  }
+  .hp-volume-slider {
+    display: none;
+  }
+}
+
+@container hovod-player (max-width: 359px) {
+  .hp-time-total {
+    display: none;
+  }
+  .hp-time {
+    padding: 0 4px;
+  }
+}
+
+@container hovod-player (max-height: 239px) {
+  .hp-big-button {
+    width: 48px;
+    height: 48px;
+  }
+  .hp-big-button svg {
+    width: 22px;
+    height: 22px;
+  }
+  .hp-controls {
+    padding-top: 40px;
+  }
+}
+
+/* ─── Seek bar ─── one segment per chapter; gaps mark chapter starts. */
+
+.hp-scrubber {
+  position: relative;
+  height: 20px;
+  margin: 0 8px 4px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+@media (pointer: coarse) {
+  .hp-scrubber {
+    height: 28px;
+  }
+  /* A 44 px touch target without making the bar itself taller. */
+  .hp-scrubber::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+}
+
+.hp-scrubber:focus-visible .hp-track {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgb(0 0 0 / 0.75);
+  border-radius: 6px;
+}
+
+.hp-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+}
+
+.hp-segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.32);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+  transition: transform 100ms var(--hp-ease);
+}
+
+.hp-scrubber:hover .hp-segment[data-hover],
+.hp-scrubber[data-scrubbing] .hp-segment[data-hover] {
+  transform: scaleY(1.6);
+}
+
+.hp-segment-loaded,
+.hp-segment-played {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+}
+
+.hp-segment-loaded {
+  background: rgb(255 255 255 / 0.45);
+}
+
+.hp-playhead {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+  transition: transform 100ms var(--hp-ease);
+}
+
+.hp-scrubber:hover .hp-playhead,
+.hp-scrubber[data-scrubbing] .hp-playhead {
+  transform: translate(-50%, -50%) scale(1.15);
+}
+
+.hp-marker {
+  position: absolute;
+  bottom: 9px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.hp-preview {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.hp-preview-thumb {
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: 6px;
+  background-repeat: no-repeat;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
+}
+
+.hp-preview-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 240px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(10 10 10 / 0.9);
+  text-align: center;
+  font-size: 12px;
+}
+
+.hp-preview-chapter {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-preview-time {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.hp-preview-comment {
+  display: -webkit-box;
+  max-width: 220px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: rgb(255 255 255 / 0.8);
+}
+
+/* ─── Menus (speed, quality, compact settings) ─── */
+
+.hp-menu-anchor {
+  position: absolute;
+  right: 12px;
+  bottom: calc(var(--hp-target) + 40px);
+  z-index: 6;
+}
+
+.hp-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-height: calc(100cqh - var(--hp-target) - 56px);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 8px;
+  background: var(--hp-menu-bg);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  animation: hp-menu-in 160ms var(--hp-ease);
+}
+
+@keyframes hp-menu-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.hp-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: rgb(255 255 255 / 0.88);
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .hp-menu-item {
+    min-height: 44px;
+  }
+}
+
+.hp-menu-item:hover,
+.hp-menu-item:focus-visible {
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+}
+
+.hp-menu-item[data-checked] {
+  color: var(--hp-accent);
+  font-weight: 650;
+}
+
+.hp-menu-check {
+  display: inline-flex;
+  width: 16px;
+  flex: none;
+}
+
+.hp-menu-label {
+  flex: 1 1 auto;
+}
+
+.hp-menu-detail {
+  color: rgb(255 255 255 / 0.6);
+}
+
+.hp-menu-back {
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 5px 5px 0 0;
+  font-weight: 650;
+}
+
+/* ─── Reduced motion: state changes are immediate ─── */
+
+@media (prefers-reduced-motion: reduce) {
+  .hovod-player *,
+  .hovod-player *::before,
+  .hovod-player *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+  .hp-spinner {
+    animation: none;
+  }
 }
 
 /* ─── Embed document ─────────────────────────────────────────
@@ -66,4 +754,6 @@ html.hovod-embed #root {
 html.hovod-embed body {
   background: #000;
   overscroll-behavior: none;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
