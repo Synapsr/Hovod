@@ -143,6 +143,8 @@ test('SQL metadata filters compose with org isolation, status CSV and keyset pag
       await pool.query('INSERT INTO assets VALUES (?, ?, ?, ?, ?)',
         [id, orgId, status, metadata, '2026-01-02 00:00:00']);
     }
+    const [row] = await db.select({ customMetadata: assets.customMetadata }).from(assets).where(eq(assets.id, 'c'));
+    assert.deepEqual(row.customMetadata, JSON.parse(common));
     const query = parseAssetListQuery({
       status: 'ready,error', 'metadata.genre': 'Documentary',
       [`metadata.${unusualKey}`]: specialValue, 'metadata.empty': '', 'metadata.__proto__': 'literal',

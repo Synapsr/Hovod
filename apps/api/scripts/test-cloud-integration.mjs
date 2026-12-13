@@ -694,6 +694,18 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     ok('POST /v1/assets while pending → 402 { error, code: subscription_required }');
     r = await api(port, 'POST', `/v1/orgs/${orgId}/api-keys`, { name: 'k' }, token);
     assert.equal(r.status, 402); ok('POST api-keys while pending → 402');
+    async function checkExportKey(id, session) {
+      const path = `/v1/orgs/${id}/api-keys`;
+      const write = await api(port, 'POST', path, { name: 'Write', scopes: ['read', 'write'] }, session);
+      assert.equal(write.status, 402);
+      const read = await api(port, 'POST', path, { name: 'Export', scopes: ['read'] }, session);
+      assert.equal(read.status, 201);
+      const headers = { 'x-api-key': read.json.data.key };
+      assert.equal((await api(port, 'GET', '/v1/assets', undefined, undefined, headers)).status, 200);
+      assert.equal((await api(port, 'POST', '/v1/assets', { title: 'Denied' }, undefined, headers)).status, 403);
+    }
+    await checkExportKey(orgId, token);
+    ok('pending org can create a read-only export key');
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'business' }, token);
     assert.equal(r.status, 502); ok('POST /v1/billing/checkout (paywall retry) reaches Stripe → 502 with the fake key');
     r = await api(port, 'POST', '/v1/billing/portal', {}, token);
@@ -702,10 +714,19 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 200); ok('auth routes stay exempt from the guard while pending');
     const token2 = r.json.data.token;
 
-    // Flip the org through the states directly in the DB (Stripe is unreachable here)
-    // Flip a second org to active directly in the DB (Stripe is unreachable here; the
-    // first org's "pending" entitlement is cached for 30 s, so use a fresh one).
+    // Set status before first login to avoid the 30 s entitlement cache.
     const c = await mysql.createConnection(dbUrl('hovod_it_cloud'));
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'ended@example.test', password: 'password123', name: 'Ended', plan: 'pro' });
+    assert.equal(r.status, 502);
+    const [[ended]] = await c.query("SELECT id FROM organizations WHERE slug LIKE 'ended%' LIMIT 1");
+    await c.query("UPDATE organizations SET subscription_status = 'canceled' WHERE id = ?", [ended.id]);
+    r = await api(port, 'POST', '/v1/auth/login', { email: 'ended@example.test', password: 'password123' });
+    const endedToken = r.json.data.token;
+    r = await api(port, 'GET', '/v1/auth/me', undefined, endedToken);
+    assert.equal(r.json.data.org.entitlement, 'readonly');
+    await checkExportKey(ended.id, endedToken);
+    ok('canceled org can create a read-only export key');
+
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'active@example.test', password: 'password123', name: 'Active', plan: 'business' });
     assert.equal(r.status, 502);
     const [[o2]] = await c.query("SELECT id FROM organizations WHERE slug LIKE 'active%' LIMIT 1");

@@ -218,6 +218,8 @@ Details: [DOCKER.md → Backups](DOCKER.md#backups) and [→ Upgrading](DOCKER.m
 
 Full reference: **[docs/api-reference.md](docs/api-reference.md)**.
 
+[Export your organization’s video library](docs/export.md) from Cloud or self-hosted Hovod with a read-only API key.
+
 ```bash
 # Authenticate once (or use an org API key: -H "X-Api-Key: mk_live_…")
 TOKEN=$(curl -s -X POST http://localhost:3000/v1/auth/login \

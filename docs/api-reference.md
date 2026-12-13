@@ -1,6 +1,6 @@
 # API Reference
 
-Hovod exposes a RESTful API over HTTP. Every endpoint is prefixed with `/v1/` and returns JSON.
+Hovod exposes a RESTful API over HTTP. Most endpoints use the `/v1/` prefix and return JSON.
 
 **Base URL:** the API's public origin — `http://localhost:3000` for the all-in-one image and local dev, `http://localhost:3002` for the Compose development stack.
 
@@ -458,6 +458,18 @@ Storage credentials must allow object listing and deletion. If multipart listing
 
 ---
 
+## Organization export
+
+See [Export an organization’s video library](export.md) for the standalone CLI and migration instructions. These GET requests require read access and return 404 for another organization’s asset.
+
+### `GET /v1/assets/:id/export`
+
+Returns `data.comments` (id, authorName, body, timestampSec, createdAt) and `data.reactions` (id, emoji, createdAt) for any asset state. Each list is ordered by creation time then ID. Both use the same `offset` (default 0) and `limit` (1–200, default 200). While `pagination.hasMore` is true, increment the offset by `pagination.limit`. On the first page `data.tracks` maps available filenames (transcript.json, subtitles.vtt, chapters.json) to playback URLs, including manually edited tracks. Later pages return an empty map.
+
+### `GET /v1/assets/:id/export/source`
+
+Streams a completed direct upload still on the shared volume as `application/octet-stream` with Content-Length. Returns 404 if unavailable locally. Prefer the [signed download](#get-v1assetsiddownload) for archived sources.
+
 ## Uploading
 
 Three ways in. Pick **presigned** for files under ~16 MB, **multipart** for anything bigger, and **direct** only when the browser cannot reach your storage.
@@ -731,7 +743,9 @@ Every metric answers the same window, including the per-asset tiles. Sessions ar
 
 ### `GET /v1/assets/:id/analytics?period=30d`
 
-`period`: `7d` | `30d` (default) | `90d` | `all`. The 7-day window returns hourly buckets, the others daily.
+For export, `?period=all&format=daily` returns only `data.timeSeries`, with one row per UTC start date with retained sessions. Each row has `date`, `sessions` (including sessions that never became views), `views`, `uniqueViewers` among views, and `watchTimeSec`. This format omits empty days and has no chart bucket cap.
+
+`period`: `7d` | `30d` (default) | `90d` | `all`. In the default response, the 7-day window returns hourly buckets, the others daily.
 
 ```json
 {

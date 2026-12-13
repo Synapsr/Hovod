@@ -22,7 +22,7 @@ import { invalidateMembership } from '../middleware/auth.js';
 import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
-import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
+import { canMutate, getOrgEntitlement, isReadOnlyKey, LimitError } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, invitationTemplate } from '../services/email.js';
 import { hashToken, newRawToken, tokenVersionOf, uniqueSlug } from './auth.js';
@@ -134,6 +134,14 @@ async function endMembership(orgId: string, memberId: string): Promise<number | 
 
 async function countRows(table: typeof apiKeys | typeof orgMembers, orgId: string): Promise<number> {
   const [row] = await db.select({ count: sql<number>`COUNT(*)` }).from(table).where(eq(table.orgId, orgId));
+  return Number(row?.count ?? 0);
+}
+
+/** Keys that can still authenticate: expired keys do not count against the plan limit. */
+async function countUsableApiKeys(orgId: string): Promise<number> {
+  const [row] = await db.select({ count: sql<number>`COUNT(*)` })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.orgId, orgId), sql`(${apiKeys.expiresAt} IS NULL OR ${apiKeys.expiresAt} > ${new Date()})`));
   return Number(row?.count ?? 0);
 }
 
@@ -300,7 +308,7 @@ export async function orgRoutes(app: FastifyInstance) {
     const [entitlement, usage, apiKeyCount, memberCount, invitationCount] = await Promise.all([
       getOrgEntitlement(request.params.orgId),
       getUsageSummary(request.params.orgId),
-      countRows(apiKeys, request.params.orgId),
+      countUsableApiKeys(request.params.orgId),
       countRows(orgMembers, request.params.orgId),
       countPendingInvitations(request.params.orgId),
     ]);
@@ -323,8 +331,12 @@ export async function orgRoutes(app: FastifyInstance) {
 
     // Plan limit (cloud only — self-host is unlimited).
     const entitlement = await getOrgEntitlement(request.params.orgId);
+    // A session can target another organization where the user is an admin.
+    if (!canMutate(entitlement) && !isReadOnlyKey(body)) {
+      throw new LimitError('subscription_required', 'subscription_required');
+    }
     if (entitlement.limits) {
-      const existing = await countRows(apiKeys, request.params.orgId);
+      const existing = await countUsableApiKeys(request.params.orgId);
       if (existing >= entitlement.limits.apiKeys) {
         throw new LimitError('api_keys_limit', `API key limit reached (${entitlement.limits.apiKeys} keys on the ${entitlement.plan} plan). Revoke one or upgrade.`);
       }

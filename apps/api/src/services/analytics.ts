@@ -636,6 +636,25 @@ async function loadTimeSeries(
 
 /* ─── Per-asset analytics ─────────────────────────────────── */
 
+/** Sparse daily export, including sessions that never became views.
+ * Unlike the chart, this must not truncate long retention windows. */
+export async function getDailySessions(assetId: string, period: AnalyticsPeriod, pool: Pool = defaultPool) {
+  const scope = scopeFor('asset', assetId, period, new Date());
+  const result = await rows(pool,
+    `SELECT DATE_FORMAT(s.started_at, '%Y-%m-%d') AS bucket,
+       COUNT(*) AS sessions, SUM(${VIEW_COND}) AS views,
+       COUNT(DISTINCT CASE WHEN ${VIEW_COND} THEN COALESCE(s.viewer_id, s.id) END) AS unique_viewers,
+       SUM(s.watched_sec) AS watch_time_sec
+     FROM playback_sessions s WHERE ${scope.where}
+     GROUP BY bucket ORDER BY bucket`,
+    scope.params,
+  );
+  return result.map(row => ({
+    date: String(row.bucket), sessions: n(row.sessions), views: n(row.views),
+    uniqueViewers: n(row.unique_viewers), watchTimeSec: n(row.watch_time_sec),
+  }));
+}
+
 export async function getAssetAnalytics(
   assetId: string,
   period: AnalyticsPeriod,
