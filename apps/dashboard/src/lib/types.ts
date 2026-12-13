@@ -150,6 +150,8 @@ export interface ServerConfig {
   plans?: PlanInfo[];
   /** Whether the server can actually send email (Resend configured). */
   emailEnabled?: boolean;
+  /** Free trial offered at Checkout (cloud only), `null`/absent when there is none. */
+  trial?: { days: number; limits: PlanLimits } | null;
 }
 
 export interface AiOptions {
@@ -201,9 +203,15 @@ export interface MeOrg {
   cancelAtPeriodEnd: boolean;
   graceUntil: string | null;
   entitlement: Entitlement;
+  /** Set while the subscription is on its free trial (reduced limits until `endsAt`). */
+  trial?: { endsAt: string | null } | null;
+  /** The paywall's checkout would start with the free trial (pending orgs only). */
+  trialAvailable?: boolean;
 }
 
 export interface MeUsage {
+  /** `trial`: minutes counted since the trial started; `month`: the current UTC month. */
+  period?: 'month' | 'trial';
   encodingMinutes: number;
   aiMinutes: number;
   storageBytes: number;

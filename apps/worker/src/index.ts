@@ -16,8 +16,8 @@ import { nanoid } from 'nanoid';
 import {
   assets, organizations, settings, aiJobs, usageMonthly, createDb, jobs, renditions,
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
-  PLAN_LIMITS, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
-  usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
+  assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
+  usageMonthKey, limitsForSubscription, isTrialing, minutesQuotaRefusal, type PlanLimits,
 } from '@hovod/db';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
@@ -138,22 +138,32 @@ interface OrgQuota {
   limits: PlanLimits;
   encodingSec: number;
   aiSec: number;
+  /** Free trial: the counters cover the whole trial, not the current month. */
+  trial: boolean;
 }
 
 /**
- * Plan limits + current-month counters of an org. `null` outside cloud mode or
- * when the org has no plan (nothing to enforce).
+ * Limits + counters of an org. `null` outside cloud mode or when the org has no
+ * plan (nothing to enforce). While trialing, the trial's limits apply and every
+ * month is summed: an org only ever trials before its first paid period, so all
+ * of its usage is trial usage.
  */
 async function loadOrgQuota(orgId: string | null): Promise<OrgQuota | null> {
   if (!env.HOVOD_CLOUD || !orgId) return null;
-  const [org] = await db.select({ plan: organizations.plan }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
-  const plan = org?.plan;
-  if (plan !== 'pro' && plan !== 'business') return null;
-  const [row] = await db.select({ encodingSec: usageMonthly.encodingSec, aiSec: usageMonthly.aiSec })
+  const [org] = await db.select({ plan: organizations.plan, subscriptionStatus: organizations.subscriptionStatus })
+    .from(organizations).where(eq(organizations.id, orgId)).limit(1);
+  const limits = limitsForSubscription(org?.plan, org?.subscriptionStatus);
+  if (!limits) return null;
+  const trial = isTrialing(org?.subscriptionStatus);
+  const [row] = await db.select({
+    encodingSec: sql<string | number | null>`COALESCE(SUM(${usageMonthly.encodingSec}), 0)`,
+    aiSec: sql<string | number | null>`COALESCE(SUM(${usageMonthly.aiSec}), 0)`,
+  })
     .from(usageMonthly)
-    .where(and(eq(usageMonthly.orgId, orgId), eq(usageMonthly.month, usageMonthKey())))
-    .limit(1);
-  return { limits: PLAN_LIMITS[plan], encodingSec: Number(row?.encodingSec ?? 0), aiSec: Number(row?.aiSec ?? 0) };
+    .where(trial
+      ? eq(usageMonthly.orgId, orgId)
+      : and(eq(usageMonthly.orgId, orgId), eq(usageMonthly.month, usageMonthKey())));
+  return { limits, encodingSec: Number(row?.encodingSec ?? 0), aiSec: Number(row?.aiSec ?? 0), trial };
 }
 
 /** Total size of every regular file under `dir` (what `uploadDirectory` ships to S3). */
@@ -538,8 +548,10 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
     if (isAiConfigured()) {
       // Cloud: the AI phase has its own monthly budget — skip (never fail) when exhausted.
       const quota = aiOptions?.transcription === false ? null : await loadOrgQuota(asset.orgId);
-      if (quota && quotaWouldExceed(quota.aiSec, probe.duration, quota.limits.aiMinutes)) {
-        const message = quotaMessage('AI', quota.limits.aiMinutes);
+      const message = quota
+        ? minutesQuotaRefusal('AI', { usedSec: quota.aiSec, limitMinutes: quota.limits.aiMinutes, trial: quota.trial }, probe.duration)
+        : null;
+      if (message) {
         console.warn(`[worker] ${message} — skipping AI for asset ${assetId}`);
         await db.insert(aiJobs).values({ id: nanoid(ID_LENGTH.AI_JOB), assetId, status: AI_JOB_STATUS.SKIPPED, errorMessage: message });
       } else {
@@ -649,9 +661,10 @@ async function processTranscodeJob(job: Job): Promise<void> {
 
     /* Cloud: authoritative monthly encoding quota check, now that the duration is known */
     const quota = await loadOrgQuota(asset.orgId);
-    if (quota && quotaWouldExceed(quota.encodingSec, probe.duration, quota.limits.encodingMinutes)) {
-      throw new UnrecoverableError(quotaMessage('encoding', quota.limits.encodingMinutes));
-    }
+    const refusal = quota
+      ? minutesQuotaRefusal('encoding', { usedSec: quota.encodingSec, limitMinutes: quota.limits.encodingMinutes, trial: quota.trial }, probe.duration)
+      : null;
+    if (refusal) throw new UnrecoverableError(refusal);
 
     /* Transcode each rendition (skip resolutions above source) */
     const ladder = filterLadder(probe.width, probe.height);

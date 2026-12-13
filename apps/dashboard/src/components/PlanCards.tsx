@@ -35,6 +35,8 @@ interface PlanCardsProps {
   disabled?: boolean;
   /** Name of the underlying radio group, when several selectors share a page. */
   name?: string;
+  /** Length of the free trial the checkout would start with; no trial line when absent. */
+  trialDays?: number | null;
 }
 
 /**
@@ -46,7 +48,7 @@ interface PlanCardsProps {
  * plans. With `ctaLabel` the card is inert and its button carries the action,
  * because there a click means "pay for this plan", not "consider it".
  */
-export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, disabled, name = 'plan' }: PlanCardsProps) {
+export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, disabled, name = 'plan', trialDays }: PlanCardsProps) {
   const { t, locale } = useT();
   const asRadio = !ctaLabel;
 
@@ -75,6 +77,11 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
           <span className="text-xs text-zinc-500">{t.plans.perMonth}</span>
         </div>
         <p className="text-[11px] text-zinc-600 mt-0.5">{t.plans.exclTax}</p>
+        {!!trialDays && trialDays > 0 && (
+          <p className="text-xs font-medium text-accent-400 mt-2" data-testid="plan-trial">
+            {t.plans.trialLine.replace('{days}', String(trialDays))}
+          </p>
+        )}
 
         <ul className="mt-4 space-y-2 flex-1">
           {planFeatures(plan, t).map((feature) => (

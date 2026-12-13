@@ -146,6 +146,21 @@ try {
   const [[j]] = await c.query('SELECT status, error_message FROM jobs WHERE asset_id = ?', [a3.id]);
   assert.equal(j.status, 'failed'); ok('job row failed with the quota message');
 
+  // Free trial: the trial's 120 min apply and every month counts. 3 s left over two
+  // months (the API pre-check still lets it through), the 6 s job crosses it.
+  const prevMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 15)).toISOString().slice(0, 7);
+  await c.query('DELETE FROM usage_monthly WHERE org_id = ?', [org.id]);
+  await c.query('INSERT INTO usage_monthly (org_id, month, encoding_sec) VALUES (?, ?, ?), (?, ?, ?)',
+    [org.id, prevMonth, 100 * 60, org.id, new Date().toISOString().slice(0, 7), 20 * 60 - 3]);
+  await c.query("UPDATE organizations SET subscription_status = 'trialing' WHERE id = ?", [org.id]);
+  const a4 = await processOne('e2e-trial-quota');
+  assert.equal(a4.status, 'error');
+  assert.equal(a4.errorMessage, 'Free-trial encoding quota reached (120 min). This is a free-trial limit: start your paid subscription now to lift it.');
+  ok(`worker applies the trial quota across months: "${a4.errorMessage}"`);
+  await c.query("UPDATE organizations SET subscription_status = 'active' WHERE id = ?", [org.id]);
+  const a5 = await processOne('e2e-after-trial');
+  assert.equal(a5.status, 'ready', a5.errorMessage); ok('after the trial converts, the plan quota applies again (job ready)');
+
   await c.end();
 } finally {
   apiProc.child.kill('SIGTERM'); workerProc.child.kill('SIGTERM');

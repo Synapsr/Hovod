@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { TRIAL_DAYS_DEFAULT } from '@hovod/db';
 
 const bool = (defaultValue: 'true' | 'false') =>
   z.string().default(defaultValue).transform((v) => v === 'true' || v === '1');
@@ -65,6 +66,12 @@ const envSchema = z.object({
    * Hovod's prices and would leave customers unable to switch plans.
    */
   STRIPE_PORTAL_CONFIGURATION_ID: z.string().min(1).optional(),
+  /**
+   * Free-trial length offered at Checkout, in days (card required, reduced
+   * quotas while trialing). `0` disables the trial. Stripe accepts up to 730.
+   * Only one trial per organization and per owner.
+   */
+  STRIPE_TRIAL_DAYS: z.coerce.number().int().min(0).max(730).default(TRIAL_DAYS_DEFAULT),
 
   /* ─── Email (Resend; required in cloud, optional in self-host) */
   RESEND_API_KEY: z.string().min(1).optional(),
@@ -119,6 +126,9 @@ export const isCloud = env.HOVOD_CLOUD;
  * `APP_URL` → legacy `DASHBOARD_URL` → the API's own default port.
  */
 export const appUrl = (env.APP_URL ?? env.DASHBOARD_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+
+/** Free-trial days offered at Checkout (cloud only; `0` when disabled). */
+export const trialDays = env.HOVOD_CLOUD ? env.STRIPE_TRIAL_DAYS : 0;
 
 /** Transactional email can be sent (Resend configured). */
 export const emailEnabled = !!(env.RESEND_API_KEY && env.EMAIL_FROM);

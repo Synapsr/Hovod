@@ -3,8 +3,9 @@ import { eq } from 'drizzle-orm';
 import {
   organizations,
   ENTITLEMENT_MODE,
-  PLAN_LIMITS,
   SUBSCRIPTION_STATUS,
+  limitsForSubscription,
+  isTrialing,
   type EntitlementMode,
   type Plan,
   type PlanLimits,
@@ -24,8 +25,13 @@ import { AppError } from '../middleware/error-handler.js';
 export interface Entitlement {
   mode: EntitlementMode;
   plan: Plan | null;
-  /** `null` in self-host (unlimited). In cloud, the limits of the chosen plan (also for pending orgs). */
+  /**
+   * `null` in self-host (unlimited). In cloud, the limits of the chosen plan (also
+   * for pending orgs), or the reduced free-trial limits while `trialing`.
+   */
   limits: PlanLimits | null;
+  /** Set while the subscription is `trialing` (Stripe's period end is the trial end), `null` otherwise. */
+  trial: { endsAt: Date | null } | null;
   /** Stripe status verbatim, `null` without a subscription. */
   status: string | null;
   graceUntil: Date | null;
@@ -51,6 +57,7 @@ export const SELFHOST_ENTITLEMENT: Entitlement = Object.freeze({
   mode: ENTITLEMENT_MODE.SELFHOST,
   plan: null,
   limits: null,
+  trial: null,
   status: null,
   graceUntil: null,
   currentPeriodEnd: null,
@@ -65,6 +72,7 @@ function isPlan(value: string | null): value is Plan {
  * The entitlement state machine — pure, so it can be unit-tested without a DB.
  *
  * - `active` / `trialing`                                → `active`
+ *   (`trialing` with the reduced trial limits and `trial.endsAt`)
  * - `past_due` and now < grace_until                     → `grace`
  * - `past_due` after grace, `unpaid`, `canceled`,
  *   `incomplete`, `incomplete_expired`, `paused`         → `readonly`
@@ -74,11 +82,11 @@ export function computeEntitlement(org: EntitlementSource, now: Date = new Date(
   if (!cloud) return SELFHOST_ENTITLEMENT;
 
   const plan = isPlan(org.plan) ? org.plan : null;
-  const limits = plan ? PLAN_LIMITS[plan] : null;
   const status = org.subscriptionStatus ?? null;
   const base = {
     plan,
-    limits,
+    limits: limitsForSubscription(plan, status),
+    trial: isTrialing(status) ? { endsAt: org.currentPeriodEnd ?? null } : null,
     status,
     graceUntil: org.graceUntil ?? null,
     currentPeriodEnd: org.currentPeriodEnd ?? null,

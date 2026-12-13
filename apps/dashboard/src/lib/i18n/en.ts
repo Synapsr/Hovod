@@ -427,6 +427,8 @@ export const en: Translations = {
     selectPlan: 'Select',
     choosePlan: 'Choose a plan',
     selected: 'Selected',
+    trialLine: '{days}-day free trial · card required · cancel anytime',
+    startTrial: 'Start free trial',
   },
   billing: {
     subscription: 'Subscription',
@@ -476,6 +478,14 @@ export const en: Translations = {
     notAvailable: 'Billing is not available on this installation.',
     backToDashboard: 'Back to the dashboard',
     selfHostDocs: 'Self-hosting documentation',
+    trialEndsOn: 'Free trial ends on {date}, then your plan starts',
+    trialUsage: 'Free-trial quotas count over the whole trial. Your plan’s quotas apply once it starts.',
+    trialLeft: 'Free trial · {n} days left',
+    trialLeftOne: 'Free trial · 1 day left',
+    trialLeftToday: 'Free trial · ends today',
+    trialLeftTitle: 'Your free trial ends on {date}. Reduced quotas apply until then.',
+    endTrialNow: 'Start my subscription now',
+    failedEndTrial: 'Could not start the subscription. Please try again.',
   },
   password: {
     forgotTitle: 'Reset your password',

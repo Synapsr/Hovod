@@ -165,6 +165,25 @@ export const ORG_ROLE = {
 
 export type OrgRole = (typeof ORG_ROLE)[keyof typeof ORG_ROLE];
 
+/** What a plan allows (cloud mode). */
+export interface PlanLimits {
+  /** Encoding minutes per UTC month (per trial while trialing). */
+  readonly encodingMinutes: number;
+  /** AI transcription minutes per UTC month (per trial while trialing). */
+  readonly aiMinutes: number;
+  readonly storageGb: number;
+  readonly apiKeys: number;
+  /** Members, pending invitations included. */
+  readonly members: number;
+  readonly rateLimitPerMin: number;
+}
+
+/** Key of the reduced limits applied while a subscription is `trialing`. */
+export const TRIAL = 'trial' as const;
+
+/** Free-trial length used when `STRIPE_TRIAL_DAYS` is unset (`0` disables the trial). */
+export const TRIAL_DAYS_DEFAULT = 14;
+
 /** Per-plan limits (cloud mode). Self-host is unlimited and never consults this table. */
 export const PLAN_LIMITS = {
   [PLAN.PRO]: {
@@ -183,9 +202,20 @@ export const PLAN_LIMITS = {
     members: 10,
     rateLimitPerMin: 600,
   },
-} as const;
-
-export type PlanLimits = (typeof PLAN_LIMITS)[Plan];
+  /**
+   * Free trial, whatever plan was picked, capped by that plan's own limits.
+   * Encoding and AI minutes count over the whole trial, not per month. When the
+   * trial converts, the plan's limits apply on the next sync.
+   */
+  [TRIAL]: {
+    encodingMinutes: 120,
+    aiMinutes: 60,
+    storageGb: 10,
+    apiKeys: 2,
+    members: 2,
+    rateLimitPerMin: 300,
+  },
+} as const satisfies Record<Plan | typeof TRIAL, PlanLimits>;
 
 /** Days an org keeps full access after its first `past_due` before becoming read-only. */
 export const GRACE_DAYS = 7;

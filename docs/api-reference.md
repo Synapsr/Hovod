@@ -60,6 +60,8 @@ Only ever returned when the server runs in cloud mode (`HOVOD_CLOUD=true`). A se
 | `api_keys_limit` | The plan's API-key ceiling is reached |
 | `members_limit` | The plan's member ceiling (members + open invitations) is reached |
 
+During the free trial the same codes apply to the trial's reduced limits, and `error` says so: it starts with `Free-trial …` and ends with `This is a free-trial limit: start your paid subscription now to lift it.` (see [`POST /v1/billing/end-trial`](#billing-cloud-mode-only)).
+
 ### Upload errors
 
 Raw-body endpoints enforce their size limit while the body is read, whether or not the client sends `Content-Length`: the request is answered as soon as the limit is crossed and the connection is closed.
@@ -147,12 +149,13 @@ Public. What this deployment can do — used by the dashboard to decide which UI
     "cloud": false,
     "plans": [],
     "emailEnabled": false,
-    "registrationEnabled": true
+    "registrationEnabled": true,
+    "trial": null
   }
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial.
 
 ---
 
@@ -177,7 +180,7 @@ Creates a user, an organization and the owner membership in one transaction.
             "org": { "id": "o1…", "slug": "me", "name": "Me" } } }
 ```
 
-In cloud mode the response also carries `checkoutUrl`: the organization stays `pending` until the Stripe subscription is active, and the client should redirect there.
+In cloud mode the response also carries `checkoutUrl`: the organization stays `pending` until the Stripe subscription is active (or trialing), and the client should redirect there. The Checkout starts with the free trial when one is configured and neither the organization nor its owner ever had a subscription.
 
 **Errors**: `400` (no plan in cloud mode), `403` (`REGISTRATION_ENABLED=false`, or the email domain is not in `REGISTRATION_ALLOWED_DOMAINS`), `409` (email already registered).
 
@@ -196,16 +199,19 @@ The signed-in user, their current organization, and the server's mode.
     "org": {
       "id": "o1…", "name": "Acme", "slug": "acme", "role": "owner",
       "plan": null, "subscriptionStatus": null, "currentPeriodEnd": null,
-      "cancelAtPeriodEnd": false, "graceUntil": null, "entitlement": "selfhost"
+      "cancelAtPeriodEnd": false, "graceUntil": null, "entitlement": "selfhost",
+      "trial": null, "trialAvailable": false
     },
     "cloud": false,
     "limits": null,
-    "usage": { "encodingMinutes": 0, "aiMinutes": 0, "storageBytes": 0 }
+    "usage": { "period": "month", "encodingMinutes": 0, "aiMinutes": 0, "storageBytes": 0 }
   }
 }
 ```
 
 `entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud.
+
+Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when the customer already had a subscription).
 
 ### `POST /v1/auth/switch-org`
 
@@ -246,7 +252,7 @@ Organizations the caller belongs to: `{ id, name, slug, plan, subscriptionStatus
 
 ### `GET /v1/orgs/:orgId`
 
-Membership required. Returns the organization plus `usage`, `limits` and `entitlement`. Stripe ids are never exposed.
+Membership required. Returns the organization plus `usage`, `limits`, `entitlement` and `trial` (same meaning as in `GET /v1/auth/me`). Stripe ids are never exposed.
 
 ### `PATCH /v1/orgs/:orgId`
 
@@ -262,12 +268,13 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
     "limits": { "encodingMinutes": 500, "aiMinutes": 50, "storageGb": 50,
                 "apiKeys": 5, "members": 3, "rateLimitPerMin": 300 },
     "plan": "pro",
-    "entitlement": "active"
+    "entitlement": "active",
+    "trial": null
   }
 }
 ```
 
-`limits` and `plan` are `null` in self-host.
+`limits` and `plan` are `null` in self-host. While trialing, `trial` is `{ endsAt }`, `limits` are the trial's and `usage.period` is `trial`.
 
 ### API keys
 
@@ -771,11 +778,12 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
 | `/v1/billing/checkout` | `POST` | any member | `{ plan }` → `{ checkoutUrl, url }`. The paywall's retry path. `409` `already_subscribed` when the org is `active`, `trialing` or `past_due` — use the portal instead |
-| `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan }`. Called on the Checkout return so activation does not wait for the webhook. `403` when the session belongs to another organization |
+| `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan, trial }`. Called on the Checkout return so activation does not wait for the webhook. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
+| `/v1/billing/end-trial` | `POST` | owner, admin | → `{ status, entitlement, plan, trial }`. Ends the free trial now: Stripe invoices the plan immediately and the plan's limits replace the trial's. A failed payment takes the usual `past_due` → grace path. `409` `not_trialing` when the organization is not on a trial |
 | `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
-Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
+Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 
 ---
 

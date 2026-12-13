@@ -195,7 +195,8 @@ await resetDb('hovod_it_selfhost');
     ok('API ready');
     let r = await api(port, 'GET', '/v1/config');
     assert.equal(r.json.data.cloud, false); assert.deepEqual(r.json.data.plans, []); assert.equal(r.json.data.emailEnabled, false);
-    ok('/v1/config → cloud:false, plans:[], emailEnabled:false');
+    assert.equal(r.json.data.trial, null);
+    ok('/v1/config → cloud:false, plans:[], emailEnabled:false, trial:null');
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'owner@example.test', password: 'password123', name: 'Owner' });
     assert.equal(r.status, 201); assert.ok(r.json.data.token); assert.equal(r.json.data.checkoutUrl, undefined);
@@ -207,7 +208,8 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.cloud, false); assert.equal(r.json.data.limits, null);
     assert.equal(r.json.data.org.entitlement, 'selfhost'); assert.equal(r.json.data.org.role, 'owner');
     assert.equal(r.json.data.org.plan, null); assert.equal(r.json.data.org.subscriptionStatus, null);
-    assert.deepEqual(r.json.data.usage, { encodingMinutes: 0, aiMinutes: 0, storageBytes: 0 });
+    assert.deepEqual(r.json.data.usage, { period: 'month', encodingMinutes: 0, aiMinutes: 0, storageBytes: 0 });
+    assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.org.trialAvailable, false);
     assert.ok(!('tier' in r.json.data.org)); assert.ok(!('billingEnabled' in r.json.data));
     ok('/v1/auth/me → { user, org{…entitlement:selfhost}, cloud:false, limits:null, usage }');
     const orgId = r.json.data.org.id;
@@ -659,6 +661,10 @@ await resetDb('hovod_it_cloud');
   const c2 = await Promise.race([q.exited, new Promise((r) => setTimeout(() => r('timeout'), 15_000))]);
   assert.notEqual(c2, 0); assert.match(q.log(), /EMAIL_FROM is required when RESEND_API_KEY is set/);
   ok('self-host with RESEND_API_KEY but no EMAIL_FROM refuses to boot');
+  const t = boot({ DB: 'hovod_it_cloud', ...CLOUD_ENV, STRIPE_TRIAL_DAYS: '-1' }, BASE_PORT + 1);
+  const c3 = await Promise.race([t.exited, new Promise((r) => setTimeout(() => r('timeout'), 15_000))]);
+  assert.notEqual(c3, 0); assert.notEqual(c3, 'timeout'); assert.match(t.log(), /STRIPE_TRIAL_DAYS/);
+  ok('STRIPE_TRIAL_DAYS=-1 refuses to boot');
 }
 
 /* ═══ 3. Cloud: full boot with placeholders ══════════════════ */
@@ -673,6 +679,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.emailEnabled, true);
     assert.deepEqual(r.json.data.plans.map((x) => x.id), ['pro', 'business']); assert.equal(r.json.data.plans[0].limits.encodingMinutes, 500);
     ok('/v1/config → cloud:true, plans:[pro, business], emailEnabled:true');
+    assert.equal(r.json.data.trial.days, 14); assert.equal(r.json.data.trial.limits.encodingMinutes, 120); assert.equal(r.json.data.trial.limits.storageGb, 10);
+    ok('/v1/config → trial { days: 14, limits } (STRIPE_TRIAL_DAYS default)');
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'cloud@example.test', password: 'password123', name: 'Cloud' });
     assert.equal(r.status, 400); ok('signup without plan → 400');
@@ -686,6 +694,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     r = await api(port, 'GET', '/v1/auth/me', undefined, token);
     assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.org.entitlement, 'pending'); assert.equal(r.json.data.org.plan, 'pro'); assert.equal(r.json.data.limits.storageGb, 50);
     ok('/v1/auth/me → entitlement:pending, plan:pro, limits of pro');
+    assert.equal(r.json.data.org.trialAvailable, true); assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.usage.period, 'month');
+    ok('/v1/auth/me (pending, never subscribed) → trialAvailable:true, trial:null');
     const orgId = r.json.data.org.id;
     r = await api(port, 'GET', '/v1/assets', undefined, token);
     assert.equal(r.status, 200); ok('GET /v1/assets allowed while pending');
@@ -698,6 +708,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 502); ok('POST /v1/billing/checkout (paywall retry) reaches Stripe → 502 with the fake key');
     r = await api(port, 'POST', '/v1/billing/portal', {}, token);
     assert.equal(r.status, 400); assert.equal(r.json.code, 'no_billing_account'); ok('portal without a customer → 400 no_billing_account');
+    r = await api(port, 'POST', '/v1/billing/end-trial', {}, token);
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'not_trialing'); ok('end-trial without a trial → 409 not_trialing');
     r = await api(port, 'POST', '/v1/auth/logout-all', {}, token);
     assert.equal(r.status, 200); ok('auth routes stay exempt from the guard while pending');
     const token2 = r.json.data.token;
@@ -749,6 +761,46 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     }
     r = await api(port, 'POST', `/v1/orgs/${o2.id}/api-keys`, { name: 'k20' }, tokenA);
     assert.equal(r.status, 402); assert.equal(r.json.code, 'api_keys_limit'); ok('21st API key on business → 402 api_keys_limit');
+
+    // Free trial: a third org flipped to trialing in the DB (business plan, 14 days left).
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'trial@example.test', password: 'password123', name: 'Trial', plan: 'business' });
+    assert.equal(r.status, 502);
+    const [[o3]] = await c.query("SELECT o.id FROM organizations o JOIN users u ON u.id = o.owner_id WHERE u.email = 'trial@example.test'");
+    const trialEnd = new Date(Math.floor(Date.now() / 1000) * 1000 + 14 * 86_400_000);
+    await c.query(
+      "UPDATE organizations SET subscription_status = 'trialing', stripe_customer_id = 'cus_trial', stripe_subscription_id = 'sub_trial', current_period_end = ?, activated_at = NOW() WHERE id = ?",
+      // UTC literal: this connection is not pinned to UTC like the API's pool.
+      [trialEnd.toISOString().slice(0, 19).replace('T', ' '), o3.id],
+    );
+    r = await api(port, 'POST', '/v1/auth/login', { email: 'trial@example.test', password: 'password123' });
+    const tokenT = r.json.data.token;
+    r = await api(port, 'GET', '/v1/auth/me', undefined, tokenT);
+    assert.equal(r.json.data.org.entitlement, 'active'); assert.equal(r.json.data.org.plan, 'business');
+    assert.equal(r.json.data.org.trial.endsAt, trialEnd.toISOString());
+    assert.equal(r.json.data.org.trialAvailable, false);
+    assert.deepEqual(r.json.data.limits, { encodingMinutes: 120, aiMinutes: 60, storageGb: 10, apiKeys: 2, members: 2, rateLimitPerMin: 300 });
+    assert.equal(r.json.data.usage.period, 'trial');
+    ok('trialing org: /me → active, trial.endsAt, trial limits, usage over the trial');
+    r = await api(port, 'GET', `/v1/orgs/${o3.id}/usage`, undefined, tokenT);
+    assert.equal(r.json.data.trial.endsAt, trialEnd.toISOString()); assert.equal(r.json.data.limits.storageGb, 10);
+    ok('GET /v1/orgs/:id/usage → trial + trial limits');
+    for (let i = 0; i < 2; i++) {
+      r = await api(port, 'POST', `/v1/orgs/${o3.id}/api-keys`, { name: `t${i}` }, tokenT);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+    }
+    r = await api(port, 'POST', `/v1/orgs/${o3.id}/api-keys`, { name: 't2' }, tokenT);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'api_keys_limit');
+    assert.equal(r.json.error, 'Free-trial API key limit reached (2 keys). This is a free-trial limit: start your paid subscription now to lift it.');
+    ok('3rd API key during the trial → 402 api_keys_limit worded for the trial');
+    const prevMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 15)).toISOString().slice(0, 7);
+    await c.query('INSERT INTO usage_monthly (org_id, month, encoding_sec) VALUES (?, ?, ?), (?, ?, ?)',
+      [o3.id, prevMonth, 100 * 60, o3.id, new Date().toISOString().slice(0, 7), 20 * 60]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'trial minutes' }, tokenT);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'encoding_limit');
+    assert.match(r.json.error, /^Free-trial encoding quota reached \(120 min\)\. This is a free-trial limit/);
+    ok('trial minutes summed across months (100 + 20) → 402 encoding_limit worded for the trial');
+    r = await api(port, 'POST', '/v1/billing/end-trial', {}, tokenT);
+    assert.equal(r.status, 502); ok('end-trial on a trialing org reaches Stripe → 502 with the fake key');
     await c.end();
 
     // Webhook: signed with the test secret via generateTestHeaderString

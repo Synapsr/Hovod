@@ -13,6 +13,7 @@ import {
   retrieveCheckoutSession,
   syncSubscription,
   applySubscription,
+  endTrialNow,
   claimStripeEvent,
   releaseStripeEvent,
   handleStripeEvent,
@@ -27,6 +28,7 @@ import { users } from '@hovod/db';
  *   POST /v1/billing/checkout { plan }     → { checkoutUrl }   (409 when already subscribed)
  *   POST /v1/billing/sync { sessionId }    → { status, entitlement }  (Checkout return, beats the webhook)
  *   POST /v1/billing/portal                → { url }
+ *   POST /v1/billing/end-trial             → { status, entitlement, plan, trial }  (start paying now, lifts trial limits)
  *   POST /v1/billing/webhook               ← Stripe (raw body, signature verified, deduped)
  */
 
@@ -104,7 +106,21 @@ export async function billingRoutes(app: FastifyInstance) {
     }
 
     const entitlement = await getOrgEntitlement(org.id);
-    return { data: { status: entitlement.status, entitlement: entitlement.mode, plan: entitlement.plan } };
+    return { data: { status: entitlement.status, entitlement: entitlement.mode, plan: entitlement.plan, trial: entitlement.trial } };
+  });
+
+  /* ─── End the free trial now (lifts the trial limits) ────── */
+  app.post('/v1/billing/end-trial', async (request) => {
+    await requireMember(request.userId, request.orgId, BILLING_ADMINS);
+    const org = await loadOrg(request.orgId!);
+    if (org.subscriptionStatus !== SUBSCRIPTION_STATUS.TRIALING || !org.stripeSubscriptionId) {
+      throw new AppError(409, 'This organization is not on a free trial', 'not_trialing');
+    }
+
+    await endTrialNow(org.stripeSubscriptionId);
+
+    const entitlement = await getOrgEntitlement(org.id);
+    return { data: { status: entitlement.status, entitlement: entitlement.mode, plan: entitlement.plan, trial: entitlement.trial } };
   });
 
   /* ─── Customer portal ────────────────────────────────────── */

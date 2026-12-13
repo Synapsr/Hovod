@@ -10,7 +10,7 @@ import {
   type Plan,
 } from '@hovod/db';
 import { db } from '../db.js';
-import { env, appUrl } from '../env.js';
+import { env, appUrl, trialDays as configuredTrialDays } from '../env.js';
 import { AppError } from '../middleware/error-handler.js';
 import { invalidateEntitlement } from './entitlements.js';
 import { sendEmail, welcomeTemplate, paymentFailedTemplate, subscriptionCanceledTemplate } from './email.js';
@@ -124,6 +124,8 @@ export interface OrgForBilling {
   id: string;
   name: string;
   stripeCustomerId: string | null;
+  /** Owner of the org: one free trial per owner, across all their orgs. */
+  ownerId: string;
 }
 
 /**
@@ -191,15 +193,63 @@ export function dayStamp(date: Date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Hosted Checkout URL for a subscription of `plan` on the org's customer. */
-export async function createCheckoutSession(orgId: string, customerId: string, plan: Plan): Promise<string> {
+/* ─── Free trial ─────────────────────────────────────────── */
+
+/**
+ * True when neither the org nor any org owned by `ownerIds` ever had a
+ * subscription in our database (a subscription id, a Stripe status or a first
+ * activation recorded). Cheap: no Stripe call. Used by `/me` to word the paywall
+ * and as the first half of {@link trialEligible}.
+ */
+export async function trialEligibleInDb(orgId: string, ownerIds: string[]): Promise<boolean> {
+  const owners = [...new Set(ownerIds.filter(Boolean))];
+  const ownerClause = owners.length
+    ? sql`${organizations.id} = ${orgId} OR ${organizations.ownerId} IN (${sql.join(owners.map((id) => sql`${id}`), sql`, `)})`
+    : sql`${organizations.id} = ${orgId}`;
+  const [row] = await db.select({ count: sql<number>`COUNT(*)` })
+    .from(organizations)
+    .where(sql`(${ownerClause}) AND (${organizations.stripeSubscriptionId} IS NOT NULL OR ${organizations.subscriptionStatus} IS NOT NULL OR ${organizations.activatedAt} IS NOT NULL)`);
+  return Number(row?.count ?? 0) === 0;
+}
+
+/**
+ * One free trial per organization and per owner: refused when our database
+ * remembers a subscription for the org or any org of its owner (or of the user
+ * starting the checkout), or when the Stripe customer already has one, whatever
+ * its status (a canceled or expired subscription counts).
+ */
+export async function trialEligible(org: OrgForBilling, customerId: string, requesterId?: string): Promise<boolean> {
+  if (!(await trialEligibleInDb(org.id, [org.ownerId, requesterId ?? '']))) return false;
+  const history = await stripeCall('checking the subscription history', () =>
+    getStripe().subscriptions.list({ customer: customerId, status: 'all', limit: 1 }),
+  );
+  return history.data.length === 0;
+}
+
+/* ─── Checkout ───────────────────────────────────────────── */
+
+/**
+ * Hosted Checkout URL for a subscription of `plan` on the org's customer.
+ * `trialDays > 0` adds a free trial: the card is still collected, and a trial
+ * that ends without a usable payment method cancels the subscription.
+ */
+export async function createCheckoutSession(orgId: string, customerId: string, plan: Plan, trialDays = 0): Promise<string> {
+  const trial = trialDays > 0;
   const session = await stripeCall('starting the checkout', () =>
     getStripe().checkout.sessions.create({
       mode: 'subscription',
       customer: customerId,
       line_items: [{ price: priceIdFor(plan), quantity: 1 }],
       client_reference_id: orgId,
-      subscription_data: { metadata: { orgId } },
+      subscription_data: {
+        metadata: { orgId },
+        ...(trial
+          ? {
+              trial_period_days: trialDays,
+              trial_settings: { end_behavior: { missing_payment_method: 'cancel' as const } },
+            }
+          : {}),
+      },
       success_url: `${appUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/billing/cancel`,
       automatic_tax: { enabled: true },
@@ -208,17 +258,44 @@ export async function createCheckoutSession(orgId: string, customerId: string, p
       customer_update: { name: 'auto', address: 'auto' },
       allow_promotion_codes: true,
       payment_method_collection: 'always',
-    }, { idempotencyKey: `checkout:${orgId}:${plan}:${dayStamp()}` }),
+      // The trial is part of the key: Stripe rejects a replayed key whose parameters changed.
+    }, { idempotencyKey: `checkout:${orgId}:${plan}:${dayStamp()}${trial ? `:trial${trialDays}` : ''}` }),
   );
 
   if (!session.url) throw new AppError(502, 'Billing provider did not return a checkout URL', 'stripe_unavailable');
   return session.url;
 }
 
-/** Customer/Checkout in one go — used by signup and org creation in cloud mode. */
-export async function startCheckout(org: OrgForBilling, plan: Plan, contact: { email: string; name?: string | null; userId?: string }): Promise<string> {
+/**
+ * Customer/Checkout in one go — used by signup, org creation and the paywall in
+ * cloud mode. Offers the free trial (`STRIPE_TRIAL_DAYS`) when the org and its
+ * owner are eligible.
+ */
+export async function startCheckout(
+  org: OrgForBilling,
+  plan: Plan,
+  contact: { email: string; name?: string | null; userId?: string },
+  trialDays: number = configuredTrialDays,
+): Promise<string> {
   const customerId = await ensureStripeCustomer(org, contact);
-  return createCheckoutSession(org.id, customerId, plan);
+  const withTrial = trialDays > 0 && await trialEligible(org, customerId, contact.userId);
+  return createCheckoutSession(org.id, customerId, plan, withTrial ? trialDays : 0);
+}
+
+/**
+ * Start the paid plan now instead of at the end of the free trial (lifts the
+ * trial limits). Stripe invoices immediately; a failed payment takes the usual
+ * past_due → grace path.
+ */
+export async function endTrialNow(subscriptionId: string): Promise<SyncResult | null> {
+  const sub = await stripeCall('starting the subscription', () =>
+    getStripe().subscriptions.update(
+      subscriptionId,
+      { trial_end: 'now', expand: ['items.data.price'] },
+      { idempotencyKey: `end-trial:${subscriptionId}` },
+    ),
+  );
+  return applySubscription(sub);
 }
 
 /** Retrieve a Checkout Session with its subscription expanded (the `/billing/sync` path). */
@@ -353,7 +430,8 @@ export async function applySubscription(sub: Stripe.Subscription, now: Date = ne
     becameCanceled: status === SUBSCRIPTION_STATUS.CANCELED && previousStatus !== SUBSCRIPTION_STATUS.CANCELED,
   };
 
-  await notify(org, result, graceUntil).catch((err) => {
+  const trialEndsAt = status === SUBSCRIPTION_STATUS.TRIALING ? periodEndOf(sub) : undefined;
+  await notify(org, result, graceUntil, trialEndsAt).catch((err) => {
     console.warn(`[billing] notification for org ${org.id} failed: ${(err as Error).message}`);
   });
 
@@ -376,13 +454,13 @@ async function ownerContact(org: OrgRow): Promise<{ email: string; name: string 
 }
 
 /** Welcome / payment-failed / canceled emails — one per transition, best effort. */
-async function notify(org: OrgRow, result: SyncResult, graceUntil: Date | null): Promise<void> {
+async function notify(org: OrgRow, result: SyncResult, graceUntil: Date | null, trialEndsAt: Date | null | undefined): Promise<void> {
   if (!result.activated && !result.becamePastDue && !result.becameCanceled) return;
   const owner = await ownerContact(org);
   if (!owner) return;
 
   if (result.activated) {
-    await sendEmail({ to: owner.email, ...welcomeTemplate({ name: owner.name, orgName: org.name, plan: result.plan ?? 'pro' }) });
+    await sendEmail({ to: owner.email, ...welcomeTemplate({ name: owner.name, orgName: org.name, plan: result.plan ?? 'pro', trialEndsAt }) });
   }
   if (result.becamePastDue) {
     await sendEmail({ to: owner.email, ...paymentFailedTemplate({ orgName: org.name, graceUntil }) });

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const {
   usageMonthKey, usageResetDate, storageLimitBytes, quotaReached, quotaWouldExceed, quotaMessage, PLAN_LIMITS, GRACE_DAYS,
+  TRIAL, TRIAL_DAYS_DEFAULT, isTrialing, limitsForSubscription, trialQuotaMessage, minutesQuotaRefusal,
 } = await import(path.join(PKG_ROOT, 'dist', 'index.js'));
 
 test('month key is UTC YYYY-MM', () => {
@@ -51,8 +52,56 @@ test('quota message names the reset day', () => {
 });
 
 test('plan table + grace constant match the design', () => {
-  assert.deepEqual(Object.keys(PLAN_LIMITS), ['pro', 'business']);
+  assert.deepEqual(Object.keys(PLAN_LIMITS), ['pro', 'business', 'trial']);
   assert.equal(PLAN_LIMITS.pro.encodingMinutes, 500);
   assert.equal(PLAN_LIMITS.business.rateLimitPerMin, 600);
   assert.equal(GRACE_DAYS, 7);
+});
+
+test('trial table: reduced limits, 14 days by default', () => {
+  assert.equal(TRIAL, 'trial');
+  assert.equal(TRIAL_DAYS_DEFAULT, 14);
+  assert.deepEqual({ ...PLAN_LIMITS.trial }, {
+    encodingMinutes: 120, aiMinutes: 60, storageGb: 10, apiKeys: 2, members: 2, rateLimitPerMin: 300,
+  });
+});
+
+test('limits follow the plan, and the trial while trialing (never above the plan)', () => {
+  assert.equal(isTrialing('trialing'), true);
+  assert.equal(isTrialing('active'), false);
+  assert.equal(isTrialing(null), false);
+
+  assert.deepEqual(limitsForSubscription('pro', 'active'), PLAN_LIMITS.pro);
+  assert.deepEqual(limitsForSubscription('business', 'past_due'), PLAN_LIMITS.business);
+  assert.deepEqual(limitsForSubscription('pro', null), PLAN_LIMITS.pro, 'pending orgs see the plan they picked');
+  assert.equal(limitsForSubscription(null, 'trialing'), null);
+  assert.equal(limitsForSubscription('enterprise', 'active'), null);
+
+  const biz = limitsForSubscription('business', 'trialing');
+  assert.deepEqual(biz, { ...PLAN_LIMITS.trial });
+  const pro = limitsForSubscription('pro', 'trialing');
+  assert.equal(pro.encodingMinutes, 120);
+  assert.equal(pro.storageGb, 10);
+  assert.equal(pro.aiMinutes, 50, 'capped by the Pro plan (50 AI min)');
+  assert.equal(pro.apiKeys, 2);
+  assert.equal(pro.members, 2);
+});
+
+test('trial quota refusals say it is the trial and that subscribing lifts it', () => {
+  const now = new Date('2026-09-04T00:00:00Z');
+  assert.equal(
+    trialQuotaMessage('encoding', 120),
+    'Free-trial encoding quota reached (120 min). This is a free-trial limit: start your paid subscription now to lift it.',
+  );
+  // Fits → no refusal.
+  assert.equal(minutesQuotaRefusal('encoding', { usedSec: 0, limitMinutes: 120, trial: true }, 120 * 60, now), null);
+  // Crosses the ceiling: trial wording (no monthly reset) vs plan wording.
+  assert.equal(
+    minutesQuotaRefusal('encoding', { usedSec: 119 * 60, limitMinutes: 120, trial: true }, 120, now),
+    trialQuotaMessage('encoding', 120),
+  );
+  assert.equal(
+    minutesQuotaRefusal('AI', { usedSec: 50 * 60, limitMinutes: 50, trial: false }, 1, now),
+    'Monthly AI quota reached (50 min). Resets on 2026-10-01.',
+  );
 });

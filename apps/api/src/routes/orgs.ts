@@ -22,7 +22,7 @@ import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
 import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
-import { getUsageSummary } from '../services/usage.js';
+import { getUsageSummary, countLimitMessage } from '../services/usage.js';
 import { sendEmail, invitationTemplate } from '../services/email.js';
 import { hashToken, newRawToken, tokenVersionOf, uniqueSlug } from './auth.js';
 
@@ -172,7 +172,7 @@ export async function orgRoutes(app: FastifyInstance) {
     const [me] = await db.select({ email: users.email, name: users.name }).from(users).where(eq(users.id, request.userId)).limit(1);
     if (!me) throw new AppError(401, 'Account not found');
     const checkoutUrl = await startCheckout(
-      { id: orgId, name: body.name, stripeCustomerId: null },
+      { id: orgId, name: body.name, stripeCustomerId: null, ownerId: request.userId },
       plan!,
       { email: me.email, name: me.name, userId: request.userId },
     );
@@ -222,21 +222,19 @@ export async function orgRoutes(app: FastifyInstance) {
     const [org] = await db.select(ORG_COLUMNS).from(organizations).where(eq(organizations.id, request.params.orgId)).limit(1);
     if (!org) throw new NotFoundError('Organization not found');
 
-    const [entitlement, usage] = await Promise.all([
-      getOrgEntitlement(org.id),
-      getUsageSummary(org.id),
-    ]);
+    const entitlement = await getOrgEntitlement(org.id);
+    const usage = await getUsageSummary(org.id, entitlement);
 
-    return { data: { ...org, cancelAtPeriodEnd: !!org.cancelAtPeriodEnd, usage, limits: entitlement.limits, entitlement: entitlement.mode } };
+    return { data: { ...org, cancelAtPeriodEnd: !!org.cancelAtPeriodEnd, usage, limits: entitlement.limits, entitlement: entitlement.mode, trial: entitlement.trial } };
   });
 
   /* ─── Get org usage ──────────────────────────────────────── */
   app.get<{ Params: { orgId: string } }>('/v1/orgs/:orgId/usage', async (request) => {
     await assertMembership(request.userId, request.params.orgId);
 
-    const [entitlement, usage, apiKeyCount, memberCount, invitationCount] = await Promise.all([
-      getOrgEntitlement(request.params.orgId),
-      getUsageSummary(request.params.orgId),
+    const entitlement = await getOrgEntitlement(request.params.orgId);
+    const [usage, apiKeyCount, memberCount, invitationCount] = await Promise.all([
+      getUsageSummary(request.params.orgId, entitlement),
       countRows(apiKeys, request.params.orgId),
       countRows(orgMembers, request.params.orgId),
       countPendingInvitations(request.params.orgId),
@@ -248,6 +246,7 @@ export async function orgRoutes(app: FastifyInstance) {
         limits: entitlement.limits,
         plan: entitlement.plan,
         entitlement: entitlement.mode,
+        trial: entitlement.trial,
       },
     };
   });
@@ -263,7 +262,7 @@ export async function orgRoutes(app: FastifyInstance) {
     if (entitlement.limits) {
       const existing = await countRows(apiKeys, request.params.orgId);
       if (existing >= entitlement.limits.apiKeys) {
-        throw new LimitError('api_keys_limit', `API key limit reached (${entitlement.limits.apiKeys} keys on the ${entitlement.plan} plan). Revoke one or upgrade.`);
+        throw new LimitError('api_keys_limit', countLimitMessage('api_keys', entitlement, entitlement.limits.apiKeys));
       }
     }
 
@@ -387,7 +386,7 @@ export async function orgRoutes(app: FastifyInstance) {
     if (entitlement.limits) {
       const [members, pending] = await Promise.all([countRows(orgMembers, orgId), countPendingInvitations(orgId)]);
       if (members + pending >= entitlement.limits.members) {
-        throw new LimitError('members_limit', `Member limit reached (${entitlement.limits.members} on the ${entitlement.plan} plan). Remove a member, revoke an invitation or upgrade.`);
+        throw new LimitError('members_limit', countLimitMessage('members', entitlement, entitlement.limits.members));
       }
     }
 

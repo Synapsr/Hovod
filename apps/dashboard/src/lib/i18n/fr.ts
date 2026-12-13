@@ -424,6 +424,8 @@ export const fr: Translations = {
     selectPlan: 'Choisir',
     choosePlan: 'Choisir une offre',
     selected: 'Sélectionné',
+    trialLine: 'Essai gratuit de {days} jours · carte requise · résiliable à tout moment',
+    startTrial: 'Commencer l’essai gratuit',
   },
   billing: {
     subscription: 'Abonnement',
@@ -473,6 +475,14 @@ export const fr: Translations = {
     notAvailable: 'La facturation n’est pas disponible sur cette installation.',
     backToDashboard: 'Retour au tableau de bord',
     selfHostDocs: 'Documentation d’auto-hébergement',
+    trialEndsOn: 'L’essai gratuit se termine le {date}, puis votre forfait démarre',
+    trialUsage: 'Les quotas de l’essai gratuit valent pour toute la durée de l’essai. Ceux de votre forfait s’appliquent dès son démarrage.',
+    trialLeft: 'Essai gratuit · {n} jours restants',
+    trialLeftOne: 'Essai gratuit · 1 jour restant',
+    trialLeftToday: 'Essai gratuit · se termine aujourd’hui',
+    trialLeftTitle: 'Votre essai gratuit se termine le {date}. Des quotas réduits s’appliquent jusque-là.',
+    endTrialNow: 'Démarrer mon abonnement maintenant',
+    failedEndTrial: 'Impossible de démarrer l’abonnement. Veuillez réessayer.',
   },
   password: {
     forgotTitle: 'Réinitialiser votre mot de passe',

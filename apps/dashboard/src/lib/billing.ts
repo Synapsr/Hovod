@@ -37,6 +37,18 @@ export function useBillingPortal(onError: (message: string) => void, t: Translat
   });
 }
 
+/**
+ * `POST /v1/billing/end-trial` — start the paid plan now instead of at the end of
+ * the free trial, which lifts the trial quotas. Stays in the SPA.
+ */
+export function useEndTrial(onError: (message: string) => void, onDone: () => void, t: Translations) {
+  return useMutation({
+    mutationFn: () => api<unknown>('/v1/billing/end-trial', { method: 'POST' }),
+    onSuccess: onDone,
+    onError: (err) => onError(err instanceof Error ? err.message : t.billing.failedEndTrial),
+  });
+}
+
 /* ─── Presentation helpers ───────────────────────────────── */
 
 export function formatDate(value: string | null | undefined, locale: string): string {

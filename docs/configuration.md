@@ -105,6 +105,7 @@ Leave `HOVOD_CLOUD` unset for a self-hosted install: there are no plans, no limi
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the webhook endpoint pointing at `POST /v1/billing/webhook` |
 | `STRIPE_PRICE_PRO` | Price id of the Pro plan (recurring) |
 | `STRIPE_PRICE_BUSINESS` | Price id of the Business plan (recurring) |
+| `STRIPE_TRIAL_DAYS` | *Optional*, default `14`. Free-trial days offered at Checkout (card required, reduced quotas while trialing, one trial per organization and per owner). `0` disables the trial; values outside 0–730 abort the boot |
 
 The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI quotas of the plan and writes usage counters.
 

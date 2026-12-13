@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { Outlet } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, SUBSCRIPTION_REQUIRED_EVENT, type SubscriptionRequiredDetail } from '../lib/api.js';
-import { useBillingPortal, useCheckout, formatDate, limitMessage } from '../lib/billing.js';
+import { useBillingPortal, useCheckout, useEndTrial, formatDate, limitMessage } from '../lib/billing.js';
 import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
@@ -81,6 +81,8 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
   const checkout = useCheckout(setError, t);
   const [selected, setSelected] = useState<PlanId>(me?.org.plan ?? DEFAULT_PLAN);
+  // Only promise the trial when the server offers one and this org can still get it.
+  const trialDays = me?.org.trialAvailable ? config?.trial?.days ?? null : null;
 
   const start = (plan: PlanId) => {
     setSelected(plan);
@@ -104,9 +106,10 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
           plans={plans}
           selected={selected}
           onSelect={start}
-          ctaLabel={t.plans.selectPlan}
+          ctaLabel={trialDays ? t.plans.startTrial : t.plans.selectPlan}
           pendingPlan={checkout.isPending ? checkout.variables ?? null : null}
           disabled={checkout.isPending}
+          trialDays={trialDays}
         />
       </div>
 
@@ -172,8 +175,15 @@ export function SubscriptionBanner() {
 /** Modal raised by any 402 answer — quota reached, or org no longer entitled. */
 function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail; onClose: () => void }) {
   const { t } = useT();
+  const { me, refetch } = useSubscription();
   const [error, setError] = useState('');
   const portal = useBillingPortal(setError, t);
+  const endTrial = useEndTrial(setError, () => { refetch(); onClose(); }, t);
+  // A quota hit during the free trial is lifted by starting the paid plan now;
+  // the billing portal cannot end a trial.
+  const canEndTrial = !!me?.org.trial && detail.code !== 'subscription_required'
+    && (me.org.role === 'owner' || me.org.role === 'admin');
+  const busy = portal.isPending || endTrial.isPending;
 
   return (
     <Modal title={t.billing.blockedTitle} onClose={onClose} align="center" size="sm" showHeader={false}>
@@ -199,14 +209,25 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
           >
             {t.common.close}
           </button>
-          <button
-            type="button"
-            onClick={() => { setError(''); portal.mutate(); }}
-            disabled={portal.isPending}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50"
-          >
-            {portal.isPending ? t.billing.opening : t.billing.manageBilling}
-          </button>
+          {canEndTrial ? (
+            <button
+              type="button"
+              onClick={() => { setError(''); endTrial.mutate(); }}
+              disabled={busy}
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50"
+            >
+              {endTrial.isPending ? t.common.loading : t.billing.endTrialNow}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => { setError(''); portal.mutate(); }}
+              disabled={busy}
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50"
+            >
+              {portal.isPending ? t.billing.opening : t.billing.manageBilling}
+            </button>
+          )}
         </div>
       </div>
     </Modal>

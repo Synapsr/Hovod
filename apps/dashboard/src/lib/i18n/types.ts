@@ -424,6 +424,8 @@ export interface Translations {
     selectPlan: string;
     choosePlan: string;
     selected: string;
+    trialLine: string;
+    startTrial: string;
   };
   billing: {
     subscription: string;
@@ -473,6 +475,14 @@ export interface Translations {
     notAvailable: string;
     backToDashboard: string;
     selfHostDocs: string;
+    trialEndsOn: string;
+    trialUsage: string;
+    trialLeft: string;
+    trialLeftOne: string;
+    trialLeftToday: string;
+    trialLeftTitle: string;
+    endTrialNow: string;
+    failedEndTrial: string;
   };
   password: {
     forgotTitle: string;

@@ -34,15 +34,44 @@ test('self-host is always selfhost, unlimited, 600 req/min', () => {
   assert.equal(rateLimitFor(e), 600);
 });
 
-test('cloud: active / trialing → active', () => {
-  for (const status of ['active', 'trialing']) {
-    const e = computeEntitlement(org({ subscriptionStatus: status }), NOW, true);
-    assert.equal(e.mode, 'active', status);
-    assert.equal(canMutate(e), true);
-    assert.equal(e.limits.encodingMinutes, 500);
-    assert.equal(rateLimitFor(e), 300);
-  }
+test('cloud: active → active with the plan limits, no trial', () => {
+  const e = computeEntitlement(org({ subscriptionStatus: 'active', currentPeriodEnd: day(30) }), NOW, true);
+  assert.equal(e.mode, 'active');
+  assert.equal(canMutate(e), true);
+  assert.equal(e.limits.encodingMinutes, 500);
+  assert.equal(e.trial, null);
+  assert.equal(rateLimitFor(e), 300);
   assert.equal(rateLimitFor(computeEntitlement(org({ plan: 'business', subscriptionStatus: 'active' }), NOW, true)), 600);
+});
+
+test('cloud: trialing → active with the trial limits and trial.endsAt', () => {
+  for (const plan of ['pro', 'business']) {
+    const e = computeEntitlement(org({ plan, subscriptionStatus: 'trialing', currentPeriodEnd: day(14) }), NOW, true);
+    assert.equal(e.mode, 'active', plan);
+    assert.equal(canMutate(e), true);
+    assert.equal(e.plan, plan, 'the chosen plan is kept');
+    assert.equal(e.limits.encodingMinutes, 120);
+    assert.equal(e.limits.storageGb, 10);
+    assert.equal(e.limits.apiKeys, 2);
+    assert.equal(e.limits.members, 2);
+    assert.equal(rateLimitFor(e), 300);
+    assert.equal(e.trial.endsAt.toISOString(), day(14).toISOString());
+  }
+  assert.equal(computeEntitlement(org({ plan: 'pro', subscriptionStatus: 'trialing' }), NOW, true).limits.aiMinutes, 50,
+    'a trial never gives more than the plan');
+  assert.equal(computeEntitlement(org({ plan: 'business', subscriptionStatus: 'trialing' }), NOW, true).limits.aiMinutes, 60);
+});
+
+test('cloud: the trial converts → the plan limits apply again', () => {
+  const trialing = computeEntitlement(org({ plan: 'business', subscriptionStatus: 'trialing', currentPeriodEnd: day(1) }), NOW, true);
+  const converted = computeEntitlement(org({ plan: 'business', subscriptionStatus: 'active', currentPeriodEnd: day(31) }), NOW, true);
+  assert.equal(trialing.limits.storageGb, 10);
+  assert.equal(converted.limits.storageGb, 250);
+  assert.equal(converted.trial, null);
+});
+
+test('self-host never reports a trial', () => {
+  assert.equal(computeEntitlement(org({ subscriptionStatus: 'trialing' }), NOW, false).trial, null);
 });
 
 test('cloud: past_due inside grace → grace (still mutating), after → readonly', () => {

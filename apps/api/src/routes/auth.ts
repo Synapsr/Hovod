@@ -3,13 +3,13 @@ import type { FastifyInstance } from 'fastify';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { users, organizations, orgMembers, passwordResets, ID_LENGTH, ORG_ROLE, PLAN, TOKEN_TTL, type Plan } from '@hovod/db';
+import { users, organizations, orgMembers, passwordResets, ENTITLEMENT_MODE, ID_LENGTH, ORG_ROLE, PLAN, TOKEN_TTL, type Plan } from '@hovod/db';
 import { db } from '../db.js';
-import { env, isCloud, appUrl, emailEnabled } from '../env.js';
+import { env, isCloud, appUrl, emailEnabled, trialDays } from '../env.js';
 import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
 import { invalidateTokenVersion } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
-import { startCheckout } from '../services/billing.js';
+import { startCheckout, trialEligibleInDb } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
@@ -106,6 +106,7 @@ export async function describeOrgForUser(orgId: string, role: string) {
     currentPeriodEnd: organizations.currentPeriodEnd,
     cancelAtPeriodEnd: organizations.cancelAtPeriodEnd,
     graceUntil: organizations.graceUntil,
+    ownerId: organizations.ownerId,
   }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
   if (!org) return null;
   const entitlement = await getOrgEntitlement(orgId);
@@ -121,7 +122,9 @@ export async function describeOrgForUser(orgId: string, role: string) {
       cancelAtPeriodEnd: !!org.cancelAtPeriodEnd,
       graceUntil: org.graceUntil,
       entitlement: entitlement.mode,
+      trial: entitlement.trial,
     },
+    ownerId: org.ownerId,
     entitlement,
   };
 }
@@ -192,7 +195,7 @@ export async function authRoutes(app: FastifyInstance) {
     // Cloud: customer + Checkout. The account exists already; a Stripe failure
     // leaves the org pending and the paywall lets the user retry the checkout.
     const checkoutUrl = await startCheckout(
-      { id: orgId, name: orgName, stripeCustomerId: null },
+      { id: orgId, name: orgName, stripeCustomerId: null, ownerId: userId },
       plan!,
       { email: body.email, name: body.name, userId },
     );
@@ -272,12 +275,17 @@ export async function authRoutes(app: FastifyInstance) {
     const described = await describeOrgForUser(request.orgId!, membership.role);
     if (!described) throw new AppError(404, 'Organization not found');
 
-    const usage = await getUsageSummary(request.orgId!);
+    const usage = await getUsageSummary(request.orgId!, described.entitlement);
+
+    // Whether the paywall's checkout would start with the free trial. Database
+    // check only: Checkout still asks Stripe and may refuse a trial this allowed.
+    const trialAvailable = described.entitlement.mode === ENTITLEMENT_MODE.PENDING && trialDays > 0
+      && await trialEligibleInDb(request.orgId!, [described.ownerId, request.userId]);
 
     return {
       data: {
         user: { id: user.id, email: user.email, name: user.name, emailVerified: !!user.emailVerifiedAt },
-        org: described.org,
+        org: { ...described.org, trialAvailable },
         cloud: isCloud,
         limits: described.entitlement.limits,
         usage,

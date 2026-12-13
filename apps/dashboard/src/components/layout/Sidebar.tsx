@@ -4,6 +4,8 @@ import { OrgSwitcher } from './OrgSwitcher.js';
 import { logout, scheduleExpiryLogout } from '../../lib/auth.js';
 import { useSubscription } from '../SubscriptionGate.js';
 import { useT, LOCALES } from '../../lib/i18n/index.js';
+import { formatDate } from '../../lib/billing.js';
+import { trialDaysLeft, trialLeftLabel } from '../../lib/trial.js';
 
 interface SidebarProps {
   mobileOpen: boolean;
@@ -25,6 +27,35 @@ function NavItem({ to, label, icon }: { to: string; label: string; icon: React.R
       <span className="shrink-0 w-5 h-5 flex items-center justify-center">{icon}</span>
       {label}
     </NavLink>
+  );
+}
+
+/**
+ * "Free trial · 9 days left" under the org switcher while the org is on its
+ * free trial (cloud only). Plain text with the end date spelled out for
+ * assistive technology, never conveyed by color alone.
+ */
+function TrialIndicator() {
+  const { t, locale } = useT();
+  const { me } = useSubscription();
+  const trial = me?.org.trial;
+  if (!trial) return null;
+  const daysLeft = trialDaysLeft(trial.endsAt);
+  if (daysLeft === null) return null;
+  const detail = t.billing.trialLeftTitle.replace('{date}', formatDate(trial.endsAt, locale));
+  return (
+    <p
+      data-testid="trial-indicator"
+      title={detail}
+      className="mt-1.5 mx-1 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-accent-500/20 bg-accent-500/[0.06] text-[11px] font-medium text-accent-400"
+    >
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+        <circle cx="12" cy="12" r="10" />
+        <polyline points="12 6 12 12 16 14" />
+      </svg>
+      <span>{trialLeftLabel(daysLeft, t)}</span>
+      <span className="sr-only">. {detail}</span>
+    </p>
   );
 }
 
@@ -85,6 +116,7 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
         {/* Org switcher */}
         <div className="px-3 mb-1">
           <OrgSwitcher />
+          <TrialIndicator />
         </div>
 
         {/* Navigation */}

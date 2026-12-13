@@ -424,6 +424,8 @@ export const es: Translations = {
     selectPlan: 'Elegir',
     choosePlan: 'Elegir un plan',
     selected: 'Seleccionado',
+    trialLine: 'Prueba gratuita de {days} días · tarjeta obligatoria · cancela cuando quieras',
+    startTrial: 'Empezar la prueba gratuita',
   },
   billing: {
     subscription: 'Suscripción',
@@ -473,6 +475,14 @@ export const es: Translations = {
     notAvailable: 'La facturación no está disponible en esta instalación.',
     backToDashboard: 'Volver al panel',
     selfHostDocs: 'Documentación de autoalojamiento',
+    trialEndsOn: 'La prueba gratuita termina el {date}; después empieza tu plan',
+    trialUsage: 'Las cuotas de la prueba gratuita cuentan para toda la prueba. Las de tu plan se aplican en cuanto empieza.',
+    trialLeft: 'Prueba gratuita · quedan {n} días',
+    trialLeftOne: 'Prueba gratuita · queda 1 día',
+    trialLeftToday: 'Prueba gratuita · termina hoy',
+    trialLeftTitle: 'Tu prueba gratuita termina el {date}. Hasta entonces se aplican cuotas reducidas.',
+    endTrialNow: 'Empezar mi suscripción ahora',
+    failedEndTrial: 'No se pudo iniciar la suscripción. Inténtalo de nuevo.',
   },
   password: {
     forgotTitle: 'Restablecer tu contraseña',

@@ -2,13 +2,13 @@
 
 `HOVOD_CLOUD=true` turns a Hovod deployment into a **paid-only** service: signup starts a Stripe Checkout, every organization needs an active subscription, and plan limits are enforced. This is how [hovod.dev](https://hovod.dev) runs. A self-hosted install never needs any of this — leave `HOVOD_CLOUD` unset and Hovod stays unlimited and never contacts Stripe.
 
-**Contents**: [what changes](#1-what-cloud-mode-changes) · [environment](#2-environment) · [Stripe setup](#3-stripe-setup-once-in-the-stripe-dashboard) · [plans & limits](#4-plans-and-limits) · [subscription lifecycle](#5-subscription-lifecycle) · [data model](#6-data-model-migration-0004_cloud) · [email (Resend)](#7-email-resend) · [storage & CDN](#8-storage-and-cdn-cloudflare-r2) · [DNS & hosting](#9-dns-and-hosting) · [go-live checklist](#10-go-live-checklist) · [operations](#11-operations-cheat-sheet)
+**Contents**: [what changes](#1-what-cloud-mode-changes) · [environment](#2-environment) · [Stripe setup](#3-stripe-setup-once-in-the-stripe-dashboard) · [plans & limits](#4-plans-and-limits) · [free trial](#45-free-trial) · [subscription lifecycle](#5-subscription-lifecycle) · [data model](#6-data-model-migration-0004_cloud) · [email (Resend)](#7-email-resend) · [storage & CDN](#8-storage-and-cdn-cloudflare-r2) · [DNS & hosting](#9-dns-and-hosting) · [go-live checklist](#10-go-live-checklist) · [operations](#11-operations-cheat-sheet)
 
 ## 1. What cloud mode changes
 
 | | Self-host (default) | Cloud (`HOVOD_CLOUD=true`) |
 |---|---|---|
-| Signup | open (`REGISTRATION_*` respected), org active immediately | creates the user + a **pending** org + a Stripe Checkout; the org becomes active when the subscription is |
+| Signup | open (`REGISTRATION_*` respected), org active immediately | creates the user + a **pending** org + a Stripe Checkout (with a 14-day free trial, card required, by default); the org becomes active when the subscription is active or trialing |
 | Plans / limits | none, unlimited | `pro` / `business` (see [§4](#4-plans-and-limits)) |
 | Stripe | never loaded | required (`STRIPE_*`) |
 | Email | optional (`RESEND_API_KEY`); without it invitations are link-only and password reset is CLI-only | required (`RESEND_API_KEY`, `EMAIL_FROM`) |
@@ -23,6 +23,7 @@
 | `STRIPE_SECRET_KEY` | `sk_live_…` (or `sk_test_…` on a test deployment) |
 | `STRIPE_WEBHOOK_SECRET` | signing secret of the webhook endpoint (§3.3) |
 | `STRIPE_PRICE_PRO`, `STRIPE_PRICE_BUSINESS` | recurring price ids (§3.1) |
+| `STRIPE_TRIAL_DAYS` | *optional*, default `14` — free-trial days offered at Checkout (§4.5). `0` disables the trial; a value outside 0–730 aborts the boot |
 | `STRIPE_PORTAL_CONFIGURATION_ID` | *optional* — customer-portal configuration (`bpc_…`). Required when the Stripe account also serves another product, whose default portal configuration would not list Hovod's prices (§3.2) |
 | `RESEND_API_KEY`, `EMAIL_FROM` | [Resend](https://resend.com) key + verified sender (`Hovod <no-reply@hovod.dev>`) |
 | `REDIS_URL` | already required — also used for the reconcile lock |
@@ -103,20 +104,28 @@ Local testing without the Stripe CLI: sign a payload with `stripe.webhooks.gener
 
 ### 3.4 Checkout settings
 
-Nothing to configure: Hovod creates each session with `mode: 'subscription'`, the org's customer, `client_reference_id = orgId`, `subscription_data.metadata.orgId`, address + tax id collection, `payment_method_collection: 'always'`, and an idempotency key (`checkout:<orgId>:<plan>:<day>`) so a double click reuses the same session.
+Nothing to configure: Hovod creates each session with `mode: 'subscription'`, the org's customer, `client_reference_id = orgId`, `subscription_data.metadata.orgId`, address + tax id collection, `payment_method_collection: 'always'`, and an idempotency key (`checkout:<orgId>:<plan>:<day>`, suffixed `:trial<days>` when the session carries a trial) so a double click reuses the same session.
+
+When the organization is eligible for the free trial (§4.5), the session also carries `subscription_data.trial_period_days = STRIPE_TRIAL_DAYS` and `subscription_data.trial_settings.end_behavior.missing_payment_method = cancel`. The card is still collected at Checkout (`payment_method_collection: 'always'`); nothing is charged until the trial ends.
+
+### 3.5 Free-trial reminder emails
+
+Stripe can email the customer before the trial converts into a paid subscription, and card-network rules expect it for trials that require a card. Hovod does not send this email itself. In the Stripe dashboard: Settings → Billing → **Subscriptions and emails** → *Manage free trial messaging*, turn on the reminder email sent 7 days before a trial ends, and check that the public business details and the customer-portal link it includes are filled in. Nothing changes in the webhook list: the trial's end reaches Hovod as `customer.subscription.updated` (or `.deleted` when it is canceled).
 
 ## 4. Plans and limits
 
 Defined in `packages/db/src/constants.ts` (`PLAN_LIMITS`):
 
-| | Pro | Business |
-|---|---|---|
-| Encoding | 500 min / month | 2 000 min / month |
-| AI (transcription) | 50 min / month | 500 min / month |
-| Storage | 50 GB | 250 GB |
-| API keys | 5 | 20 |
-| Members (incl. pending invitations) | 3 | 10 |
-| API rate limit | 300 req / min | 600 req / min |
+| | Pro | Business | Free trial (`PLAN_LIMITS.trial`) |
+|---|---|---|---|
+| Encoding | 500 min / month | 2 000 min / month | 120 min for the whole trial |
+| AI (transcription) | 50 min / month | 500 min / month | 60 min for the whole trial (50 on a Pro trial) |
+| Storage | 50 GB | 250 GB | 10 GB |
+| API keys | 5 | 20 | 2 |
+| Members (incl. pending invitations) | 3 | 10 | 2 |
+| API rate limit | 300 req / min | 600 req / min | 300 req / min |
+
+The trial column applies while the subscription is `trialing`, whatever plan was picked, capped by that plan's own limits (`limitsForSubscription()` in `packages/db/src/usage.ts`, shared by the API and the worker).
 
 Where they are enforced:
 
@@ -124,7 +133,17 @@ Where they are enforced:
 - **Worker, authoritative** — after probing the source it fails the job with `Monthly encoding quota reached (500 min). Resets on YYYY-MM-01.` when the duration would cross the ceiling; the AI phase is skipped (asset stays ready) with the same kind of message when the AI budget is exhausted.
 - **Counters** — `usage_monthly` (UTC `YYYY-MM`, seconds) is written by the worker; storage is `SUM(assets.storage_bytes)` per org (the worker writes source + renditions + thumbnails + AI outputs at job end). `GET /v1/auth/me` and `GET /v1/orgs/:id/usage` expose them.
 
-Months roll over automatically: a new `YYYY-MM` row starts at zero.
+Months roll over automatically: a new `YYYY-MM` row starts at zero. While an org is trialing, every month counts instead (an org only trials before its first paid period, so all of its usage is trial usage); `usage.period` says which one `/me` reports.
+
+### 4.5 Free trial
+
+A new Hovod Cloud organization starts with a **14-day free trial, card required** (`STRIPE_TRIAL_DAYS`, `0` disables it):
+
+- **Eligibility** — one trial per organization and per owner. `startCheckout()` refuses the trial (and opens a plain Checkout) when the database remembers a subscription for the organization or for any organization of its owner (or of the user starting the checkout), or when the Stripe customer already has a subscription, whatever its status. `GET /v1/auth/me` exposes `org.trialAvailable` (database check only) so the paywall only promises a trial it can give. Two checkouts opened in parallel for two new organizations of the same owner, before either completes, can both carry a trial.
+- **During the trial** — the entitlement is `active` with the trial limits above; `/me` and the org endpoints expose `trial: { endsAt }` (Stripe's period end, which is the trial end). A limit hit answers the usual `402` code with a message saying it is the trial's limit and that subscribing lifts it. The sidebar shows the days left.
+- **Start paying early** — `POST /v1/billing/end-trial` (owner or admin, also offered in the dashboard's limit dialog) sets `trial_end = now`: Stripe invoices the plan immediately and the plan's limits apply. The customer portal cannot do this.
+- **End of the trial** — Stripe charges the card and the subscription turns `active`; `syncSubscription()` mirrors it and the plan's limits replace the trial's. A trial that ends without a usable payment method is canceled (`missing_payment_method = cancel`) → `readonly`. A failed first charge takes the usual `past_due` → grace path (§5).
+- **Emails** — the welcome email says the trial has started and when the card will be charged. Configure Stripe's trial reminder (§3.5).
 
 ## 5. Subscription lifecycle
 
@@ -132,7 +151,8 @@ Stripe is the single source of truth. Every path — Checkout return, webhook, n
 
 | Stripe status | Entitlement | What the org can do |
 |---|---|---|
-| `active`, `trialing` | `active` | everything |
+| `active` | `active` | everything |
+| `trialing` | `active` | everything, within the free-trial limits (§4.5) |
 | `past_due` (first 7 days) | `grace` | everything; dashboard shows "Payment failed — update your card before …" |
 | `past_due` after the grace deadline, `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | `readonly` | `GET` only: videos keep playing, dashboard read-only, uploads / processing / settings changes answer 402 |
 | no subscription yet | `pending` | `GET` only; the dashboard shows the paywall ("Finish setting up your subscription" → `POST /v1/billing/checkout`) |
@@ -155,7 +175,7 @@ Set Stripe → Settings → Billing → **Subscriptions and emails**: Smart Retr
 
 **Cancel** → with "cancel at period end" the org stays `active` (with `cancel_at_period_end = 1`, the dashboard shows "cancels on …") until the period ends; Stripe then deletes the subscription → `canceled` → read-only + "subscription ended" email. Resubscribing from the paywall creates a new Checkout on the same customer.
 
-**Emails** sent by `syncSubscription` (best effort, once per transition): welcome (first activation, also marks the owner's email as verified), payment failed, subscription canceled.
+**Emails** sent by `syncSubscription` (best effort, once per transition): welcome (first activation, also marks the owner's email as verified; worded for the trial when the subscription starts trialing), payment failed, subscription canceled.
 
 ### Reconcile
 
@@ -180,7 +200,7 @@ Cloud mode **requires** a working mail provider: invitations, password resets an
 
 | Email | Trigger |
 |-------|---------|
-| Welcome | first activation of a subscription (also marks the owner's email verified) |
+| Welcome | first activation of a subscription (also marks the owner's email verified); announces the trial end date when the subscription starts on a free trial |
 | Invitation | `POST /v1/orgs/:orgId/members/invite` — 7-day link |
 | Password reset | `POST /v1/auth/forgot-password` — one-time, 1-hour link |
 | Payment failed | first `past_due`, with the grace deadline and a portal link |

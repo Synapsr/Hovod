@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { PLAN, PLAN_LIMITS } from '@hovod/db';
+import { PLAN, PLAN_LIMITS, TRIAL } from '@hovod/db';
 import { pool } from '../db.js';
-import { env, isCloud, emailEnabled } from '../env.js';
+import { env, isCloud, emailEnabled, trialDays } from '../env.js';
 import { planPricing } from '../services/billing.js';
 
 /** Plans advertised to the signup page (cloud only). */
@@ -38,6 +38,9 @@ export async function healthRoutes(app: FastifyInstance) {
       chaptersAvailable: !!env.LLM_PROVIDER && !!env.LLM_API_KEY,
       cloud: isCloud,
       plans: await advertisedPlans(),
+      // Free trial offered at Checkout (cloud, STRIPE_TRIAL_DAYS > 0). Its limits are
+      // capped by the chosen plan's own; minutes count over the whole trial.
+      trial: isCloud && trialDays > 0 ? { days: trialDays, limits: PLAN_LIMITS[TRIAL] } : null,
       emailEnabled,
       registrationEnabled: env.REGISTRATION_ENABLED,
     },
