@@ -25,7 +25,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Revocă cheia API',
   revokeConfirm: 'Sigur doriți să revocați „{name}”?',
   revokeWarning: 'Orice aplicație care folosește această cheie va pierde accesul imediat.',
-  failedPermissions: 'Nu s-au putut încărca permisiunile tale pentru cheile API.',
+  failedPermissions: 'Nu s-au putut încărca permisiunile dvs. pentru cheile API.',
   failedLoad: 'Cheile API nu au putut fi încărcate',
   failedCreate: 'Cheia nu a putut fi creată',
   failedRevoke: 'Cheia nu a putut fi revocată',

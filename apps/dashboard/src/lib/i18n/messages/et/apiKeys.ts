@@ -24,7 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'Tühista API-võti',
   revokeConfirm: 'Kas tühistada võti „{name}“?',
   revokeWarning: 'Seda võtit kasutavad rakendused kaotavad kohe juurdepääsu.',
-  failedPermissions: 'Teie API-võtmete õigusi ei saanud laadida.',
+  failedPermissions: 'Sinu API-võtmete õigusi ei saanud laadida.',
   failedLoad: 'API-võtmeid ei saanud laadida',
   failedCreate: 'Võtme loomine nurjus',
   failedRevoke: 'Võtme tühistamine nurjus',

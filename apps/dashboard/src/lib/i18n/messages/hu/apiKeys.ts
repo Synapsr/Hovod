@@ -24,7 +24,7 @@ const apiKeys: Messages<'apiKeys'> = {
   revokeApiKey: 'API-kulcs visszavonása',
   revokeConfirm: 'Biztosan visszavonja a(z) „{name}” kulcsot?',
   revokeWarning: 'A kulcsot használó alkalmazások azonnal elveszítik hozzáférésüket.',
-  failedPermissions: 'Nem sikerült betölteni az API-kulcsokhoz tartozó jogosultságaidat.',
+  failedPermissions: 'Nem sikerült betölteni az API-kulcsokhoz tartozó jogosultságait.',
   failedLoad: 'Nem sikerült betölteni az API-kulcsokat',
   failedCreate: 'Nem sikerült létrehozni a kulcsot',
   failedRevoke: 'Nem sikerült visszavonni a kulcsot',
