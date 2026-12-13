@@ -74,6 +74,22 @@ export function draftsAfterSave(current: Record<number, SegmentDraft>, sent: Rec
   return out;
 }
 
+/** A transcript save the API accepted: the drafts it sent, over which version, and the version it stored. */
+export interface LandedSave {
+  sent: Record<number, SegmentDraft>;
+  from: string | null;
+  saved: string | null;
+}
+
+/**
+ * True once the loaded copy includes that save (or something newer). Until
+ * then the copy on screen is the one the save replaced: the drafts it sent stay
+ * pending, so that copy is not read as a change made elsewhere.
+ */
+export function saveLanded(loadedVersion: string | null, save: LandedSave): boolean {
+  return loadedVersion === save.saved || loadedVersion !== save.from;
+}
+
 /* ─── Chapters ───────────────────────────────────────────── */
 
 /** `75`, `75.5`, `1:15` or `0:01:15` → seconds; null when it is not a time. */
@@ -153,12 +169,20 @@ export interface ChapterDraft {
   conflict: ChapterCopy | null;
   /** Bumped whenever the rows are replaced by a stored copy. */
   reloads: number;
+  /** The list a save of this editor is sending: that copy landing is no change from elsewhere. */
+  pending: Chapter[] | null;
 }
 
 export type ChapterDraftAction =
   | { type: 'edit'; update: (rows: ChapterRow[]) => ChapterRow[] }
-  /** A stored copy was loaded. `ownSave` is the list a save of this editor is sending. */
-  | { type: 'loaded'; copy: ChapterCopy; ownSave?: Chapter[] | null }
+  /** A stored copy was loaded. */
+  | { type: 'loaded'; copy: ChapterCopy }
+  /** This editor started saving that list. */
+  | { type: 'saveStarted'; chapters: Chapter[] }
+  /** The save was stored as this copy (it may land before or after the copy is loaded). */
+  | { type: 'saved'; copy: ChapterCopy }
+  /** The save was refused or did not reach the API. */
+  | { type: 'saveFailed' }
   /** Take the newer copy, dropping the edits. */
   | { type: 'loadTheirs' }
   /** Keep the rows: the next save replaces the newer copy, knowingly. */
@@ -167,10 +191,11 @@ export type ChapterDraftAction =
   | { type: 'discard' };
 
 export function initChapterDraft(copy: ChapterCopy): ChapterDraft {
-  return { rows: toChapterRows(copy.chapters), base: copy, conflict: null, reloads: 0 };
+  return { rows: toChapterRows(copy.chapters), base: copy, conflict: null, reloads: 0, pending: null };
 }
 
 const replaceWith = (state: ChapterDraft, copy: ChapterCopy): ChapterDraft => ({
+  ...state,
   rows: toChapterRows(copy.chapters),
   base: copy,
   conflict: null,
@@ -194,8 +219,8 @@ export function chapterDraftReducer(state: ChapterDraft, action: ChapterDraftAct
       return { ...state, rows };
     }
     case 'loaded': {
-      const { copy, ownSave } = action;
-      const { base, rows } = state;
+      const { copy } = action;
+      const { base, rows, pending } = state;
       const latest = state.conflict ?? base;
       if (copy.version === latest.version && sameChapterLists(copy.chapters, latest.chapters)) return state;
       // No edit in the rows: show the newer copy.
@@ -205,12 +230,23 @@ export function chapterDraftReducer(state: ChapterDraft, action: ChapterDraftAct
       if (
         sameChapters(rows, copy.chapters)
         || sameChapterLists(copy.chapters, base.chapters)
-        || (ownSave && sameChapterLists(copy.chapters, ownSave))
+        || (pending && sameChapterLists(copy.chapters, pending))
       ) {
         return { ...state, base: copy, conflict: null };
       }
       return { ...state, conflict: copy };
     }
+    case 'saveStarted':
+      return { ...state, pending: action.chapters };
+    case 'saved': {
+      // The rows now start from what was stored: edits made while it ran stay to save.
+      const { copy } = action;
+      const { conflict } = state;
+      const landed = conflict && (conflict.version === copy.version || sameChapterLists(conflict.chapters, copy.chapters));
+      return { ...state, base: copy, conflict: landed ? null : conflict, pending: null };
+    }
+    case 'saveFailed':
+      return { ...state, pending: null };
     case 'loadTheirs':
       return state.conflict ? replaceWith(state, state.conflict) : state;
     case 'keepMine':

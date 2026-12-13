@@ -12,6 +12,7 @@ import {
   newChapterStart,
   parseTimecode,
   sameChapters,
+  saveLanded,
   segmentState,
   startOf,
   type ChapterDraft,
@@ -121,7 +122,7 @@ test('a newer copy loaded over unsaved chapters is shown, and the version does n
   let tab2 = initChapterDraft(v1);
   tab2 = chapterDraftReducer(tab2, addRow('Tab2 Chapter', 45));
   // Tab 2 saves from v1, gets a conflict, and the newer copy is loaded.
-  tab2 = chapterDraftReducer(tab2, { type: 'loaded', copy: v2, ownSave: null });
+  tab2 = chapterDraftReducer(tab2, { type: 'loaded', copy: v2 });
   assert.deepEqual(tab2.conflict, v2, 'their chapters are shown to the user');
   assert.equal(tab2.base.version, 'v1', 'a save still sends v1, so it is refused instead of deleting their chapter');
   assert.deepEqual(titles(tab2), ['Sub A', 'Sub B', 'Tab2 Chapter'], 'the edits are kept');
@@ -150,11 +151,12 @@ test('chapters without edits follow the stored copy; this editor\'s own save is 
   assert.equal(clean.base.version, 'v2');
   assert.equal(clean.reloads, 1);
 
-  // A save of [A, B, X] lands while "Y" was being added.
+  // A save of [A, B, X] lands (its copy loaded while it runs) while "Y" was being added.
   let state = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
   const sent = [...v1.chapters, chapter('X', 40)];
+  state = chapterDraftReducer(state, { type: 'saveStarted', chapters: sent });
   state = chapterDraftReducer(state, addRow('Y', 50));
-  state = chapterDraftReducer(state, { type: 'loaded', copy: { chapters: sent, version: 'v2' }, ownSave: sent });
+  state = chapterDraftReducer(state, { type: 'loaded', copy: { chapters: sent, version: 'v2' } });
   assert.equal(state.conflict, null);
   assert.equal(state.base.version, 'v2');
   assert.deepEqual(titles(state), ['Sub A', 'Sub B', 'X', 'Y'], '"Y" is still to save');
@@ -181,4 +183,96 @@ test('undoing the edits while a newer copy waits shows that copy', () => {
   );
   assert.equal(discarded.base.version, 'v2', 'discard goes to the latest stored copy');
   assert.deepEqual(titles(discarded), ['Sub A', 'Sub B', 'Tab1 Chapter']);
+});
+
+/* ─── Own saves while editing continues ──────────────────── */
+
+const dirtyChapters = (state: ChapterDraft) => !sameChapters(state.rows, state.base.chapters);
+
+test('a chapter added while the save runs is no conflict when the save resolves before its copy is loaded', () => {
+  // Same order as in the browser: the request resolves, then the query cache
+  // hands the editor the stored copy on a later tick.
+  let state = chapterDraftReducer(initChapterDraft(v1), addRow('First InFlight', 25));
+  const sent = [...v1.chapters, chapter('First InFlight', 25, 35)];
+  state = chapterDraftReducer(state, { type: 'saveStarted', chapters: sent });
+  state = chapterDraftReducer(state, addRow('Second WhileSaving', 35));
+  const stored = { chapters: sent, version: 'v2' };
+  state = chapterDraftReducer(state, { type: 'saved', copy: stored });
+  state = chapterDraftReducer(state, { type: 'loaded', copy: stored });
+  assert.equal(state.conflict, null, 'no "changed elsewhere" for this editor\'s own save');
+  assert.equal(state.base.version, 'v2', 'the next save goes over the copy just stored');
+  assert.deepEqual(titles(state), ['First InFlight', 'Second WhileSaving', 'Sub A', 'Sub B']);
+  assert.ok(dirtyChapters(state), '"Second WhileSaving" is still to save');
+
+  // A row edited (not added) during the save behaves the same.
+  let edited = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
+  const sentX = [...v1.chapters, chapter('X', 40)];
+  edited = chapterDraftReducer(edited, { type: 'saveStarted', chapters: sentX });
+  edited = chapterDraftReducer(edited, {
+    type: 'edit',
+    update: (rows) => rows.map((r) => (r.title === 'Sub A' ? { ...r, title: 'Sub A renamed' } : r)),
+  });
+  edited = chapterDraftReducer(edited, { type: 'saved', copy: { chapters: sentX, version: 'v2' } });
+  edited = chapterDraftReducer(edited, { type: 'loaded', copy: { chapters: sentX, version: 'v2' } });
+  assert.equal(edited.conflict, null);
+  assert.ok(dirtyChapters(edited));
+});
+
+test('the save is no change from elsewhere whether its copy is loaded before or after it resolves', () => {
+  const sent = [...v1.chapters, chapter('X', 40)];
+  const stored = { chapters: sent, version: 'v2' };
+  for (const order of [['loaded', 'saved'], ['saved', 'loaded']] as const) {
+    let state = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
+    state = chapterDraftReducer(state, { type: 'saveStarted', chapters: sent });
+    for (const step of order) state = chapterDraftReducer(state, { type: step, copy: stored });
+    assert.equal(state.conflict, null, order.join(' then '));
+    assert.equal(state.base.version, 'v2', order.join(' then '));
+    assert.ok(!dirtyChapters(state), `${order.join(' then ')}: nothing left to save`);
+    assert.equal(state.pending, null);
+  }
+});
+
+test('another tab\'s copy loaded during or after an own save is still a conflict', () => {
+  // Their copy (v3, without "X") arrives while this editor's save of "X" runs.
+  const sent = [...v1.chapters, chapter('X', 40)];
+  const theirs = { chapters: [...v1.chapters, chapter('Theirs', 50)], version: 'v3' };
+  let state = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
+  state = chapterDraftReducer(state, { type: 'saveStarted', chapters: sent });
+  state = chapterDraftReducer(state, addRow('Y', 55));
+  state = chapterDraftReducer(state, { type: 'loaded', copy: theirs });
+  state = chapterDraftReducer(state, { type: 'saved', copy: { chapters: sent, version: 'v2' } });
+  assert.deepEqual(state.conflict, theirs, 'their chapters are shown');
+
+  // After the save, the pending list is forgotten: a later copy with the same
+  // chapters under another version, over new edits, counts as theirs again.
+  let after = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
+  after = chapterDraftReducer(after, { type: 'saveStarted', chapters: sent });
+  after = chapterDraftReducer(after, { type: 'saveFailed' });
+  assert.equal(after.pending, null);
+  after = chapterDraftReducer(after, addRow('Y', 55));
+  after = chapterDraftReducer(after, { type: 'loaded', copy: { chapters: theirs.chapters, version: 'v3' } });
+  assert.ok(after.conflict);
+});
+
+test('transcript text typed while a save runs is never shown as changed elsewhere', () => {
+  // Segment 1 is saved as "a1" over v1, then typed on while the request runs.
+  const sent = { 1: { text: 'a1', base: 'a0' } };
+  let drafts: Record<number, { text: string; base: string }> = { 1: { text: 'a1 more', base: 'a0' } };
+  const landing = { sent, from: 'v1', saved: 'v2' };
+
+  // The request resolved, but the copy on screen is still v1 ("a0").
+  assert.equal(saveLanded('v1', landing), false, 'the drafts it sent stay pending');
+  assert.equal(segmentState('a0', drafts[1], sent[1].text), 'edited');
+  // Moving the drafts on before the copy lands would read "a0" as theirs.
+  assert.equal(segmentState('a0', draftsAfterSave(drafts, sent)[1]), 'conflict');
+
+  // v2 ("a1") is loaded: the save has landed.
+  assert.equal(segmentState('a1', drafts[1], sent[1].text), 'edited');
+  assert.equal(saveLanded('v2', landing), true);
+  drafts = draftsAfterSave(drafts, sent);
+  assert.equal(segmentState('a1', drafts[1]), 'edited', '"more" is still to save');
+
+  // A copy saved elsewhere after this one also ends the wait; saving unchanged text keeps the version.
+  assert.equal(saveLanded('v3', landing), true);
+  assert.equal(saveLanded('v1', { sent, from: 'v1', saved: 'v1' }), true);
 });

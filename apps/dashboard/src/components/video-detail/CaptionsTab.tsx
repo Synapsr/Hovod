@@ -68,13 +68,12 @@ export function CaptionsTab({ asset, playback, videoRef, onSeek, onSubtitlesChan
 
   // Each editor says which stored copy its edits were made over.
   const saveTranscript = async (next: Transcript, version: string | null) => {
-    await saveTranscriptMutation.mutateAsync({ transcript: next, version });
+    const saved = await saveTranscriptMutation.mutateAsync({ transcript: next, version });
     onSubtitlesChanged();
+    return saved;
   };
 
-  const saveChapters = async (next: Chapter[], version: string | null) => {
-    await saveChaptersMutation.mutateAsync({ chapters: next, version });
-  };
+  const saveChapters = (next: Chapter[], version: string | null) => saveChaptersMutation.mutateAsync({ chapters: next, version });
 
   /**
    * The subtitles file, fetched fresh and saved through a blob link: the page

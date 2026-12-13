@@ -5,7 +5,7 @@ import { useT } from '../../lib/i18n/index.js';
 import { Button, IconButton, IconCircleAlert, IconPlus, IconTrash, cn } from '../ui/index.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 import { IconPlay } from './icons.js';
-import { chapterDraftReducer, initChapterDraft, newChapterRow, newChapterStart, sameChapters, startOf, type ChapterRow } from './text-tracks.js';
+import { chapterDraftReducer, initChapterDraft, newChapterRow, newChapterStart, sameChapters, startOf, type ChapterCopy, type ChapterRow } from './text-tracks.js';
 import { useReportDirty } from './unsaved.js';
 
 interface ChapterEditorProps {
@@ -13,8 +13,8 @@ interface ChapterEditorProps {
   /** Version of the stored copy `chapters` comes from. */
   version: string | null;
   durationSec: number | null;
-  /** Saves over the given version; rejects with the reason when it failed (the rows are kept). */
-  onSave: (chapters: Chapter[], version: string | null) => Promise<void>;
+  /** Saves over the given version and resolves with the copy stored; rejects with the reason when it failed (the rows are kept). */
+  onSave: (chapters: Chapter[], version: string | null) => Promise<ChapterCopy>;
   /** Message to show for a failed save. */
   describeError: (err: unknown) => string | null;
   onSeek: (time: number) => void;
@@ -40,11 +40,9 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
   const [shown, setShown] = useState<ReadonlySet<number>>(() => new Set());
   const [showAll, setShowAll] = useState(false);
   const saving = useRef(false);
-  /** The list a save of this editor is sending: when it lands, it is no change from elsewhere. */
-  const ownSave = useRef<Chapter[] | null>(null);
 
   useEffect(() => {
-    dispatch({ type: 'loaded', copy: { chapters, version }, ownSave: ownSave.current });
+    dispatch({ type: 'loaded', copy: { chapters, version } });
   }, [chapters, version]);
 
   // Rows replaced by a stored copy start without problems shown.
@@ -108,17 +106,19 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
     }));
     setState('saving');
     setError(null);
-    ownSave.current = next;
+    // The save's own copy may be loaded before or after it resolves: the
+    // reducer knows it either way. Rows edited meanwhile stay to save.
+    dispatch({ type: 'saveStarted', chapters: next });
     try {
-      // Rows edited while this runs stay as they are (see the reducer).
-      await onSave(next, base.version);
+      const saved = await onSave(next, base.version);
+      dispatch({ type: 'saved', copy: saved });
       setState('saved');
     } catch (err) {
+      dispatch({ type: 'saveFailed' });
       setState('error');
       setError(describeError(err));
     } finally {
       saving.current = false;
-      ownSave.current = null;
     }
   };
 

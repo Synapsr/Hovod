@@ -5,15 +5,15 @@ import { useT } from '../../lib/i18n/index.js';
 import { Button, IconCircleAlert, SearchInput, cn } from '../ui/index.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 import { plural } from './media.js';
-import { cleanCueInput, cleanCueText, draftsAfterSave, segmentState, type SegmentDraft, type SegmentState } from './text-tracks.js';
+import { cleanCueInput, cleanCueText, draftsAfterSave, saveLanded, segmentState, type LandedSave, type SegmentDraft, type SegmentState } from './text-tracks.js';
 import { useReportDirty } from './unsaved.js';
 
 interface TranscriptEditorProps {
   transcript: Transcript;
   /** Version of the stored copy `transcript` comes from. */
   version: string | null;
-  /** Saves over the given version; rejects with the reason when it failed (the drafts are kept). */
-  onSave: (next: Transcript, version: string | null) => Promise<void>;
+  /** Saves over the given version and resolves with the version stored; rejects with the reason when it failed (the drafts are kept). */
+  onSave: (next: Transcript, version: string | null) => Promise<{ version: string | null }>;
   /** Message to show for a failed save. */
   describeError: (err: unknown) => string | null;
   onSeek: (time: number) => void;
@@ -38,7 +38,19 @@ export function TranscriptEditor({ transcript, version, onSave, describeError, o
   const [state, setState] = useState<SaveState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
+  /** A save the API accepted, until its copy is the one loaded here. */
+  const [landing, setLanding] = useState<LandedSave | null>(null);
   const saving = useRef(false);
+
+  // The save's copy is loaded: drafts it sent are done, and text typed while
+  // it ran now starts from what it stored.
+  useEffect(() => {
+    if (!landing || !saveLanded(version, landing)) return;
+    setDrafts((current) => draftsAfterSave(current, landing.sent));
+    setSending(null);
+    setLanding(null);
+    saving.current = false;
+  }, [landing, version]);
 
   /* The segment under the playhead, so it is easy to find while listening. */
   useEffect(() => {
@@ -120,17 +132,18 @@ export function TranscriptEditor({ transcript, version, onSave, describeError, o
       delete next.words;
       return next;
     });
+    const from = version;
     try {
-      await onSave({ ...transcript, segments: nextSegments, text: nextSegments.map((s) => s.text.trim()).filter(Boolean).join(' ') }, version);
-      // Keep what was typed while the save was running.
-      setDrafts((current) => draftsAfterSave(current, sent));
+      const saved = await onSave({ ...transcript, segments: nextSegments, text: nextSegments.map((s) => s.text.trim()).filter(Boolean).join(' ') }, from);
+      // The copy on screen may still be the one this save replaced (it is
+      // loaded a moment later): the sent drafts stay pending until it is.
+      setLanding({ sent, from, saved: saved.version });
       setState('saved');
     } catch (err) {
       setState('error');
       setError(describeError(err));
-    } finally {
-      saving.current = false;
       setSending(null);
+      saving.current = false;
     }
   };
 
