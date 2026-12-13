@@ -73,7 +73,7 @@ The JWT payload is `{ sub, org, mid, tv }` (user id, current organization id, th
 
 Changing the password (`POST /v1/auth/change-password`), resetting it, or calling `POST /v1/auth/logout-all` increments `token_version` and invalidates every token issued earlier; the first two return a fresh token so the current device stays signed in.
 
-Every request made with a token also checks that the membership it was issued for still exists. A removed member's sessions for that organization answer `401` from their next request (within 5 seconds on the other replicas of a multi-replica deployment); their other organizations are unaffected, and joining the organization again does not revive them. A token issued before tokens carried `mid` is accepted only if it was issued after the user joined that organization.
+Every request made with a token also checks that the membership it was issued for still exists. A removed member's sessions for that organization answer `401` from their next request (within 5 seconds on the other replicas of a multi-replica deployment); their other organizations are unaffected, and joining the organization again does not revive them. A request whose body was still arriving when the member was removed is refused as well: every request that can write is checked again once its body is in (an upload, once the file is complete). A token issued before tokens carried `mid` is accepted only if it was issued at least one minute after the user joined that organization; otherwise its user signs in again.
 
 ### API key scopes
 

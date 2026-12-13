@@ -1,5 +1,5 @@
-import type { FastifyInstance } from 'fastify';
-import { eq, and, gt, isNull, sql } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { eq, and, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import {
@@ -68,6 +68,39 @@ async function assertRole(userId: string | undefined, orgId: string, allowedRole
     throw new AppError(403, 'Insufficient permissions');
   }
   return member.role;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Lock the caller's membership of `orgId` until `tx` ends, and return it when
+ * it still grants one of `allowedRoles`. The row is locked by primary key, the
+ * order a removal takes its locks in (see `endMembership`), so the two queue up
+ * instead of deadlocking: a removal running at the same time either waits and
+ * then undoes what `tx` wrote, or has already ended the membership. In the org
+ * the session was issued for, it must also be that very membership, not a
+ * later one (the caller was removed and invited back while the request was in
+ * flight).
+ */
+async function lockOwnMembership(tx: Tx, request: FastifyRequest, orgId: string, allowedRoles: string[]) {
+  if (!request.userId) throw new AppError(401, 'Authentication required');
+  const [current] = await tx.select({ id: orgMembers.id })
+    .from(orgMembers)
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, request.userId)))
+    .limit(1);
+  const [member] = current
+    ? await tx.select({ id: orgMembers.id, orgId: orgMembers.orgId, role: orgMembers.role })
+      .from(orgMembers)
+      .where(eq(orgMembers.id, current.id))
+      .limit(1)
+      .for('update')
+    : [];
+  if (!member) throw new NotFoundError('Organization not found');
+  if (member.orgId === request.orgId && member.id !== request.memberId) {
+    throw new AppError(401, 'You are no longer a member of this organization — please sign in again');
+  }
+  if (!allowedRoles.includes(member.role)) throw new AppError(403, 'Insufficient permissions');
+  return member;
 }
 
 /**
@@ -318,15 +351,7 @@ export async function orgRoutes(app: FastifyInstance) {
       // removal running at the same time either waits and revokes this key
       // with the others, or has already ended the membership and the key is
       // never stored.
-      const [creator] = await tx.select({ orgId: orgMembers.orgId, role: orgMembers.role })
-        .from(orgMembers)
-        .where(and(eq(orgMembers.orgId, request.params.orgId), eq(orgMembers.userId, request.userId!)))
-        .limit(1)
-        .for('update');
-      if (!creator) throw new NotFoundError('Organization not found');
-      if (creator.role !== ORG_ROLE.OWNER && creator.role !== ORG_ROLE.ADMIN) {
-        throw new AppError(403, 'Insufficient permissions');
-      }
+      const creator = await lockOwnMembership(tx, request, request.params.orgId, ADMINS);
       await tx.insert(apiKeys).values({
         id,
         orgId: creator.orgId,
@@ -437,20 +462,36 @@ export async function orgRoutes(app: FastifyInstance) {
     }
 
     // A fresh invitation replaces any open one for the same address.
-    await db.delete(orgInvitations)
+    const open = await db.select({ id: orgInvitations.id })
+      .from(orgInvitations)
       .where(and(eq(orgInvitations.orgId, orgId), eq(orgInvitations.email, body.email), isNull(orgInvitations.acceptedAt)));
 
     const raw = newRawToken();
     const id = nanoid(ID_LENGTH.INVITATION);
     const expiresAt = new Date(Date.now() + TOKEN_TTL.INVITATION_DAYS * 86_400_000);
-    await db.insert(orgInvitations).values({
-      id,
-      orgId,
-      email: body.email,
-      role: body.role,
-      tokenHash: hashToken(raw),
-      invitedBy: request.userId ?? null,
-      expiresAt,
+    await db.transaction(async (tx) => {
+      // As for API keys: the inviter's membership is locked and re-checked
+      // with the insert, so an invitation is never issued on behalf of a
+      // membership that has ended.
+      const membership = await lockOwnMembership(tx, request, orgId, ADMINS);
+      if (body.role === ORG_ROLE.ADMIN && membership.role !== ORG_ROLE.OWNER) {
+        throw new AppError(403, 'Only org owners can assign admin roles');
+      }
+      // Deleted by primary key: a range delete here would hold gap locks that
+      // two admins inviting at the same time could deadlock on.
+      if (open.length > 0) {
+        await tx.delete(orgInvitations)
+          .where(and(inArray(orgInvitations.id, open.map((row) => row.id)), isNull(orgInvitations.acceptedAt)));
+      }
+      await tx.insert(orgInvitations).values({
+        id,
+        orgId: membership.orgId,
+        email: body.email,
+        role: body.role,
+        tokenHash: hashToken(raw),
+        invitedBy: request.userId ?? null,
+        expiresAt,
+      });
     });
 
     const inviteUrl = `${appUrl}/invite/${raw}`;

@@ -2,8 +2,9 @@
 /**
  * Organization access: what a member keeps after leaving an org (and after
  * joining it again), which org a mutation is checked against, who may grant
- * the admin role, how stored API-key scopes are read, and how the session
- * cache behaves around concurrent removals.
+ * the admin role, how stored API-key scopes are read, how the session cache
+ * behaves around concurrent removals, and what happens to a request still in
+ * flight (its body not yet received) when its sender is removed.
  *
  *   npx tsx apps/api/scripts/test-org-access.mts      # scope decoding only
  *   HOVOD_TEST_DATABASE_URL=mysql://root:root@127.0.0.1:33307/mysql \
@@ -17,6 +18,10 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import mysql from 'mysql2/promise';
 import { decodeScopes, scopesAllowWrite } from '../src/services/cloud.js';
@@ -71,9 +76,11 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     await c.end();
   }
 
+  const uploadDir = mkdtempSync(path.join(tmpdir(), 'hovod-org-access-'));
   // The API module tree validates env at import time.
   Object.assign(process.env, {
     DATABASE_URL: dbUrl.toString(),
+    UPLOAD_DIR: uploadDir,
     REDIS_URL: 'redis://127.0.0.1:1', // never used: no request below reaches a queue
     S3_ENDPOINT: 'http://127.0.0.1:9000', S3_REGION: 'us-east-1', S3_BUCKET: 'hovod-vod',
     S3_ACCESS_KEY_ID: 'x', S3_SECRET_ACCESS_KEY: 'y', S3_PUBLIC_BASE_URL: 'http://127.0.0.1:9000/hovod-vod',
@@ -106,6 +113,13 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
   registerErrorHandler(app);
   registerAuth(app);
   registerEntitlementGuard(app);
+  /** Requests carrying `x-test-held: <id>` report here once authenticated, before their body is read. */
+  const heldBodies = new Map<string, () => void>();
+  app.addHook('preParsing', async (request, _reply, payload) => {
+    const id = request.headers['x-test-held'];
+    if (typeof id === 'string') heldBodies.get(id)?.();
+    return payload;
+  });
   for (const routes of [assetRoutes, playbackRoutes, orgRoutes, authRoutes, invitationRoutes]) await app.register(routes);
   await app.ready();
 
@@ -124,6 +138,7 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     await app.close();
     await Promise.allSettled([transcodeQueue.close(), analyticsQueue.close()]);
     await pool.end();
+    rmSync(uploadDir, { recursive: true, force: true });
   });
 
   /* ─── Fixtures ─── */
@@ -135,17 +150,21 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
   };
 
   const INVITEE_PASSWORD = 'invitee password';
+  // These accept invitations with their password.
+  const withPassword = new Set(['u_inv', 'u_hk', 'u_hi', 'u_tk', 'u_ti', 'u_leg']);
   for (const id of [
     'u_owner', 'u_member', 'u_multi', 'u_out', 'u_temp', 'u_plain', 'u_replica',
     'u_inv', 'u_rejoin', 'u_race', 'u_case', 'u_tgt',
+    'u_hk', 'u_hi', 'u_hw', 'u_hkey', 'u_hu', 'u_tk', 'u_ti', 'u_leg',
   ]) {
     await q('INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)',
-      [id, `${id}@example.test`, id === 'u_inv' ? hashPassword(INVITEE_PASSWORD) : 'x', id]);
+      [id, `${id}@example.test`, withPassword.has(id) ? hashPassword(INVITEE_PASSWORD) : 'x', id]);
   }
-  // A, B, J and X are paid up; RO's subscription was canceled (read-only).
+  // Every org but RO is paid up; RO's subscription was canceled (read-only).
   for (const [id, owner, status] of [
     ['org_a', 'u_owner', 'active'], ['org_b', 'u_member', 'active'],
     ['org_ro', 'u_multi', 'canceled'], ['org_x', 'u_out', 'active'], ['org_j', 'u_owner', 'active'],
+    ['org_h', 'u_owner', 'active'], ['org_t', 'u_owner', 'active'], ['org_d', 'u_owner', 'active'],
   ] as const) {
     await q("INSERT INTO organizations (id, name, slug, owner_id, plan, subscription_status) VALUES (?, ?, ?, ?, 'business', ?)",
       [id, id, id, owner, status]);
@@ -159,26 +178,33 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     ['org_x', 'u_inv', 'member'], ['org_x', 'u_rejoin', 'member'],
     ['org_j', 'u_owner', 'owner'], ['org_j', 'u_inv', 'member'], ['org_j', 'u_rejoin', 'admin'],
     ['org_j', 'u_race', 'member'], ['org_j', 'u_case', 'member'],
+    ['org_h', 'u_owner', 'owner'], ['org_h', 'u_hk', 'admin'], ['org_h', 'u_hi', 'admin'],
+    ['org_h', 'u_hw', 'member'], ['org_h', 'u_hkey', 'admin'], ['org_h', 'u_hu', 'member'],
+    ['org_t', 'u_owner', 'owner'], ['org_t', 'u_tk', 'admin'], ['org_t', 'u_ti', 'admin'], ['org_t', 'u_leg', 'member'],
+    ['org_d', 'u_owner', 'owner'],
   ] as const) {
     const id = `m_${org}_${user}`;
     memberIds.set(`${org}/${user}`, id);
     await q('INSERT INTO org_members (id, org_id, user_id, role) VALUES (?, ?, ?, ?)', [id, org, user, role]);
   }
   // Joined an hour ago: older-format tokens issued since then belong to this membership.
-  await q("UPDATE org_members SET created_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE id = 'm_org_j_u_rejoin'");
+  await q("UPDATE org_members SET created_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE id IN ('m_org_j_u_rejoin', 'm_org_t_u_leg')");
   const PLAYBACK_ID = 'pbOrgAccessAsset';
   await q("INSERT INTO assets (id, org_id, title, status, playback_id) VALUES ('asset_a', 'org_a', 'Asset A', 'ready', ?)", [PLAYBACK_ID]);
+  await q("INSERT INTO assets (id, org_id, title, status, playback_id) VALUES ('asset_h', 'org_h', 'Asset H', 'ready', 'pbOrgAccessHeldH')");
+  await q("INSERT INTO assets (id, org_id, title, status, playback_id) VALUES ('asset_hu', 'org_h', 'Upload H', 'created', 'pbOrgAccessHeldU')");
 
   /** A token as the API issues it: bound to the user's membership of the org. */
   const jwt = (userId: string, orgId: string, tv = 0) =>
     signJwt({ sub: userId, org: orgId, mid: memberIds.get(`${orgId}/${userId}`) ?? 'none', tv }, JWT_SECRET);
-  /** A token in the format issued before tokens named their membership (no `mid`). */
-  const legacyJwt = (userId: string, orgId: string, issuedSecondsAgo: number) => {
-    const now = Math.floor(Date.now() / 1000);
+  /** A token in the format issued before tokens named their membership (no `mid`), issued at `iat` (seconds). */
+  const legacyJwtAt = (userId: string, orgId: string, iat: number) => {
     const enc = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-    const data = `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc({ sub: userId, org: orgId, tv: 0, iat: now - issuedSecondsAgo, exp: now + 3600 })}`;
+    const data = `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc({ sub: userId, org: orgId, tv: 0, iat, exp: iat + 3600 })}`;
     return `${data}.${createHmac('sha256', JWT_SECRET).update(data).digest('base64url')}`;
   };
+  const legacyJwt = (userId: string, orgId: string, issuedSecondsAgo: number) =>
+    legacyJwtAt(userId, orgId, Math.floor(Date.now() / 1000) - issuedSecondsAgo);
   const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as Record<string, unknown>;
 
   /**
@@ -221,8 +247,8 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     };
   }
 
-  async function invite(orgId: string, email: string): Promise<string> {
-    const r = await call('POST', `/v1/orgs/${orgId}/members/invite`, { token: ownerOf(orgId) }, { email, role: 'member' });
+  async function invite(orgId: string, email: string, role = 'member'): Promise<string> {
+    const r = await call('POST', `/v1/orgs/${orgId}/members/invite`, { token: ownerOf(orgId) }, { email, role });
     assert.equal(r.status, 201, `invite ${email} to ${orgId}`);
     return (r.json.data.inviteUrl as string).split('/invite/')[1]!;
   }
@@ -254,6 +280,42 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     try { json = res.json(); } catch { /* empty body */ }
     return { status: res.statusCode, json };
   }
+  let heldCount = 0;
+  /**
+   * Start a request whose body is held back, as a client may do for as long as
+   * it likes: `authenticated` resolves once the request has passed
+   * authentication and waits for its body; `finish()` sends the body and
+   * resolves with the response.
+   */
+  function heldRequest(
+    method: string, url: string, auth: { token?: string; key?: string }, body: object | string, contentType = 'application/json',
+  ) {
+    const id = String(++heldCount);
+    const text = typeof body === 'string' ? body : JSON.stringify(body);
+    const payload = new PassThrough();
+    const reached = new Promise<void>((resolve) => { heldBodies.set(id, resolve); });
+    const headers: Record<string, string> = {
+      'content-type': contentType, 'content-length': String(Buffer.byteLength(text)), 'x-test-held': id,
+    };
+    if (auth.token) headers.authorization = `Bearer ${auth.token}`;
+    if (auth.key) headers['x-api-key'] = auth.key;
+    const response = app.inject({ method: method as 'POST', url, headers, payload }).then((res) => {
+      let json: any = null;
+      try { json = res.json(); } catch { /* empty body */ }
+      return { status: res.statusCode, json };
+    });
+    return {
+      authenticated: Promise.race([
+        reached,
+        response.then((r) => { throw new Error(`${method} ${url} answered ${r.status} before its body was sent`); }),
+      ]),
+      finish() {
+        payload.end(text);
+        return response;
+      },
+    };
+  }
+
   const canEdit = async (token: string) => {
     const r = await call('GET', `/v1/playback/${PLAYBACK_ID}`, { token });
     assert.equal(r.status, 200);
@@ -562,6 +624,118 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     assert.equal((await call('POST', '/v1/orgs/org_j/api-keys', { token: newSession }, { name: 'as member' })).status, 403);
     assert.equal((await call('GET', '/v1/assets', { token: elsewhere })).status, 200);
     assert.equal((await call('GET', '/v1/assets', { key: ownerKey })).status, 200);
+  });
+
+  await t.test('a request whose body arrives after a removal is refused, even once the member is back as an admin', async () => {
+    // Two admins' requests pass authentication, then wait for their body while
+    // each admin is removed and invited back as an admin.
+    const keyRequest = heldRequest('POST', '/v1/orgs/org_h/api-keys', { token: jwt('u_hk', 'org_h') }, { name: 'held' });
+    const inviteRequest = heldRequest('POST', '/v1/orgs/org_h/members/invite', { token: jwt('u_hi', 'org_h') },
+      { email: 'outsider-held@example.test', role: 'member' });
+    await Promise.all([keyRequest.authenticated, inviteRequest.authenticated]);
+    for (const user of ['u_hk', 'u_hi']) {
+      await removeMember('org_h', memberIds.get(`org_h/${user}`)!);
+      const r = await accept(await invite('org_h', `${user}@example.test`, 'admin'), {}, { password: INVITEE_PASSWORD });
+      assert.equal(r.status, 200, `${user} joins again`);
+    }
+    assert.equal((await keyRequest.finish()).status, 401, 'API key request');
+    assert.equal((await inviteRequest.finish()).status, 401, 'invitation');
+    const keys = await one("SELECT COUNT(*) AS n FROM api_keys WHERE org_id = 'org_h' AND created_by = 'u_hk'");
+    assert.equal(Number(keys?.n), 0, 'no key stored');
+    const invitations = await one("SELECT COUNT(*) AS n FROM org_invitations WHERE email = 'outsider-held@example.test'");
+    assert.equal(Number(invitations?.n), 0, 'no invitation stored');
+
+    // Writes held across a plain removal: a session's, and an API key's whose creator is removed.
+    const { raw: key, hash, prefix } = generateApiKey(apiKeySecret);
+    await q("INSERT INTO api_keys (id, org_id, name, key_hash, key_prefix, created_by) VALUES ('k_held', 'org_h', 'held', ?, ?, 'u_hkey')", [hash, prefix]);
+    const sessionWrite = heldRequest('PATCH', '/v1/assets/asset_h', { token: jwt('u_hw', 'org_h') }, { title: 'by a removed member' });
+    const keyWrite = heldRequest('PATCH', '/v1/assets/asset_h', { key }, { title: 'by a revoked key' });
+    await Promise.all([sessionWrite.authenticated, keyWrite.authenticated]);
+    await removeMember('org_h', memberIds.get('org_h/u_hw')!);
+    await removeMember('org_h', memberIds.get('org_h/u_hkey')!);
+    assert.equal((await sessionWrite.finish()).status, 401, "removed member's session");
+    assert.equal((await keyWrite.finish()).status, 401, "removed member's API key");
+    assert.equal((await one("SELECT title FROM assets WHERE id = 'asset_h'"))?.title, 'Asset H');
+
+    // A body that arrives while access still holds goes through.
+    const ownerWrite = heldRequest('PATCH', '/v1/assets/asset_h', { token: ownerOf('org_h') }, { title: 'by the owner' });
+    await ownerWrite.authenticated;
+    assert.equal((await ownerWrite.finish()).status, 200);
+  });
+
+  await t.test('an upload that completes after its sender was removed is discarded', async () => {
+    const upload = heldRequest('PUT', '/v1/assets/asset_hu/upload', { token: jwt('u_hu', 'org_h') }, 'not really a video', 'video/mp4');
+    await upload.authenticated;
+    await removeMember('org_h', memberIds.get('org_h/u_hu')!);
+    assert.equal((await upload.finish()).status, 401);
+    assert.equal((await one("SELECT status FROM assets WHERE id = 'asset_hu'"))?.status, 'created');
+    assert.equal(existsSync(path.join(uploadDir, 'asset_hu')), false, 'the uploaded file is removed');
+  });
+
+  await t.test('key and invitation writes check, as they write, the membership the session was issued for', async () => {
+    // Past every earlier check, each request is overtaken by a removal and a
+    // re-join as an admin before it writes.
+    for (const [user, url, body] of [
+      ['u_tk', '/v1/orgs/org_t/api-keys', { name: 'raced' }],
+      ['u_ti', '/v1/orgs/org_t/members/invite', { email: 'outsider-raced@example.test', role: 'member' }],
+    ] as const) {
+      const gate = holdQuery((sqlText, params) => sqlText.startsWith('select `role` from `org_members`') && params.includes(user));
+      const pending = call('POST', url, { token: jwt(user, 'org_t') }, body);
+      assert.equal(await gate.heldDuring(pending), true, `${user}: the role check was held`);
+      try {
+        await removeMember('org_t', memberIds.get(`org_t/${user}`)!);
+        const r = await accept(await invite('org_t', `${user}@example.test`, 'admin'), {}, { password: INVITEE_PASSWORD });
+        assert.equal(r.status, 200, `${user} joins again`);
+      } finally {
+        gate.release();
+      }
+      assert.equal((await pending).status, 401, url);
+    }
+    const keys = await one("SELECT COUNT(*) AS n FROM api_keys WHERE org_id = 'org_t' AND created_by = 'u_tk'");
+    assert.equal(Number(keys?.n), 0, 'no key stored');
+    const invitations = await one("SELECT COUNT(*) AS n FROM org_invitations WHERE email = 'outsider-raced@example.test'");
+    assert.equal(Number(invitations?.n), 0, 'no invitation stored');
+  });
+
+  await t.test('an older-format token never passes for a membership that began around when it was issued', async () => {
+    // Issued by a replica whose clock runs 3 seconds ahead.
+    const ahead = legacyJwtAt('u_leg', 'org_t', Math.floor(Date.now() / 1000) + 3);
+    assert.equal((await call('GET', '/v1/assets', { token: ahead })).status, 200, 'valid for the membership it was issued under');
+    await removeMember('org_t', memberIds.get('org_t/u_leg')!);
+    const r = await accept(await invite('org_t', 'u_leg@example.test'), {}, { password: INVITEE_PASSWORD });
+    assert.equal(r.status, 200);
+    const joined = Number((await one("SELECT UNIX_TIMESTAMP(created_at) AS s FROM org_members WHERE org_id = 'org_t' AND user_id = 'u_leg'"))?.s);
+    // Issued (before the removal) in the very second the new membership began.
+    const sameSecond = legacyJwtAt('u_leg', 'org_t', joined);
+    for (const [label, token] of [['issuer clock ahead', ahead], ['same second as the re-join', sameSecond]]) {
+      assert.equal((await call('GET', '/v1/assets', { token })).status, 401, label);
+    }
+    assert.equal((await call('GET', '/v1/assets', { token: r.json.data.token })).status, 200, 'the new session works');
+  });
+
+  await t.test('removing a member while they create API keys never ends in a server error', async () => {
+    const ROUNDS = 150;
+    const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const keyStatuses: Record<number, number> = {};
+    const removalStatuses: Record<number, number> = {};
+    let keysLeft = 0;
+    for (let i = 0; i < ROUNDS; i++) {
+      const user = `u_dk${i}`;
+      const member = `m_org_d_${user}`;
+      await q('INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)', [user, `${user}@example.test`, 'x', user]);
+      await q("INSERT INTO org_members (id, org_id, user_id, role) VALUES (?, 'org_d', ?, 'admin')", [member, user]);
+      const token = signJwt({ sub: user, org: 'org_d', mid: member, tv: 0 }, JWT_SECRET);
+      const keys = [0, 1, 2, 3].map((j) => after(j).then(() => call('POST', '/v1/orgs/org_d/api-keys', { token }, { name: `k${j}` })));
+      const removal = after(i % 5).then(() => call('DELETE', `/v1/orgs/org_d/members/${member}`, { token: ownerOf('org_d') }));
+      const [removed, ...created] = await Promise.all([removal, ...keys]);
+      removalStatuses[removed.status] = (removalStatuses[removed.status] ?? 0) + 1;
+      for (const r of created) keyStatuses[r.status] = (keyStatuses[r.status] ?? 0) + 1;
+      keysLeft += Number((await one("SELECT COUNT(*) AS n FROM api_keys WHERE org_id = 'org_d' AND created_by = ?", [user]))?.n);
+    }
+    const summary = JSON.stringify({ keyStatuses, removalStatuses, keysLeft });
+    assert.equal(keyStatuses[500] ?? 0, 0, `no key request fails: ${summary}`);
+    assert.equal(removalStatuses[200], ROUNDS, `every removal succeeds: ${summary}`);
+    assert.equal(keysLeft, 0, `no key outlives its creator's membership: ${summary}`);
   });
 
   await t.test('canEdit follows token_version', async () => {

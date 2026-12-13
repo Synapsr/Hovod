@@ -252,19 +252,64 @@ export function registerAuth(app: FastifyInstance, limiters: AuthLimiters = {}) 
 
     if (await tooManyRequests(reply, limiters.perOrg, request)) return;
   });
+
+  // The hook above runs as soon as the headers arrive, and a client can take
+  // as long as it likes to send the body. Every request that can write is
+  // checked again once its body is in, before its handler runs, so a removal
+  // or sign-out made in the meantime is honoured.
+  app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
+    if (READ_ONLY_METHODS.has(request.method) || isPublicRoute(request.url)) return;
+    if (!request.userId && !request.apiKeyId) return;
+    try {
+      await reverifyCredential(request);
+    } catch (err) {
+      const status = err instanceof AuthError ? err.statusCode : 401;
+      return reply.code(status).send({ error: (err as Error).message || 'Invalid credentials' });
+    }
+  });
+}
+
+/**
+ * Check the credential of an authenticated request again, as things stand now:
+ * the session must still be valid for the same membership, the API key must
+ * still be usable. Throws an error with a 401 (or 403) `statusCode` otherwise.
+ * Runs for every request that can write once its body has arrived; routes that
+ * read a streamed body themselves call it again after reading it.
+ */
+export async function reverifyCredential(request: FastifyRequest): Promise<void> {
+  const token = extractCredential(request);
+  if (!token) throw new AuthError('Unauthorized — provide an API key or Bearer token');
+  if (request.apiKeyId !== undefined) {
+    const key = await checkApiKey(token, request.method);
+    if (key.keyId !== request.apiKeyId || key.orgId !== request.orgId) throw new AuthError('API key has been revoked');
+    return;
+  }
+  const session = await verifySession(token);
+  if (session.userId !== request.userId || session.orgId !== request.orgId || session.memberId !== request.memberId) {
+    throw new AuthError('You are no longer a member of this organization — please sign in again');
+  }
 }
 
 /* ─── Auth resolvers ─────────────────────────────────────── */
 
 /**
+ * How long after a membership began a token without `mid` must have been
+ * issued to count as issued for it. `created_at` only keeps whole seconds and
+ * the issuing replica's clock may run ahead, so a token issued just before a
+ * removal could otherwise pass for one of the next membership.
+ */
+const LEGACY_TOKEN_MIN_LEAD_MS = 60_000;
+
+/**
  * Whether a token was issued for this membership rather than for an earlier
  * one that has since ended (the user was removed, then joined again). Tokens
  * name their membership; tokens minted before that claim existed are accepted
- * only when issued after the membership began.
+ * only when issued clearly after the membership began.
  */
 function issuedForMembership(payload: JwtPayload, membership: Membership): boolean {
   if (payload.mid !== undefined) return payload.mid === membership.id;
-  return typeof payload.iat === 'number' && payload.iat * 1000 >= membership.createdAt.getTime();
+  return typeof payload.iat === 'number'
+    && payload.iat * 1000 >= membership.createdAt.getTime() + LEGACY_TOKEN_MIN_LEAD_MS;
 }
 
 /**
@@ -308,6 +353,19 @@ async function resolveJwt(request: FastifyRequest, token: string): Promise<void>
 }
 
 async function resolveApiKey(request: FastifyRequest, rawKey: string): Promise<void> {
+  const key = await checkApiKey(rawKey, request.method);
+  request.orgId = key.orgId;
+  request.apiKeyId = key.keyId;
+
+  // Update last_used_at in background (fire-and-forget)
+  db.update(apiKeys)
+    .set({ lastUsedAt: new Date() })
+    .where(eq(apiKeys.id, key.keyId))
+    .catch(() => {});
+}
+
+/** The org and id of a usable API key for a request of this method; throws an {@link AuthError} otherwise. */
+async function checkApiKey(rawKey: string, method: string): Promise<{ orgId: string; keyId: string }> {
   const hash = hashApiKey(rawKey, apiKeySecret);
   const [row] = await db
     .select({
@@ -333,16 +391,8 @@ async function resolveApiKey(request: FastifyRequest, rawKey: string): Promise<v
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
     throw new AuthError('API key has expired');
   }
-  if (!READ_ONLY_METHODS.has(request.method) && !scopesAllowWrite(row.scopes)) {
+  if (!READ_ONLY_METHODS.has(method) && !scopesAllowWrite(row.scopes)) {
     throw new AuthError('This API key is read-only', 403);
   }
-
-  request.orgId = row.orgId;
-  request.apiKeyId = row.keyId;
-
-  // Update last_used_at in background (fire-and-forget)
-  db.update(apiKeys)
-    .set({ lastUsedAt: new Date() })
-    .where(eq(apiKeys.id, row.keyId))
-    .catch(() => {});
+  return { orgId: row.orgId, keyId: row.keyId };
 }

@@ -7,6 +7,7 @@ import { settings, ID_LENGTH, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client } from '../s3.js';
+import { reverifyCredential } from '../middleware/auth.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -119,6 +120,7 @@ export async function settingsRoutes(app: FastifyInstance) {
         chunks.push(chunk);
       }
       const buffer = Buffer.concat(chunks);
+      await reverifyCredential(request); // the sender must still have access once the body is in
 
       await s3Client.send(new PutObjectCommand({
         Bucket: env.S3_BUCKET,
