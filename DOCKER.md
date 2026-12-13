@@ -504,7 +504,7 @@ Restoring into a **fresh** container (disaster recovery): start the new containe
 ## Upgrading
 
 1. **Backup**: `docker exec hovod hovod-backup` (and copy the file off-host)
-2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:1.2.3`)
+2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:1.0.4`)
 3. **Stop**: `docker stop -t 60 hovod` — MariaDB shuts down cleanly
 4. **Recreate** with the same `docker run` command and the same `/data` volume:
    ```bash
@@ -517,7 +517,7 @@ With Compose: `docker compose pull && docker compose up -d`.
 
 Always upgrade **one major version at a time** and read the [CHANGELOG](CHANGELOG.md). To roll back, stop the container, start the previous image tag with the same volume, and `hovod-restore` the backup taken in step 1 if the schema changed.
 
-Pin a version in production (`synapsr/hovod:1`, `synapsr/hovod:1.2`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
+Pin a version in production (`synapsr/hovod:1`, `synapsr/hovod:1.0`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
 
 ---
 
