@@ -170,6 +170,12 @@ async function mysqlQuery(url, sql, params) {
   try { const [rows] = await c.query(sql, params); return rows; } finally { await c.end(); }
 }
 const uploadFiles = (assetId) => { try { return readdirSync(path.join(UPLOAD_DIR, assetId)).sort(); } catch { return []; } };
+/** The file a direct upload published: the name recorded in its source key, unique to the attempt. */
+const sourceFile = (sourceKey) => {
+  const name = path.posix.basename(sourceKey);
+  assert.match(name, /^input\.[\w-]{12}\.mp4$/);
+  return name;
+};
 async function waitUntil(cond, label, timeout = 5000) {
   const start = Date.now();
   while (!(await cond())) {
@@ -354,8 +360,9 @@ await resetDb('hovod_it_selfhost');
     const source = Buffer.alloc(4096, 9);
     r = await rawSend(port, 'PUT', `/v1/assets/${limitsAsset}/upload`, [source], { ...videoHeaders, 'content-length': String(source.length) });
     assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.data.status, 'uploaded');
-    assert.deepEqual(uploadFiles(limitsAsset), ['input.mp4']);
-    assert.ok(readFileSync(path.join(UPLOAD_DIR, limitsAsset, 'input.mp4')).equals(source)); ok('retry → 200 uploaded, exact file in place');
+    const limitsFile = sourceFile(r.json.data.sourceKey);
+    assert.deepEqual(uploadFiles(limitsAsset), [limitsFile]);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, limitsAsset, limitsFile)).equals(source)); ok('retry → 200 uploaded, exact file in place under the recorded name');
 
     r = await api(port, 'POST', '/v1/assets', { title: 'Race' }, freshToken);
     const raceAsset = r.json.data.id;
@@ -364,8 +371,9 @@ await resetDb('hovod_it_selfhost');
     const winners = results.map((x, i) => (x.status === 200 ? i : -1)).filter((i) => i >= 0);
     assert.equal(winners.length, 1, JSON.stringify(results.map((x) => x.status)));
     assert.equal(results[1 - winners[0]].status, 409);
-    assert.deepEqual(uploadFiles(raceAsset), ['input.mp4']);
-    assert.ok(readFileSync(path.join(UPLOAD_DIR, raceAsset, 'input.mp4')).equals(bodies[winners[0]]));
+    const raceFile = sourceFile(results[winners[0]].json.data.sourceKey);
+    assert.deepEqual(uploadFiles(raceAsset), [raceFile]);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, raceAsset, raceFile)).equals(bodies[winners[0]]));
     ok('two concurrent direct uploads → one 200 and one 409, the winner\'s bytes in place, no staging file left');
 
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
@@ -396,7 +404,8 @@ await resetDb('hovod_it_faults');
   };
   const stop = async (proc) => { proc.child.kill('SIGTERM'); await proc.exited; };
   const redis = new Redis(BASE_ENV.REDIS_URL, { maxRetriesPerRequest: 3 });
-  const CLEANUP_KEY = 'hovod:settings:logo-cleanup';
+  const RECONCILE_LOCK = 'hovod:logo-reconcile';
+  const { reconcileLogoObjects, listObjectPages, deleteObjectKeys } = await import('../dist/services/logo-reconcile.js');
   let p = await start();
   try {
     let r = await api(port, 'POST', '/v1/auth/signup', { email: 'faults@example.test', password: 'password123', name: 'Faults' });
@@ -407,6 +416,8 @@ await resetDb('hovod_it_faults');
     const newAsset = async (title) => (await api(port, 'POST', '/v1/assets', { title }, token)).json.data.id;
     const statusOf = async (id) => (await api(port, 'GET', `/v1/assets/${id}`, undefined, token)).json.data.status;
     const upload = (id, body) => rawSend(port, 'PUT', `/v1/assets/${id}/upload`, [body], { ...videoHeaders, 'content-length': String(body.length) });
+    const committedFile = async (id) => sourceFile((await api(port, 'GET', `/v1/assets/${id}`, undefined, token)).json.data.sourceKey);
+    const bytesOf = (id, name) => readFileSync(path.join(UPLOAD_DIR, id, name));
     const source = Buffer.alloc(4096, 7);
 
     // A rejected claim removes the request's staging file; a retry then publishes cleanly
@@ -423,8 +434,8 @@ await resetDb('hovod_it_faults');
     }
     r = await upload(rejected, source);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.deepEqual(uploadFiles(rejected), ['input.mp4']);
-    ok('rejected claim → 500, staging file removed, asset `created`; retry → 200 with only input.mp4');
+    assert.deepEqual(uploadFiles(rejected), [sourceFile(r.json.data.sourceKey)]);
+    ok('rejected claim → 500, staging file removed, asset `created`; retry → 200 with only its own file');
 
     // While the file is being published the asset is not `uploaded`, so it cannot be queued
     const held = await newAsset('Held rename');
@@ -443,14 +454,15 @@ await resetDb('hovod_it_faults');
     assert.ok([200, 409, 500].includes(second.status), JSON.stringify(second.json));
     if (second.status === 200) {
       assert.equal(await statusOf(held), 'uploaded');
-      assert.deepEqual(uploadFiles(held), ['input.mp4']);
-      assert.ok(readFileSync(path.join(UPLOAD_DIR, held, 'input.mp4')).equals(Buffer.alloc(2048, 3)));
+      const name = sourceFile(second.json.data.sourceKey);
+      assert.deepEqual(uploadFiles(held), [name]);
+      assert.ok(bytesOf(held, name).equals(Buffer.alloc(2048, 3)));
     } else {
       assert.equal(await statusOf(held), 'created');
       assert.deepEqual(uploadFiles(held), []);
       r = await upload(held, source);
       assert.equal(r.status, 200, JSON.stringify(r.json));
-      assert.deepEqual(uploadFiles(held), ['input.mp4']);
+      assert.deepEqual(uploadFiles(held), [sourceFile(r.json.data.sourceKey)]);
     }
     r = await api(port, 'GET', `/v1/assets/${held}`, undefined, token);
     assert.equal(r.json.data.status, 'uploaded');
@@ -468,8 +480,8 @@ await resetDb('hovod_it_faults');
     assert.equal(won.status, 200, JSON.stringify(won.json));
     assert.equal(lostRace.status, 409, JSON.stringify(lostRace.json));
     assert.equal(await statusOf(waited), 'uploaded');
-    assert.deepEqual(uploadFiles(waited), ['input.mp4']);
-    assert.ok(readFileSync(path.join(UPLOAD_DIR, waited, 'input.mp4')).equals(source));
+    assert.deepEqual(uploadFiles(waited), [sourceFile(won.json.data.sourceKey)]);
+    assert.ok(bytesOf(waited, await committedFile(waited)).equals(source));
     ok('upload waiting on a held publication → 409 once it commits, only the winner\'s bytes in place');
 
     const crashed = await newAsset('Crash while publishing');
@@ -484,18 +496,42 @@ await resetDb('hovod_it_faults');
     assert.equal(await statusOf(crashed), 'created', 'the server rolled the claim back');
     r = await upload(crashed, source);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.ok(uploadFiles(crashed).includes('input.mp4'));
+    assert.equal(await committedFile(crashed), sourceFile(r.json.data.sourceKey));
+    assert.ok(uploadFiles(crashed).includes(sourceFile(r.json.data.sourceKey)));
     ok('API killed while publishing → claim rolled back by the database, retry → 200');
+
+    // The database drops the session of upload A just before A moves its file:
+    // upload B then claims the asset; A's late move must not replace B's bytes.
+    const dropped = await newAsset('Session dropped before the move');
+    rmSync(marker, { force: true });
+    setFaults({ holdRename: { marker } });
+    const uploadA = upload(dropped, Buffer.alloc(4096, 0xa));
+    await waitUntil(() => existsSync(marker), 'upload A reaches the rename');
+    const [trx] = await mysqlQuery(db, 'SELECT trx_mysql_thread_id AS id FROM information_schema.innodb_trx');
+    await mysqlQuery(db, `KILL ${Number(trx.id)}`);
+    const resultB = await upload(dropped, Buffer.alloc(2048, 0xb));
+    assert.equal(resultB.status, 200, JSON.stringify(resultB.json));
+    const fileB = sourceFile(resultB.json.data.sourceKey);
+    rmSync(marker, { force: true }); // release A
+    const resultA = await uploadA;
+    setFaults({});
+    assert.equal(resultA.status, 500, JSON.stringify(resultA.json));
+    assert.equal(await statusOf(dropped), 'uploaded');
+    assert.equal(await committedFile(dropped), fileB);
+    assert.deepEqual(uploadFiles(dropped), [fileB], 'A removed only its own file');
+    assert.ok(bytesOf(dropped, fileB).equals(Buffer.alloc(2048, 0xb)), 'the committed source holds B\'s bytes');
+    ok('session of upload A killed before its move, B → 200, A → 500: the recorded file holds B\'s bytes, A\'s file removed');
 
     // Commit outcome: applied but unacknowledged keeps the file, failed removes it
     const lost = await newAsset('Lost commit');
     setFaults({ commit: 'lost' });
     r = await upload(lost, source);
     setFaults({});
-    assert.equal(r.status, 500, JSON.stringify(r.json));
+    assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(await statusOf(lost), 'uploaded');
-    assert.deepEqual(uploadFiles(lost), ['input.mp4']);
-    ok('commit applied but unacknowledged → 500, asset `uploaded` with its file kept');
+    assert.equal(await committedFile(lost), sourceFile(r.json.data.sourceKey));
+    assert.deepEqual(uploadFiles(lost), [sourceFile(r.json.data.sourceKey)]);
+    ok('commit applied but unacknowledged → confirmed by a read-back, 200 with its file kept');
     const failed = await newAsset('Failed commit');
     setFaults({ commit: 'fail' });
     r = await upload(failed, source);
@@ -505,7 +541,7 @@ await resetDb('hovod_it_faults');
     assert.deepEqual(uploadFiles(failed), [], 'an unclaimed source is not left behind');
     r = await upload(failed, source);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.deepEqual(uploadFiles(failed), ['input.mp4']);
+    assert.deepEqual(uploadFiles(failed), [sourceFile(r.json.data.sourceKey)]);
     ok('commit failed → 500, asset `created`, no file left; retry → 200');
 
     // Logo: a rejected settings write deletes the new object and keeps the current logo
@@ -517,7 +553,14 @@ await resetDb('hovod_it_faults');
       const s = await api(port, 'GET', '/v1/settings', undefined, token);
       return s.json.data.logoUrl ? keyOf(s.json.data.logoUrl) : null;
     };
-    const pendingCleanup = async () => (await redis.zrange(CLEANUP_KEY, 0, -1)).filter((k) => k.startsWith(prefix)).sort();
+    // The reconcile pass of the API, restricted to this org's prefix, with an age override
+    const reconcile = async (minAgeMs) => reconcileLogoObjects({
+      listPages: () => listObjectPages(s3, S3_BUCKET, prefix),
+      referenced: async (keys) => new Set((await mysqlQuery(db, 'SELECT logo_key FROM settings WHERE logo_key IN (?)', [keys])).map((row) => row.logo_key)),
+      deleteKeys: (keys) => deleteObjectKeys(s3, S3_BUCKET, keys, (key, reason) => { throw new Error(`${key}: ${reason}`); }),
+      now: () => Date.now(),
+      minAgeMs,
+    });
     await mysqlQuery(db, `CREATE TRIGGER hovod_it_reject_logo BEFORE UPDATE ON settings FOR EACH ROW
       BEGIN IF NEW.logo_key LIKE '%.jpg' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected settings failure'; END IF; END`);
     try {
@@ -540,10 +583,9 @@ await resetDb('hovod_it_faults');
     assert.deepEqual(await listKeys(prefix), [jpgKey]);
     ok('logo write applied but unacknowledged, confirmed by a re-read → 200, displaced object deleted');
 
-    // Lost response and an unreachable database: both candidates wait for reconciliation
-    const fastForward = async () => {
-      for (const k of await pendingCleanup()) await redis.zadd(CLEANUP_KEY, 'XX', 0, k);
-    };
+    // Lost response and an unreachable database: nothing is deleted on the spot, the
+    // boot reconcile of a new replica leaves young objects alone, and a pass past the
+    // age guard keeps the referenced logo and deletes the other (applied and not applied)
     for (const mode of ['lost', 'dropped']) {
       const before = await currentLogo();
       setFaults({ logoUpdate: mode, logoRead: 'fail' });
@@ -552,36 +594,36 @@ await resetDb('hovod_it_faults');
       assert.equal(r.status, 500, JSON.stringify(r.json));
       const keys = await listKeys(prefix);
       assert.equal(keys.length, 2, JSON.stringify(keys));
-      assert.deepEqual(await pendingCleanup(), keys, 'both objects are queued for reconciliation');
       const after = await currentLogo();
       const expected = mode === 'lost' ? keys.find((k) => k !== before) : before;
       assert.equal(after, expected);
-      await fastForward();
+      await redis.del(RECONCILE_LOCK);
       await stop(p);
       p = await start();
-      await waitUntil(async () => (await pendingCleanup()).length === 0, 'reconciliation drains the queue');
+      await waitUntil(() => /"msg":"logo reconcile pass"/.test(p.log()), 'the boot reconcile runs', 10_000);
+      assert.deepEqual(await listKeys(prefix), keys, 'objects younger than a day are kept');
+      assert.deepEqual(await reconcile(0), { listed: 2, deleted: 1 });
       assert.deepEqual(await listKeys(prefix), [expected], 'only the referenced logo remains');
       assert.equal(await currentLogo(), expected);
     }
-    ok('logo write outcome unknown and database unreachable → 500, reconciliation keeps the referenced logo and deletes the other (applied and not applied)');
+    ok('logo write outcome unknown and database unreachable → 500, nothing deleted; boot reconcile keeps young objects; past the age guard only the referenced logo remains (applied and not applied)');
 
-    // DELETE whose storage deletion fails keeps the key for a retry and says so
+    // DELETE whose storage deletion fails: the logo is removed from the settings and the
+    // file is left to the reconcile
     const lastLogo = await currentLogo();
     setFaults({ s3Delete: 'fail' });
     r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.deepEqual(r.json.data, { deleted: true, cleanupPending: true });
+    assert.deepEqual(r.json.data, { deleted: true });
     assert.equal(await currentLogo(), null);
     assert.deepEqual(await listKeys(prefix), [lastLogo]);
-    assert.deepEqual(await pendingCleanup(), [lastLogo]);
     r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
-    assert.deepEqual(r.json.data, { deleted: false, cleanupPending: true });
+    assert.deepEqual(r.json.data, { deleted: false });
     setFaults({});
-    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
-    assert.deepEqual(r.json.data, { deleted: false, cleanupPending: false });
+    assert.deepEqual(await reconcile(24 * 60 * 60 * 1000), { listed: 1, deleted: 0 }, 'not a day old yet');
+    assert.deepEqual(await reconcile(0), { listed: 1, deleted: 1 });
     assert.deepEqual(await listKeys(prefix), []);
-    assert.deepEqual(await pendingCleanup(), []);
-    ok('DELETE logo with a failed storage deletion → { deleted:true, cleanupPending:true }, a repeated DELETE retries and clears it');
+    ok('DELETE logo with a failed storage deletion → { deleted:true }, then { deleted:false }; the reconcile reclaims the file once old enough');
   } finally {
     await stop(p);
     redis.disconnect();

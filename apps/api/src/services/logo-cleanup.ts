@@ -1,37 +1,28 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { eq } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { settings, S3_PATHS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client } from '../s3.js';
+import { deleteObjectKeys, listObjectPages, reconcileLogoObjects, type LogoReconcileSummary } from './logo-reconcile.js';
 
 /**
- * Logo objects that may no longer be referenced: a displaced logo whose deletion
- * failed, and the keys involved in a settings write whose outcome is unknown.
- *
- * They wait in a Redis sorted set (member = object key, score = earliest time to
- * look at it). A pass deletes the objects no settings row references and forgets
- * the ones still in use, so it never removes a live logo. Passes run at boot,
- * every 10 minutes, and after each logo replacement or deletion.
+ * Logo objects are deleted right away when a request knows it can (its own
+ * upload was certainly not saved, or it displaced the previous logo). Anything
+ * else (a failed deletion, a settings write whose outcome is unknown, a crash in
+ * between) is reclaimed by the reconcile below: hourly and at boot, it deletes
+ * the objects under `settings/` that no settings row references and that are
+ * more than a day old. See logo-reconcile.ts for why that never removes a live logo.
  */
-export const LOGO_CLEANUP_KEY = 'hovod:settings:logo-cleanup';
-/** A write whose outcome is unknown may still commit: give it time before checking. */
-export const UNCERTAIN_WRITE_DELAY_MS = 60_000;
-const CLEANUP_INTERVAL_MS = 10 * 60_000;
-const CLEANUP_BATCH = 100;
+export const LOGO_ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+export const LOGO_RECONCILE_INTERVAL_MS = 60 * 60 * 1000;
+export const LOGO_RECONCILE_LOCK_KEY = 'hovod:logo-reconcile';
+/** Shorter than the interval, so the next hourly run finds it expired. */
+export const LOGO_RECONCILE_LOCK_TTL_SEC = 50 * 60;
 
-type Log = Pick<FastifyBaseLogger, 'warn' | 'error'>;
-
-let client: Redis | null = null;
-function redis(): Redis {
-  if (!client) {
-    client = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2 });
-    client.on('error', () => { /* surfaced by the failing command */ });
-  }
-  return client;
-}
+type Log = Pick<FastifyBaseLogger, 'info' | 'warn' | 'error'>;
 
 /** Objects of one settings row live under this prefix. */
 export function logoPrefix(settingsId: string): string {
@@ -39,79 +30,70 @@ export function logoPrefix(settingsId: string): string {
 }
 
 /** Delete one logo object; false (and a warning) when storage refused. */
-export async function deleteLogoObject(key: string, log: Log): Promise<boolean> {
+export async function deleteLogoObject(key: string, log: Pick<Log, 'warn'>): Promise<boolean> {
   try {
     await s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
     return true;
   } catch (err) {
-    log.warn({ key, reason: (err as Error).message }, 'could not delete a logo object');
+    log.warn({ key, reason: (err as Error).message }, 'could not delete a logo object; it is reclaimed by the next reconcile after a day');
     return false;
   }
 }
 
-/** Remember objects to check later. Without Redis, log them for a manual cleanup. */
-export async function queueLogoCleanup(keys: string[], log: Log, delayMs = 0): Promise<boolean> {
-  if (keys.length === 0) return true;
-  const at = Date.now() + delayMs;
-  try {
-    await redis().zadd(LOGO_CLEANUP_KEY, ...keys.flatMap((key) => [at, key]));
-    return true;
-  } catch (err) {
-    log.error({ keys, reason: (err as Error).message },
-      'could not queue logo objects for cleanup: delete them from the bucket if no settings row references them');
-    return false;
-  }
+/** One reconcile pass over the whole settings prefix (no locking). */
+export async function runLogoReconcile(log: Log, minAgeMs = LOGO_ORPHAN_MIN_AGE_MS): Promise<LogoReconcileSummary> {
+  return reconcileLogoObjects({
+    listPages: () => listObjectPages(s3Client, env.S3_BUCKET, `${S3_PATHS.SETTINGS_PREFIX}/`),
+    referenced: async (keys) => {
+      const rows = await db.select({ logoKey: settings.logoKey }).from(settings).where(inArray(settings.logoKey, keys));
+      return new Set(rows.map((r) => r.logoKey).filter((k): k is string => k !== null));
+    },
+    deleteKeys: (keys) => deleteObjectKeys(s3Client, env.S3_BUCKET, keys,
+      (key, reason) => log.warn({ key, reason }, 'could not delete an unreferenced logo object')),
+    now: () => Date.now(),
+    minAgeMs,
+  });
 }
 
-// Forget a key only if nobody queued it again since it was read
-const REMOVE_IF_UNCHANGED = `
-if redis.call('ZSCORE', KEYS[1], ARGV[1]) == ARGV[2] then
-  return redis.call('ZREM', KEYS[1], ARGV[1])
-end
-return 0`;
-
-/**
- * One pass over the due keys (only those under `prefix` when given). Returns the
- * keys still waiting under `prefix` (or in total), or null when the queue could
- * not be read.
- */
-export async function runLogoCleanup(log: Log, prefix?: string): Promise<string[] | null> {
-  try {
-    const due = await redis().zrangebyscore(LOGO_CLEANUP_KEY, '-inf', Date.now(), 'WITHSCORES', 'LIMIT', 0, CLEANUP_BATCH);
-    for (let i = 0; i < due.length; i += 2) {
-      const key = due[i]!;
-      const score = due[i + 1]!;
-      if (prefix && !key.startsWith(prefix)) continue;
-      const [referenced] = await db.select({ id: settings.id }).from(settings).where(eq(settings.logoKey, key)).limit(1);
-      if (referenced || await deleteLogoObject(key, log)) {
-        await redis().eval(REMOVE_IF_UNCHANGED, 1, LOGO_CLEANUP_KEY, key, score);
-      }
-    }
-    const waiting = await redis().zrange(LOGO_CLEANUP_KEY, 0, -1);
-    return prefix ? waiting.filter((key) => key.startsWith(prefix)) : waiting;
-  } catch (err) {
-    log.warn({ reason: (err as Error).message }, 'logo cleanup pass failed');
-    return null;
-  }
-}
-
-export interface LogoCleanupScheduler {
+export interface LogoReconcileScheduler {
   stop(): Promise<void>;
 }
 
-/** Run a pass now and every 10 minutes (several replicas doing so is harmless). */
-export function startLogoCleanup(log: Log): LogoCleanupScheduler {
+/**
+ * Run the reconcile at boot and every hour, under a Redis lock (`SET NX EX`, as
+ * the billing reconcile does) so replicas do not repeat each other's work. The
+ * lock only saves work: two passes at once are still correct.
+ */
+export function startLogoReconcile(log: Log): LogoReconcileScheduler {
+  const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true });
+  redis.on('error', () => { /* surfaced by the failing command */ });
+  redis.connect().catch(() => { /* retried on the next tick */ });
+
+  let running = false;
   let stopped = false;
-  const tick = () => { if (!stopped) void runLogoCleanup(log); };
-  tick();
-  const timer = setInterval(tick, CLEANUP_INTERVAL_MS);
+  const tick = async () => {
+    if (running || stopped) return;
+    running = true;
+    try {
+      const locked = await redis.set(LOGO_RECONCILE_LOCK_KEY, String(process.pid), 'EX', LOGO_RECONCILE_LOCK_TTL_SEC, 'NX');
+      if (locked !== 'OK') return;
+      const summary = await runLogoReconcile(log);
+      log.info(summary, 'logo reconcile pass');
+    } catch (err) {
+      log.warn({ reason: (err as Error).message }, 'logo reconcile pass failed; retried within the hour');
+    } finally {
+      running = false;
+    }
+  };
+
+  void tick();
+  const timer = setInterval(() => { void tick(); }, LOGO_RECONCILE_INTERVAL_MS);
   timer.unref();
   return {
     stop: async () => {
       stopped = true;
       clearInterval(timer);
-      await client?.quit().catch(() => {});
-      client = null;
+      await redis.quit().catch(() => {});
     },
   };
 }

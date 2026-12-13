@@ -10,7 +10,7 @@ import { s3Client } from '../s3.js';
 import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
 import { inspectImage } from '../services/image-sniff.js';
 import { AppError } from '../middleware/error-handler.js';
-import { UNCERTAIN_WRITE_DELAY_MS, deleteLogoObject, logoPrefix, queueLogoCleanup, runLogoCleanup } from '../services/logo-cleanup.js';
+import { deleteLogoObject, logoPrefix } from '../services/logo-cleanup.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -121,12 +121,11 @@ export async function settingsRoutes(app: FastifyInstance) {
 
       const previousKey = await publishLogoKey(row, logoKey, request.log);
       if (previousKey === LOST_RACE) {
-        await discardLogoObject(logoKey, request.log);
+        await deleteLogoObject(logoKey, request.log);
         throw new AppError(409, 'The logo was changed concurrently — please retry');
       }
       // Only the request that displaced a key deletes it, once nothing points to it
-      if (previousKey) await discardLogoObject(previousKey, request.log);
-      await runLogoCleanup(request.log, logoPrefix(row.id));
+      if (previousKey) await deleteLogoObject(previousKey, request.log);
 
       return {
         data: { logoUrl: `${env.S3_PUBLIC_BASE_URL}/${logoKey}` },
@@ -135,28 +134,20 @@ export async function settingsRoutes(app: FastifyInstance) {
   });
 
   /* ── DELETE logo ───────────────────────────────────────── */
-  // `deleted`: this request removed the logo from the settings.
-  // `cleanupPending`: a previous logo object of these settings could not be
-  // deleted from storage yet; it is retried automatically and on every DELETE.
+  // `deleted`: this request removed the logo from the settings. Its file is
+  // deleted right away; if storage refuses, the hourly reconcile reclaims it
+  // (and any other unreferenced logo file) once it is a day old.
   app.delete('/v1/settings/logo', async (request: FastifyRequest) => {
     const condition = orgCondition(request.orgId);
     const [row] = await db.select().from(settings).where(condition).limit(1);
-    if (!row) return { data: { deleted: false, cleanupPending: false } };
+    if (!row?.logoKey) return { data: { deleted: false } };
 
-    let deleted = false;
-    let removed = true;
-    if (row.logoKey) {
-      const previousKey = await publishLogoKey(row, null, request.log);
-      if (previousKey === LOST_RACE) {
-        throw new AppError(409, 'The logo was changed concurrently — please retry');
-      }
-      if (previousKey) {
-        deleted = true;
-        removed = await discardLogoObject(previousKey, request.log);
-      }
+    const previousKey = await publishLogoKey(row, null, request.log);
+    if (previousKey === LOST_RACE) {
+      throw new AppError(409, 'The logo was changed concurrently — please retry');
     }
-    const waiting = await runLogoCleanup(request.log, logoPrefix(row.id));
-    return { data: { deleted, cleanupPending: waiting ? waiting.length > 0 : !removed } };
+    if (previousKey) await deleteLogoObject(previousKey, request.log);
+    return { data: { deleted: previousKey !== null } };
   });
 }
 
@@ -216,9 +207,9 @@ async function swapLogoKey(row: typeof settings.$inferSelect, nextKey: string | 
  * `swapLogoKey`, plus the cleanup of a failed write. A write that was certainly
  * not applied deletes the new object (it was never referenced). A write whose
  * outcome is unknown is settled by reading the reference back: when it shows the
- * new key the swap is complete; otherwise, or when the database cannot be read,
- * both the new and the displaced keys go to the cleanup queue, which deletes
- * whichever ends up unreferenced once a late commit had time to land.
+ * new key the swap is complete. Otherwise nothing is deleted, since the write
+ * may still commit; whichever object ends up unreferenced is reclaimed by the
+ * logo reconcile once it is a day old.
  */
 async function publishLogoKey(row: typeof settings.$inferSelect, nextKey: string | null, log: FastifyBaseLogger): Promise<string | null | typeof LOST_RACE> {
   try {
@@ -226,27 +217,17 @@ async function publishLogoKey(row: typeof settings.$inferSelect, nextKey: string
   } catch (err) {
     if (!(err instanceof LogoWriteError)) throw err;
     if (!err.uncertain) {
-      if (nextKey) await discardLogoObject(nextKey, log);
+      if (nextKey) await deleteLogoObject(nextKey, log);
       throw err.original;
     }
-    const { displaced } = err.uncertain;
-    let current: string | null | undefined;
     try {
       const [read] = await db.select({ logoKey: settings.logoKey }).from(settings).where(eq(settings.id, row.id)).limit(1);
-      current = read ? read.logoKey : undefined;
+      if (read && read.logoKey === nextKey) return err.uncertain.displaced;
     } catch {
-      current = undefined;
+      // unknown: leave both objects to the reconcile
     }
-    if (current !== undefined && current === nextKey) return displaced;
-    const candidates = [nextKey, displaced].filter((key): key is string => key !== null);
-    await queueLogoCleanup(candidates, log, UNCERTAIN_WRITE_DELAY_MS);
+    log.warn({ settingsId: row.id, nextKey, displaced: err.uncertain.displaced },
+      'logo write outcome unknown; the unreferenced object is reclaimed by the logo reconcile');
     throw err.original;
   }
-}
-
-/** Delete an object no settings row references; on failure, queue it for a retry. */
-async function discardLogoObject(key: string, log: FastifyBaseLogger): Promise<boolean> {
-  if (await deleteLogoObject(key, log)) return true;
-  await queueLogoCleanup([key], log);
-  return false;
 }

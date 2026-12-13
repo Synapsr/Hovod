@@ -348,12 +348,16 @@ export async function assetRoutes(app: FastifyInstance) {
       // size here and count the bytes actually received below.
       assertContentLengthWithin(request.headers['content-length'], BODY_LIMITS.VIDEO_UPLOAD);
 
+      // Every attempt writes and publishes its own files. The name committed in
+      // `source_key` with the `uploaded` status is the only one the worker
+      // reads, so an attempt that loses (or whose session dies before it moves
+      // its file) can never overwrite or stand in for the committed source.
+      const attemptId = nanoid(12);
+      const sourceKey = getSourceKey(asset.id, attemptId);
       const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       await mkdir(uploadDir, { recursive: true });
-      const filePath = path.join(uploadDir, 'input.mp4');
-      // Each request writes its own staging file: two concurrent uploads never
-      // share bytes, and a failure only ever removes the request's own file.
-      const stagingPath = path.join(uploadDir, `input.${nanoid(8)}.part`);
+      const filePath = path.join(uploadDir, path.posix.basename(sourceKey));
+      const stagingPath = path.join(uploadDir, `input.${attemptId}.part`);
       const removeStaging = () => rm(stagingPath, { force: true })
         .catch((err) => request.log.warn({ err, assetId: asset.id }, 'could not remove staged upload'));
 
@@ -376,14 +380,12 @@ export async function assetRoutes(app: FastifyInstance) {
         throw new AppError(400, hint);
       }
 
-      // Claim and publish in one transaction: the conditional update locks the row,
-      // the file is moved into place, and only then is `uploaded` committed. Until
-      // that commit every other reader (a process request included) still sees
-      // `created`, a concurrent upload waits on the row lock and then finds the
-      // asset taken, and any failure rolls the claim back on the server side, even
-      // if this process dies. Processing starts on an explicit request made after
-      // this response.
-      const sourceKey = getSourceKey(asset.id);
+      // Claim and publish in one transaction: the conditional update locks the row
+      // and records this attempt's file name, the file is moved into place, and
+      // only then is `uploaded` committed. Until that commit every other reader
+      // (a process request included) still sees `created`, a concurrent upload
+      // waits on the row lock and then finds the asset taken, and any failure
+      // rolls the claim back on the server side, even if this process dies.
       let published = false;
       let claimed = false;
       try {
@@ -397,9 +399,13 @@ export async function assetRoutes(app: FastifyInstance) {
           return true;
         });
       } catch (err) {
-        // The file is in place but the commit failed or was not acknowledged
-        if (published) await discardUnclaimedSource(asset.id, filePath, request.log);
-        if (!isLockContention(err)) throw err;
+        // The file is in place but the commit failed or was not acknowledged:
+        // keep it only if the database recorded this very attempt.
+        if (published && await settleUnacknowledgedSource(asset.id, sourceKey, filePath, request.log)) {
+          claimed = true;
+        } else if (!isLockContention(err)) {
+          throw err;
+        }
       } finally {
         // This request's own staging file, on every outcome (already gone once
         // renamed), removed before anything is answered
@@ -758,24 +764,27 @@ function isLockContention(err: unknown): boolean {
 }
 
 /**
- * After a failed or unacknowledged commit, `input.mp4` may belong to no claim.
- * Read the status under the row lock, which any other claim holds from its
- * update until its own commit: still `created` means no committed claim owns the
- * file, so it is removed; any other status means a claim committed and the file
- * stays. A later winner is therefore never touched. If the database cannot be
- * reached the file is left for the next upload of this asset to replace.
+ * After a failed or unacknowledged commit, read back which attempt the asset
+ * records. The read is a locking one, so it waits for a commit of this attempt
+ * still in flight on the server; once it gets the row, this attempt's
+ * transaction has either committed (the upload succeeded) or rolled back. In the
+ * second case the file belongs to no claim and is removed: its name is unique to
+ * this attempt, so the committed source (another attempt's file) is never
+ * touched. If the database cannot be read the file is left in place; the worker
+ * never reads a file the asset does not name, and the asset's upload directory
+ * is removed once it has been processed.
  */
-async function discardUnclaimedSource(assetId: string, filePath: string, log: FastifyBaseLogger): Promise<void> {
+async function settleUnacknowledgedSource(assetId: string, sourceKey: string, filePath: string, log: FastifyBaseLogger): Promise<boolean> {
   try {
-    await db.transaction(async (tx) => {
-      const [row] = await tx.select({ status: assets.status })
-        .from(assets)
-        .where(eq(assets.id, assetId))
-        .for('update');
-      if (row && row.status !== ASSET_STATUS.CREATED) return;
-      await rm(filePath, { force: true });
-    });
+    const [row] = await db.select({ status: assets.status, sourceKey: assets.sourceKey })
+      .from(assets)
+      .where(eq(assets.id, assetId))
+      .for('update');
+    if (row && row.status !== ASSET_STATUS.CREATED && row.sourceKey === sourceKey) return true;
+    await rm(filePath, { force: true });
+    return false;
   } catch (err) {
-    log.warn({ err, assetId }, 'could not settle an unacknowledged upload; the next upload of this asset replaces the file');
+    log.warn({ err, assetId, sourceKey }, 'could not settle an unacknowledged upload; its file is never read and goes with the upload directory');
+    return false;
   }
 }

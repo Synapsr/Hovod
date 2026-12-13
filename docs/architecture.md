@@ -230,7 +230,7 @@ source's short side so nothing is ever upscaled:
 hovod-vod/
 ├── sources/
 │   └── {assetId}/
-│       └── input.mp4              ← original upload
+│       └── input.<attempt>.mp4    ← original upload (input.mp4 for presigned/multipart uploads)
 └── playback/
     └── {assetId}/
         ├── master.m3u8            ← HLS master playlist

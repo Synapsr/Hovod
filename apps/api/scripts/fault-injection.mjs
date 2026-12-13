@@ -8,7 +8,8 @@
  * Faults are read on every call from the JSON file named by HOVOD_TEST_FAULTS_FILE,
  * so the test switches them while the API runs. Nothing is patched without it.
  *
- *   holdRename: { marker }       rename of a `.part` file writes `marker`, then waits until holdRename is cleared
+ *   holdRename: { marker }       the first rename of a `.part` file writes `marker`, then waits until holdRename
+ *                                is cleared or `marker` is removed (later renames pass while `marker` exists)
  *   failRename: true             rename of a `.part` file fails
  *   logoUpdate: 'lost'|'dropped' UPDATE of settings.logo_key: applied then reported lost, or reported lost without running
  *   logoRead: 'fail'             SELECT `logo_key` FROM settings fails as if the database were unreachable
@@ -34,9 +35,9 @@ if (file) {
   fs.promises.rename = async function rename(from, to) {
     if (String(from).endsWith('.part')) {
       const held = faults().holdRename;
-      if (held) {
+      if (held && !fs.existsSync(held.marker)) {
         fs.writeFileSync(held.marker, String(from));
-        while (faults().holdRename) await sleep(20);
+        while (faults().holdRename && fs.existsSync(held.marker)) await sleep(20);
       }
       if (faults().failRename) throw Object.assign(new Error('EIO: injected rename failure'), { code: 'EIO' });
     }
