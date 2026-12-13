@@ -1,6 +1,6 @@
 import { Redis } from 'ioredis';
 import { env, isCloud } from '../env.js';
-import { syncSubscription, orgsWithSubscription, countPendingOrgs } from './billing.js';
+import { syncSubscription, orgsWithSubscription, completingCheckouts, countPendingOrgs } from './billing.js';
 
 /**
  * Nightly reconcile: re-read every subscription from Stripe so a missed webhook
@@ -48,11 +48,23 @@ export async function runReconcile(logger: ReconcileLogger = console): Promise<R
     }
   }
 
+  // Paid checkouts whose subscription was never mirrored (the org may track nothing yet).
+  const completing = await completingCheckouts().catch(() => []);
+  for (const checkout of completing) {
+    try {
+      await syncSubscription(checkout.subscriptionId, new Date(), { checkout: { orgId: checkout.orgId, sessionId: checkout.sessionId } });
+      synced += 1;
+    } catch (err) {
+      failed += 1;
+      logger.warn(`[reconcile] checkout ${checkout.sessionId} of org ${checkout.orgId} (${checkout.subscriptionId}): ${(err as Error).message}`);
+    }
+  }
+
   // Orgs with a customer but no subscription stay pending on purpose — the
   // paywall is the recovery path — they are only counted here.
   const pending = await countPendingOrgs().catch(() => 0);
 
-  const summary: ReconcileSummary = { checked: orgs.length, synced, failed, pending, durationMs: Date.now() - started };
+  const summary: ReconcileSummary = { checked: orgs.length + completing.length, synced, failed, pending, durationMs: Date.now() - started };
   logger.info(`[reconcile] ${summary.checked} subscription(s) checked, ${summary.synced} synced, ${summary.failed} failed, ${summary.pending} org(s) still pending (${summary.durationMs} ms)`);
   return summary;
 }

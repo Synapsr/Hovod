@@ -73,6 +73,10 @@ const sessionExpires: string[] = [];
 /** Customers Stripe knows about, plus every create() call, so the tests can assert both. */
 const customers = new Map<string, { id: string; deleted?: boolean }>();
 const customerCreates: { email: string; idempotencyKey?: string }[] = [];
+/** Stripe replays an idempotency key for 24 h: the same customer comes back for the same key. */
+const customerByKey = new Map<string, { id: string }>();
+/** The next customers.retrieve() of `id` waits for `release` (a slow Stripe answer), then answers as Stripe does then. */
+let customerGate: { id: string; reached: () => void; release: Promise<void> } | null = null;
 const missing = (what: string, id: string) => Object.assign(new Error(`No such ${what}: ${id}`), { code: 'resource_missing', statusCode: 404 });
 const fakeStripe = {
   subscriptions: {
@@ -133,6 +137,12 @@ const fakeStripe = {
   },
   customers: {
     retrieve: async (id: string) => {
+      if (customerGate?.id === id) {
+        const gate = customerGate;
+        customerGate = null;
+        gate.reached();
+        await gate.release;
+      }
       const found = customers.get(id);
       if (!found) {
         // Shape of the real error, including the test/live wording Stripe adds.
@@ -145,9 +155,12 @@ const fakeStripe = {
     },
     create: async (params: { email: string }, opts?: { idempotencyKey?: string }) => {
       customerCreates.push({ email: params.email, idempotencyKey: opts?.idempotencyKey });
+      const replayed = opts?.idempotencyKey ? customerByKey.get(opts.idempotencyKey) : undefined;
+      if (replayed) return { ...replayed };
       const created = { id: `cus_new${customerCreates.length}` };
       customers.set(created.id, created);
-      return created;
+      if (opts?.idempotencyKey) customerByKey.set(opts.idempotencyKey, created);
+      return { ...created };
     },
   },
 };
@@ -292,41 +305,39 @@ assert.equal(billing.subscriptionIdOfEvent({ type: 'checkout.session.completed',
 assert.equal(billing.subscriptionIdOfEvent({ type: 'customer.created', data: { object: {} } } as never), null);
 ok('subscription id extracted from checkout / subscription / invoice (old and new shapes) events');
 
-/* 10. ensureStripeCustomer: a customer id Stripe no longer knows */
-const contact = { email: 'owner@example.test', name: 'Owner' };
-
-// A live id that resolves is returned as-is, no creation.
+/* 10. The Stripe customer is resolved under the checkout locks */
+await db.insert(users).values([
+  { id: 'bt_u85', email: 'eightyfive@example.test', passwordHash: 'h' },
+  { id: 'bt_u86', email: 'eightysix@example.test', passwordHash: 'h' },
+  { id: 'bt_u87', email: 'eightyseven@example.test', passwordHash: 'h' },
+]);
+await db.insert(organizations).values([
+  { id: 'bt_o85', name: 'Known', slug: 'bt-known', ownerId: 'bt_u85', plan: 'pro', stripeCustomerId: 'cus_live_ok' },
+  // The test → live case: the customer and the (ended) subscription were recorded in test mode.
+  { id: 'bt_o86', name: 'Stale', slug: 'bt-stale', ownerId: 'bt_u86', plan: 'pro', stripeCustomerId: 'cus_stale_test_mode', stripeSubscriptionId: 'sub_stale', subscriptionStatus: 'canceled', activatedAt: NOW },
+  { id: 'bt_o87', name: 'First', slug: 'bt-first', ownerId: 'bt_u87', plan: 'pro' },
+]);
 customers.set('cus_live_ok', { id: 'cus_live_ok' });
 const before = customerCreates.length;
-assert.equal(await billing.ensureStripeCustomer({ id: 'bt_o1', name: 'Acme', stripeCustomerId: 'cus_live_ok' }, contact), 'cus_live_ok');
+await billing.startCheckout({ id: 'bt_o85', name: 'Known', stripeCustomerId: 'cus_live_ok', ownerId: 'bt_u85' }, 'pro', { email: 'eightyfive@example.test', userId: 'bt_u85' }, { trialDays: 0 });
 assert.equal(customerCreates.length, before);
+assert.equal(checkoutCreates.at(-1)!.params.customer, 'cus_live_ok');
 ok('known customer reused, no second customer created');
 
-// The test → live case: the stored id is gone, so a fresh customer replaces it.
-await pool.query(
-  'UPDATE organizations SET stripe_customer_id = ?, stripe_subscription_id = ?, plan = ?, subscription_status = ? WHERE id = ?',
-  ['cus_stale_test_mode', 'sub_stale', 'pro', 'active', 'bt_o1'],
-);
-const fresh = await billing.ensureStripeCustomer({ id: 'bt_o1', name: 'Acme', stripeCustomerId: 'cus_stale_test_mode' }, contact);
-assert.notEqual(fresh, 'cus_stale_test_mode');
+const stale = await billing.startCheckout({ id: 'bt_o86', name: 'Stale', stripeCustomerId: 'cus_stale_test_mode', ownerId: 'bt_u86' }, 'business', { email: 'eightysix@example.test', userId: 'bt_u86' }, { trialDays: 14 });
 assert.equal(customerCreates.length, before + 1);
-ok('customer missing in this mode → replaced instead of a 502');
+assert.equal(customerCreates.at(-1)?.idempotencyKey, 'customer:bt_o86:cus_stale_test_mode');
+const [replaced] = await db.select().from(organizations).where(eq(organizations.id, 'bt_o86'));
+assert.notEqual(replaced.stripeCustomerId, 'cus_stale_test_mode');
+assert.equal(checkoutCreates.at(-1)!.params.customer, replaced.stripeCustomerId);
+ok('customer missing in this mode → replaced under the lock instead of a 502, idempotency key discriminated by the stale id');
+assert.equal(replaced.stripeSubscriptionId, 'sub_stale'); assert.equal(replaced.subscriptionStatus, 'canceled');
+assert.equal(replaced.plan, 'business'); assert.ok(replaced.activatedAt);
+assert.equal(stale.trial, false);
+ok('the subscription mirror is never cleared by a replacement: its history still refuses a second trial');
 
-// The idempotency key must not replay the customer we are replacing.
-assert.equal(customerCreates.at(-1)?.idempotencyKey, 'customer:bt_o1:cus_stale_test_mode');
-ok('idempotency key discriminated by the stale id');
-
-// The subscription hanging off the dead customer must not survive it.
-const [reset] = await db.select().from(organizations).where(eq(organizations.id, 'bt_o1'));
-assert.equal(reset.stripeCustomerId, fresh);
-assert.equal(reset.stripeSubscriptionId, null);
-assert.equal(reset.plan, null);
-assert.equal(reset.subscriptionStatus, null);
-ok('stale subscription, plan and status cleared with the customer');
-
-// A first-time org still gets the plain key.
-await billing.ensureStripeCustomer({ id: 'bt_o2', name: 'Two', stripeCustomerId: null }, contact);
-assert.equal(customerCreates.at(-1)?.idempotencyKey, 'customer:bt_o2');
+await billing.startCheckout({ id: 'bt_o87', name: 'First', stripeCustomerId: null, ownerId: 'bt_u87' }, 'pro', { email: 'eightyseven@example.test', userId: 'bt_u87' }, { trialDays: 0 });
+assert.equal(customerCreates.at(-1)?.idempotencyKey, 'customer:bt_o87');
 ok('first customer of an org keeps the plain idempotency key');
 
 /* 11. Checkout with the free trial (card required, cancel when no card at the end) */
@@ -670,11 +681,23 @@ assert.equal(await billing.syncSubscription('sub_bt30x', NOW), null);
 assert.equal((await org('bt_o30')).stripeSubscriptionId, 'sub_bt30b');
 ok('another live subscription not coming from this org\'s Checkout is ignored');
 
-// An unpaid subscription (not ended, not live) lets the paywall open a Checkout;
-// the subscription that session produces replaces it.
+// An unpaid subscription can still be paid (its open invoice): no second Checkout
+// while it exists — the customer settles or cancels it in the portal.
 subs.set('sub_bt30b', sub30('sub_bt30b', 'unpaid'));
 await billing.syncSubscription('sub_bt30b', NOW);
 customers.set('cus_o30', { id: 'cus_o30' });
+const sessionsBefore30 = checkoutCreates.length;
+await assert.rejects(
+  billing.startCheckout(billingOrg('bt_o30', 'bt_u30'), 'pro', contactOf('bt_u30'), { trialDays: 0 }),
+  (err: { statusCode?: number; code?: string }) => err.statusCode === 409 && err.code === 'already_subscribed',
+);
+assert.equal(checkoutCreates.length, sessionsBefore30);
+ok('an unpaid subscription (it can still be paid) refuses a new Checkout');
+// Once it ended (and the stray trialing one above too), the paywall opens a
+// Checkout; the subscription that session produces replaces it.
+subs.set('sub_bt30b', sub30('sub_bt30b', 'canceled'));
+subs.set('sub_bt30x', sub30('sub_bt30x', 'canceled'));
+await billing.syncSubscription('sub_bt30b', NOW);
 const resub30 = await billing.startCheckout(billingOrg('bt_o30', 'bt_u30'), 'pro', contactOf('bt_u30'), { trialDays: 0 });
 const session30 = completeSession(resub30.url, 'sub_bt30c');
 subs.set('sub_bt30c', { ...subs.get('sub_bt30c')!, status: 'trialing' });
@@ -1011,6 +1034,142 @@ await db.update(organizations).set({ subscriptionStatus: 'active' }).where(eq(or
 const cloud73 = await commitUploadedSource(db, { orgId: 'bt_o70', assetId: 'bt_a73', sourceKey: 'sources/bt_a73/input.cloud.mp4', bytes: 1, cloud: true });
 assert.equal(cloud73.ok, false); assert.equal((cloud73 as { reason: string }).reason, 'storage');
 ok('…while cloud mode refuses the same organizations');
+
+/* 27. No second subscription through a customer replaced while a request waited */
+await db.insert(users).values(['90', '91', '92', '93', '94', '95', '96'].map((n) => ({ id: `bt_u${n}`, email: `n${n}@example.test`, passwordHash: 'h' })));
+await db.insert(organizations).values([
+  // The stored customer no longer exists at Stripe (deleted, or a test-mode id after going live).
+  { ...mkOrg('bt_o90', 'bt_u90'), plan: 'pro', stripeCustomerId: 'cus_stale90' },
+  { ...mkOrg('bt_o91', 'bt_u91'), plan: 'pro', stripeCustomerId: 'cus_stale91' },
+]);
+await db.insert(orgMembers).values([
+  { id: 'bt_m90', orgId: 'bt_o90', userId: 'bt_u90', role: 'owner' },
+  { id: 'bt_m91', orgId: 'bt_o91', userId: 'bt_u91', role: 'owner' },
+]);
+const checkoutAs = (n: string, plan = 'pro') => app.inject({ method: 'POST', url: '/v1/billing/checkout', payload: { plan }, headers: { 'x-user': `bt_u${n}`, 'x-org': `bt_o${n}` } });
+const gateCustomer = (id: string) => {
+  let reached!: () => void;
+  let release!: () => void;
+  const isReached = new Promise<void>((resolve) => { reached = resolve; });
+  customerGate = { id, reached, release: new Promise<void>((resolve) => { release = resolve; }) };
+  return { isReached, release };
+};
+const liveSubsOf = (customer: string) => [...subs.values()].filter((x) => x.customer === customer && !['canceled', 'incomplete_expired'].includes(x.status));
+
+// (a) The exact interleaving: R2 (a second tab) reads the org and waits on Stripe
+// for the stale customer; R1 runs completely and its trial is paid and synced;
+// only then does Stripe answer R2 (still missing — and a create with the same
+// key would replay R1's customer).
+let gate = gateCustomer('cus_stale90');
+const customersBefore90 = customerCreates.length;
+const sessionsBefore90 = checkoutCreates.length;
+const r2 = checkoutAs('90');
+await gate.isReached;
+const r1 = await checkoutAs('90');
+assert.equal(r1.statusCode, 200, r1.body); assert.equal(r1.json().data.trial, true);
+const cus90 = (await org('bt_o90')).stripeCustomerId!;
+assert.notEqual(cus90, 'cus_stale90');
+assert.equal(customerCreates.at(-1)?.idempotencyKey, 'customer:bt_o90:cus_stale90');
+const s90 = completeSession(r1.json().data.checkoutUrl, 'sub_pb90a');
+const return90 = await app.inject({ method: 'POST', url: '/v1/billing/sync', payload: { sessionId: s90.id }, headers: { 'x-user': 'bt_u90', 'x-org': 'bt_o90' } });
+assert.equal(return90.statusCode, 200, return90.body);
+assert.equal((await org('bt_o90')).subscriptionStatus, 'trialing');
+gate.release();
+const res2 = await r2;
+assert.equal(res2.statusCode, 409, res2.body); assert.equal(res2.json().code, 'already_subscribed');
+o = await org('bt_o90');
+assert.equal(o.stripeCustomerId, cus90); assert.equal(o.stripeSubscriptionId, 'sub_pb90a');
+assert.equal(o.subscriptionStatus, 'trialing'); assert.equal(o.plan, 'pro');
+assert.equal(customerCreates.length, customersBefore90 + 1); assert.equal(checkoutCreates.length, sessionsBefore90 + 1);
+assert.equal(openSessionsOf('bt_o90').length, 0); assert.deepEqual(liveSubsOf(cus90).map((x) => x.id), ['sub_pb90a']);
+const row90 = await checkoutOf('bt_o90');
+assert.equal(row90.sessionId, s90.id); assert.equal(row90.status, 'mirrored'); assert.equal(row90.subscriptionId, 'sub_pb90a');
+ok('slow check of a stale customer while another request replaced it, issued a trial and had it paid → 409, mirror kept, one customer, one session, one subscription');
+
+// (b) Same, but Stripe answers R2 before the return or any webhook: the
+// subscription exists only at Stripe.
+gate = gateCustomer('cus_stale91');
+const sessionsBefore91 = checkoutCreates.length;
+const r2b = checkoutAs('91');
+await gate.isReached;
+const r1b = await checkoutAs('91');
+assert.equal(r1b.statusCode, 200, r1b.body);
+const s91 = completeSession(r1b.json().data.checkoutUrl, 'sub_pb91a');
+gate.release();
+const res2b = await r2b;
+assert.equal(res2b.statusCode, 409, res2b.body); assert.equal(res2b.json().code, 'already_subscribed');
+o = await org('bt_o91');
+assert.equal(o.stripeSubscriptionId, 'sub_pb91a'); assert.equal(o.subscriptionStatus, 'trialing');
+assert.equal(checkoutCreates.length, sessionsBefore91 + 1); assert.equal(openSessionsOf('bt_o91').length, 0);
+assert.equal((await checkoutOf('bt_o91')).status, 'mirrored'); assert.equal(s91.status, 'complete');
+ok('…and when nothing was synced yet: the paid session is found complete, mirrored, 409, no second session');
+
+// (c) The customer was deleted at Stripe while its subscription still bills,
+// behind a stale non-live mirror: refused, nothing replaced or cleared.
+await db.insert(organizations).values({ ...mkOrg('bt_o92', 'bt_u92'), plan: 'pro', stripeCustomerId: 'cus_92', stripeSubscriptionId: 'sub_92', subscriptionStatus: 'unpaid', activatedAt: NOW });
+await db.insert(orgMembers).values({ id: 'bt_m92', orgId: 'bt_o92', userId: 'bt_u92', role: 'owner' });
+customers.set('cus_92', { id: 'cus_92', deleted: true });
+subs.set('sub_92', { id: 'sub_92', status: 'active', customer: 'cus_92', cancel_at_period_end: false, metadata: { orgId: 'bt_o92' }, items: { data: [{ price: { id: 'price_pro_test' }, current_period_end: PERIOD_END }] } });
+const customersBefore92 = customerCreates.length;
+const sessionsBefore92 = checkoutCreates.length;
+res = await checkoutAs('92', 'business');
+assert.equal(res.statusCode, 409, res.body); assert.equal(res.json().code, 'already_subscribed');
+o = await org('bt_o92');
+assert.equal(o.stripeSubscriptionId, 'sub_92'); assert.equal(o.subscriptionStatus, 'active'); assert.equal(o.plan, 'pro');
+assert.equal(customerCreates.length, customersBefore92); assert.equal(checkoutCreates.length, sessionsBefore92);
+ok('customer deleted at Stripe while its subscription still bills → 409, that subscription mirrored, no customer or session created');
+// Stripe cancels a deleted customer's subscriptions: then a new customer and session are fine.
+subs.get('sub_92')!.status = 'canceled';
+await billing.syncSubscription('sub_92', NOW);
+res = await checkoutAs('92', 'business');
+assert.equal(res.statusCode, 200, res.body); assert.equal(res.json().data.trial, false);
+o = await org('bt_o92');
+assert.equal(customerCreates.at(-1)?.idempotencyKey, 'customer:bt_o92:cus_92'); assert.notEqual(o.stripeCustomerId, 'cus_92');
+assert.equal(o.stripeSubscriptionId, 'sub_92'); assert.equal(o.subscriptionStatus, 'canceled');
+ok('…once Stripe reports it canceled: a new customer and a paid session, the ended subscription still on record');
+
+// (d) A subscription the mirror does not know (created at Stripe directly) while
+// a session is open: the URL is not handed out again, the session is expired.
+await db.insert(organizations).values({ ...mkOrg('bt_o93', 'bt_u93'), plan: 'pro' });
+await db.insert(orgMembers).values({ id: 'bt_m93', orgId: 'bt_o93', userId: 'bt_u93', role: 'owner' });
+customers.set('cus_o93', { id: 'cus_o93' });
+res = await checkoutAs('93');
+assert.equal(res.statusCode, 200, res.body);
+const s93 = sessionByUrl(res.json().data.checkoutUrl);
+subs.set('sub_93x', { id: 'sub_93x', status: 'past_due', customer: 'cus_o93', cancel_at_period_end: false, metadata: { orgId: 'bt_o93' }, items: { data: [{ price: { id: 'price_pro_test' }, current_period_end: PERIOD_END }] } });
+res = await checkoutAs('93');
+assert.equal(res.statusCode, 409, res.body); assert.equal(res.json().code, 'already_subscribed');
+assert.equal(s93.status, 'expired'); assert.equal(openSessionsOf('bt_o93').length, 0);
+o = await org('bt_o93');
+assert.equal(o.stripeSubscriptionId, 'sub_93x'); assert.equal(o.subscriptionStatus, 'past_due');
+ok('a live subscription the mirror does not know → the open session is expired instead of reused, the subscription mirrored, 409');
+
+// (e) A checkout completing on a subscription Stripe no longer knows no longer blocks for ever.
+await db.insert(organizations).values([{ ...mkOrg('bt_o94', 'bt_u94'), plan: 'pro' }, { ...mkOrg('bt_o95', 'bt_u95'), plan: 'pro' }]);
+await db.insert(orgMembers).values({ id: 'bt_m94', orgId: 'bt_o94', userId: 'bt_u94', role: 'owner' });
+customers.set('cus_o94', { id: 'cus_o94' });
+await db.insert(checkoutReservations).values([
+  { orgId: 'bt_o94', sessionId: 'cs_gone94', plan: 'pro', trial: 0, status: 'completing', subscriptionId: 'sub_gone94' },
+  { orgId: 'bt_o95', sessionId: 'cs_gone95', plan: 'pro', trial: 0, status: 'completing', subscriptionId: 'sub_gone95' },
+]);
+res = await checkoutAs('94');
+assert.equal(res.statusCode, 200, res.body);
+const row94 = await checkoutOf('bt_o94');
+assert.equal(row94.status, 'open'); assert.equal(row94.sessionId, sessionByUrl(res.json().data.checkoutUrl).id);
+await billing.handleStripeEvent({ id: 'evt_bt_95', type: 'checkout.session.completed', data: { object: { id: 'cs_gone95', client_reference_id: 'bt_o95', subscription: 'sub_gone95' } } } as never);
+assert.equal((await checkoutOf('bt_o95')).status, 'mirrored');
+ok('completing on a subscription Stripe no longer knows → settled (checkout or its event), a new session can be issued');
+
+// (f) The nightly reconcile also syncs a paid checkout the org does not track yet.
+await db.insert(organizations).values({ ...mkOrg('bt_o96', 'bt_u96'), plan: 'pro' });
+subs.set('sub_96', { id: 'sub_96', status: 'trialing', customer: 'cus_o96', cancel_at_period_end: false, metadata: { orgId: 'bt_o96' }, trial_start: Math.floor(Date.now() / 1000), items: { data: [{ price: { id: 'price_pro_test' }, current_period_end: TRIAL_END }] } });
+await db.insert(checkoutReservations).values({ orgId: 'bt_o96', sessionId: 'cs_96', plan: 'pro', trial: 1, status: 'completing', subscriptionId: 'sub_96' });
+const { runReconcile } = await import('../src/services/billing-reconcile.js');
+await runReconcile({ info() {}, warn() {}, error() {} });
+o = await org('bt_o96');
+assert.equal(o.stripeSubscriptionId, 'sub_96'); assert.equal(o.subscriptionStatus, 'trialing');
+assert.equal((await checkoutOf('bt_o96')).status, 'mirrored');
+ok('the nightly reconcile mirrors a completing checkout whose org tracks nothing yet');
 
 await app.close();
 
