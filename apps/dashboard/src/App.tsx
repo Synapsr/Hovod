@@ -1,5 +1,14 @@
 import { Suspense, lazy, type ReactNode } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
+import {
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  createBrowserRouter,
+  createRoutesFromElements,
+  useLocation,
+  useRouteError,
+} from 'react-router-dom';
 import { isLoggedIn } from './lib/auth.js';
 import { SettingsProvider } from './lib/settings-context.js';
 import { I18nProvider } from './lib/i18n/index.js';
@@ -58,49 +67,69 @@ function PublicFallback() {
   return <div className="min-h-screen bg-background" />;
 }
 
+/** Providers that need the router (the current path), around every page. */
+function RootLayout() {
+  return (
+    <RouteAwareSettings>
+      <ToastProvider>
+        <Outlet />
+      </ToastProvider>
+    </RouteAwareSettings>
+  );
+}
+
+/** A page that fails to render reaches the app's own error boundary, as before. */
+function RethrowRouteError(): never {
+  throw useRouteError();
+}
+
+/*
+ * A data router (rather than <BrowserRouter>) so pages can hold a navigation
+ * with `useBlocker`: links, Back/Forward and programmatic navigation alike.
+ */
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <Route element={<RootLayout />} errorElement={<RethrowRouteError />}>
+      {/* Public routes — no sidebar */}
+      <Route path="/embed/:playbackId" element={<Suspense fallback={<PublicFallback />}><EmbedPlayer /></Suspense>} />
+      <Route path="/watch/:playbackId" element={<Suspense fallback={<PublicFallback />}><WatchPage /></Suspense>} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+      <Route path="/invite/:token" element={<InvitePage />} />
+      {/* Stripe's cancel_url — reachable without a session so a closed tab still lands somewhere sane */}
+      <Route path="/billing/cancel" element={<BillingCancelPage />} />
+      {UiShowcase && <Route path="/dev/ui" element={<Suspense fallback={<PublicFallback />}><UiShowcase /></Suspense>} />}
+
+      {/* Signed in, but outside the gate: this page is what makes the org active */}
+      <Route element={<AuthGuard />}>
+        <Route path="/billing/success" element={<BillingSuccessPage />} />
+      </Route>
+
+      {/* Dashboard routes — with sidebar */}
+      <Route element={<AuthGuard />}>
+        <Route element={<SubscriptionGate />}>
+          <Route element={<DashboardLayout />}>
+            <Route index element={<Navigate to="/videos" replace />} />
+            <Route path="/videos" element={<VideosPage />} />
+            <Route path="/videos/new" element={<NewVideoPage />} />
+            <Route path="/videos/:id" element={<VideoDetailPage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/api-keys" element={<ApiKeysPage />} />
+            <Route path="/members" element={<MembersPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
+        </Route>
+      </Route>
+    </Route>,
+  ),
+);
+
 export function App() {
   return (
     <I18nProvider>
-    <BrowserRouter>
-    <RouteAwareSettings>
-    <ToastProvider>
-      <Routes>
-        {/* Public routes — no sidebar */}
-        <Route path="/embed/:playbackId" element={<Suspense fallback={<PublicFallback />}><EmbedPlayer /></Suspense>} />
-        <Route path="/watch/:playbackId" element={<Suspense fallback={<PublicFallback />}><WatchPage /></Suspense>} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/signup" element={<SignupPage />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
-        <Route path="/invite/:token" element={<InvitePage />} />
-        {/* Stripe's cancel_url — reachable without a session so a closed tab still lands somewhere sane */}
-        <Route path="/billing/cancel" element={<BillingCancelPage />} />
-        {UiShowcase && <Route path="/dev/ui" element={<Suspense fallback={<PublicFallback />}><UiShowcase /></Suspense>} />}
-
-        {/* Signed in, but outside the gate: this page is what makes the org active */}
-        <Route element={<AuthGuard />}>
-          <Route path="/billing/success" element={<BillingSuccessPage />} />
-        </Route>
-
-        {/* Dashboard routes — with sidebar */}
-        <Route element={<AuthGuard />}>
-          <Route element={<SubscriptionGate />}>
-            <Route element={<DashboardLayout />}>
-              <Route index element={<Navigate to="/videos" replace />} />
-              <Route path="/videos" element={<VideosPage />} />
-              <Route path="/videos/new" element={<NewVideoPage />} />
-              <Route path="/videos/:id" element={<VideoDetailPage />} />
-              <Route path="/analytics" element={<AnalyticsPage />} />
-              <Route path="/api-keys" element={<ApiKeysPage />} />
-              <Route path="/members" element={<MembersPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-            </Route>
-          </Route>
-        </Route>
-      </Routes>
-    </ToastProvider>
-    </RouteAwareSettings>
-    </BrowserRouter>
+      <RouterProvider router={router} />
     </I18nProvider>
   );
 }

@@ -1,22 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
 import type { Chapter } from '../../lib/types.js';
 import { formatTime } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
-import { Button, IconButton, IconPlus, IconTrash, cn } from '../ui/index.js';
+import { Button, IconButton, IconCircleAlert, IconPlus, IconTrash, cn } from '../ui/index.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 import { IconPlay } from './icons.js';
-import { newChapterStart, sameChapters, startOf, type ChapterRow } from './text-tracks.js';
+import { chapterDraftReducer, initChapterDraft, newChapterRow, newChapterStart, sameChapters, startOf, type ChapterRow } from './text-tracks.js';
 import { useReportDirty } from './unsaved.js';
-
-let nextKey = 1;
-const toRows = (chapters: Chapter[]): ChapterRow[] =>
-  chapters.map((c) => ({ key: nextKey++, title: c.title, start: formatTime(c.startTime), exact: c.startTime }));
 
 interface ChapterEditorProps {
   chapters: Chapter[];
+  /** Version of the stored copy `chapters` comes from. */
+  version: string | null;
   durationSec: number | null;
-  /** Rejects with the reason when the save failed (the rows are kept). */
-  onSave: (chapters: Chapter[]) => Promise<void>;
+  /** Saves over the given version; rejects with the reason when it failed (the rows are kept). */
+  onSave: (chapters: Chapter[], version: string | null) => Promise<void>;
   /** Message to show for a failed save. */
   describeError: (err: unknown) => string | null;
   onSeek: (time: number) => void;
@@ -26,33 +24,42 @@ interface ChapterEditorProps {
 /**
  * Titles and start times, in any order: they are sorted on save, and each
  * chapter ends where the next one starts (the last one at the end of the video).
+ *
+ * The rows remember the stored copy they were edited from, and a save sends
+ * that copy's version. A newer copy (saved in another tab or by someone else)
+ * replaces rows without edits; over edits it is shown next to them and the
+ * user picks: load it, or keep their own edits and replace it on save.
  */
-export function ChapterEditor({ chapters, durationSec, onSave, describeError, onSeek, videoRef }: ChapterEditorProps) {
+export function ChapterEditor({ chapters, version, durationSec, onSave, describeError, onSeek, videoRef }: ChapterEditorProps) {
   const { t } = useT();
-  const [rows, setRows] = useState<ChapterRow[]>(() => toRows(chapters));
+  const [draft, dispatch] = useReducer(chapterDraftReducer, { chapters, version }, initChapterDraft);
+  const { rows, base, conflict } = draft;
   const [state, setState] = useState<SaveState>('idle');
   const [error, setError] = useState<string | null>(null);
   /** Rows whose problems are shown: left once (blur), or all after a save attempt. */
   const [shown, setShown] = useState<ReadonlySet<number>>(() => new Set());
   const [showAll, setShowAll] = useState(false);
   const saving = useRef(false);
+  /** The list a save of this editor is sending: when it lands, it is no change from elsewhere. */
+  const ownSave = useRef<Chapter[] | null>(null);
 
-  // A newer copy (after a save, or loaded after a conflict) replaces the rows
-  // only while they still mirror a loaded copy: unsaved edits are never wiped.
-  const base = useRef(chapters);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
   useEffect(() => {
-    if (chapters === base.current) return;
-    const previous = base.current;
-    base.current = chapters;
-    const current = rowsRef.current;
-    if (sameChapters(current, previous) || sameChapters(current, chapters)) {
-      setRows(toRows(chapters));
-      setShown(new Set());
-      setShowAll(false);
+    dispatch({ type: 'loaded', copy: { chapters, version }, ownSave: ownSave.current });
+  }, [chapters, version]);
+
+  // Rows replaced by a stored copy start without problems shown.
+  useEffect(() => {
+    setShown(new Set());
+    setShowAll(false);
+  }, [draft.reloads]);
+
+  // A newer copy to choose against replaces the "save failed" message.
+  useEffect(() => {
+    if (conflict) {
+      setError(null);
+      setState((s) => (s === 'error' ? 'idle' : s));
     }
-  }, [chapters]);
+  }, [conflict]);
 
   const duration = durationSec ?? Infinity;
 
@@ -70,25 +77,25 @@ export function ChapterEditor({ chapters, durationSec, onSave, describeError, on
     return out;
   }, [rows, duration, t]);
 
-  const dirty = !sameChapters(rows, chapters);
+  const dirty = !sameChapters(rows, base.chapters);
   useReportDirty('chapters', dirty);
 
   const edit = (key: number, patch: Partial<ChapterRow>) => {
     if (state === 'saved' || state === 'error') setState('idle');
     // A retyped time no longer refers to the loaded sub-second start.
     const extra = patch.start !== undefined ? { exact: undefined } : {};
-    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch, ...extra } : r)));
+    dispatch({ type: 'edit', update: (prev) => prev.map((r) => (r.key === key ? { ...r, ...patch, ...extra } : r)) });
   };
 
   const reveal = (key: number) => setShown((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
 
   const add = () => {
     const at = newChapterStart(videoRef.current?.currentTime ?? 0, durationSec);
-    setRows((prev) => [...prev, { key: nextKey++, title: '', start: formatTime(at) }]);
+    dispatch({ type: 'edit', update: (prev) => [...prev, newChapterRow(at)] });
   };
 
   const save = async () => {
-    if (saving.current) return;
+    if (saving.current || conflict) return;
     setShowAll(true);
     if (problems.size > 0) return;
     saving.current = true;
@@ -101,15 +108,17 @@ export function ChapterEditor({ chapters, durationSec, onSave, describeError, on
     }));
     setState('saving');
     setError(null);
+    ownSave.current = next;
     try {
-      // Rows edited while this runs stay as they are (see the effect above).
-      await onSave(next);
+      // Rows edited while this runs stay as they are (see the reducer).
+      await onSave(next, base.version);
       setState('saved');
     } catch (err) {
       setState('error');
       setError(describeError(err));
     } finally {
       saving.current = false;
+      ownSave.current = null;
     }
   };
 
@@ -170,7 +179,7 @@ export function ChapterEditor({ chapters, durationSec, onSave, describeError, on
                       size="sm"
                       label={t.videoDetail.removeChapter.replace('{n}', String(i + 1))}
                       icon={<IconTrash size={15} />}
-                      onClick={() => setRows((prev) => prev.filter((r) => r.key !== row.key))}
+                      onClick={() => dispatch({ type: 'edit', update: (prev) => prev.filter((r) => r.key !== row.key) })}
                     />
                   </span>
                 </div>
@@ -179,6 +188,14 @@ export function ChapterEditor({ chapters, durationSec, onSave, describeError, on
             );
           })}
         </ol>
+      )}
+
+      {conflict && (
+        <ChapterConflict
+          chapters={conflict.chapters}
+          onLoadTheirs={() => { dispatch({ type: 'loadTheirs' }); setState('idle'); }}
+          onKeepMine={() => dispatch({ type: 'keepMine' })}
+        />
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -197,14 +214,45 @@ export function ChapterEditor({ chapters, durationSec, onSave, describeError, on
             variant="ghost"
             size="sm"
             disabled={state === 'saving'}
-            onClick={() => { setRows(toRows(chapters)); setShown(new Set()); setShowAll(false); setState('idle'); }}
+            onClick={() => { dispatch({ type: 'discard' }); setState('idle'); }}
           >
             {t.videoDetail.discard}
           </Button>
         )}
-        <Button variant="primary" size="sm" onClick={save} disabled={!dirty} loading={state === 'saving'}>
+        <Button variant="primary" size="sm" onClick={save} disabled={!dirty || !!conflict} loading={state === 'saving'}>
           {t.videoDetail.saveChapters}
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The newer stored chapters, next to the user's edits, with the two ways out. */
+function ChapterConflict({ chapters, onLoadTheirs, onKeepMine }: { chapters: Chapter[]; onLoadTheirs: () => void; onKeepMine: () => void }) {
+  const { t } = useT();
+  const sorted = [...chapters].sort((a, b) => a.startTime - b.startTime);
+  return (
+    <div role="alert" className="mt-3 rounded-md border border-warning-border bg-warning-subtle px-3 py-3">
+      <p className="flex items-center gap-1.5 text-sm font-bold text-fg">
+        <IconCircleAlert size={15} className="shrink-0 text-warning" />
+        {t.videoDetail.chaptersConflictTitle}
+      </p>
+      <p className="mt-1 text-[13px] text-fg-muted">{t.videoDetail.chaptersConflictBody}</p>
+      {sorted.length === 0 ? (
+        <p className="mt-2 text-[13px] italic text-fg-subtle">{t.videoDetail.chaptersConflictEmpty}</p>
+      ) : (
+        <ol className="mt-2 space-y-1 rounded-md border border-border bg-surface px-2.5 py-2">
+          {sorted.map((c, i) => (
+            <li key={`${c.startTime}-${i}`} className="flex min-w-0 items-baseline gap-2.5 text-[13px]">
+              <span className="shrink-0 font-mono tabular-nums text-fg-muted">{formatTime(c.startTime)}</span>
+              <span className="min-w-0 break-words text-fg">{c.title}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="primary" onClick={onLoadTheirs}>{t.videoDetail.loadTheirs}</Button>
+        <Button size="sm" onClick={onKeepMine}>{t.videoDetail.keepMine}</Button>
       </div>
     </div>
   );

@@ -2,16 +2,18 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Transcript } from '../../lib/types.js';
 import { formatTime } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
-import { Button, SearchInput, cn } from '../ui/index.js';
+import { Button, IconCircleAlert, SearchInput, cn } from '../ui/index.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 import { plural } from './media.js';
-import { cleanCueInput, cleanCueText, draftsAfterSave } from './text-tracks.js';
+import { cleanCueInput, cleanCueText, draftsAfterSave, segmentState, type SegmentDraft, type SegmentState } from './text-tracks.js';
 import { useReportDirty } from './unsaved.js';
 
 interface TranscriptEditorProps {
   transcript: Transcript;
-  /** Rejects with the reason when the save failed (the drafts are kept). */
-  onSave: (next: Transcript) => Promise<void>;
+  /** Version of the stored copy `transcript` comes from. */
+  version: string | null;
+  /** Saves over the given version; rejects with the reason when it failed (the drafts are kept). */
+  onSave: (next: Transcript, version: string | null) => Promise<void>;
   /** Message to show for a failed save. */
   describeError: (err: unknown) => string | null;
   onSeek: (time: number) => void;
@@ -23,10 +25,15 @@ interface TranscriptEditorProps {
  * which rewrites the transcript and the subtitles file the player reads.
  * Drafts are keyed by segment and laid over whatever copy is loaded, so a
  * newer copy never wipes them, and text typed while a save is running stays.
+ * Lines changed elsewhere that this tab did not touch simply show the newer
+ * text; a line changed in both places shows both, and Save waits until the
+ * user has picked one for it.
  */
-export function TranscriptEditor({ transcript, onSave, describeError, onSeek, videoRef }: TranscriptEditorProps) {
+export function TranscriptEditor({ transcript, version, onSave, describeError, onSeek, videoRef }: TranscriptEditorProps) {
   const { t, locale } = useT();
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [drafts, setDrafts] = useState<Record<number, SegmentDraft>>({});
+  /** Drafts a running save is sending: the stored text becoming them is that save landing. */
+  const [sending, setSending] = useState<Record<number, SegmentDraft> | null>(null);
   const [query, setQuery] = useState('');
   const [state, setState] = useState<SaveState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -46,38 +53,75 @@ export function TranscriptEditor({ transcript, onSave, describeError, onSeek, vi
     return () => video.removeEventListener('timeupdate', onTime);
   }, [videoRef, transcript]);
 
-  const isEdited = (id: number, text: string) => {
-    const seg = transcript.segments.find((s) => s.id === id);
-    return !!seg && cleanCueText(seg.text) !== cleanCueText(text);
-  };
+  /** Each segment against the loaded copy (see `segmentState`). */
+  const states = useMemo(() => {
+    const out = new Map<number, SegmentState>();
+    for (const seg of transcript.segments) {
+      out.set(seg.id, segmentState(seg.text, drafts[seg.id], sending?.[seg.id]?.text));
+    }
+    return out;
+  }, [drafts, sending, transcript]);
+  const stateOf = (id: number) => states.get(id) ?? 'clean';
 
-  const changed = useMemo(
-    () => Object.entries(drafts).filter(([id, text]) => isEdited(Number(id), text)).length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [drafts, transcript],
-  );
+  let changed = 0;
+  let conflicts = 0;
+  for (const st of states.values()) {
+    if (st === 'edited' || st === 'conflict') changed++;
+    if (st === 'conflict') conflicts++;
+  }
   useReportDirty('transcript', changed > 0);
+
+  /** What a field shows: the draft, unless the stored text moved on under an untouched draft. */
+  const valueOf = (seg: Transcript['segments'][number]) => {
+    const d = drafts[seg.id];
+    return d && stateOf(seg.id) !== 'stale' ? d.text : seg.text.trim();
+  };
 
   const q = query.trim().toLowerCase();
   const segments = q
-    ? transcript.segments.filter((s) => (drafts[s.id] ?? s.text).toLowerCase().includes(q))
+    ? transcript.segments.filter((s) => valueOf(s).toLowerCase().includes(q))
     : transcript.segments;
 
+  const type = (seg: Transcript['segments'][number], raw: string) => {
+    const text = cleanCueInput(raw);
+    setDrafts((prev) => {
+      const current = prev[seg.id];
+      // A draft starts over the stored text it was typed on; a stale one starts again.
+      const base = current && segmentState(seg.text, current) !== 'stale' ? current.base : cleanCueText(seg.text);
+      return { ...prev, [seg.id]: { text, base } };
+    });
+    if (state === 'saved' || state === 'error') setState('idle');
+  };
+
+  /** Their text for this line: the draft goes. */
+  const takeTheirs = (id: number) => setDrafts((prev) => {
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
+
+  /** Keep this line's draft over their text: saving replaces it, knowingly. */
+  const keepMine = (seg: Transcript['segments'][number]) => setDrafts((prev) => {
+    const d = prev[seg.id];
+    return d ? { ...prev, [seg.id]: { text: d.text, base: cleanCueText(seg.text) } } : prev;
+  });
+
   const save = async () => {
-    if (saving.current) return;
+    if (saving.current || conflicts > 0) return;
     saving.current = true;
     const sent = drafts;
+    setSending(sent);
     setState('saving');
     setError(null);
     const nextSegments = transcript.segments.map((s) => {
-      if (!(s.id in sent) || !isEdited(s.id, sent[s.id])) return s;
+      if (stateOf(s.id) !== 'edited') return s;
       // Word timings belong to the old text: dropped for an edited segment.
-      const next = { ...s, text: cleanCueText(sent[s.id]) };
+      const next = { ...s, text: cleanCueText(sent[s.id].text) };
       delete next.words;
       return next;
     });
     try {
-      await onSave({ ...transcript, segments: nextSegments, text: nextSegments.map((s) => s.text.trim()).filter(Boolean).join(' ') });
+      await onSave({ ...transcript, segments: nextSegments, text: nextSegments.map((s) => s.text.trim()).filter(Boolean).join(' ') }, version);
       // Keep what was typed while the save was running.
       setDrafts((current) => draftsAfterSave(current, sent));
       setState('saved');
@@ -86,10 +130,13 @@ export function TranscriptEditor({ transcript, onSave, describeError, onSeek, vi
       setError(describeError(err));
     } finally {
       saving.current = false;
+      setSending(null);
     }
   };
 
-  const status: SaveState = state === 'saving' || state === 'error' ? state : changed > 0 ? 'dirty' : state === 'saved' ? 'saved' : 'idle';
+  // A refused save that showed lines changed elsewhere: the banner says what to do.
+  const failed = state === 'error' && conflicts === 0;
+  const status: SaveState = state === 'saving' || failed ? state : changed > 0 ? 'dirty' : state === 'saved' ? 'saved' : 'idle';
 
   return (
     <div>
@@ -110,10 +157,12 @@ export function TranscriptEditor({ transcript, onSave, describeError, onSeek, vi
       <ol className="mt-3 max-h-[560px] divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
         {segments.map((seg) => {
           const time = formatTime(seg.start);
-          const value = drafts[seg.id] ?? seg.text.trim();
-          const edited = seg.id in drafts && isEdited(seg.id, drafts[seg.id]);
+          const value = valueOf(seg);
+          const st = stateOf(seg.id);
+          const edited = st === 'edited' || st === 'conflict';
+          const conflictId = `segment-conflict-${seg.id}`;
           return (
-            <li key={seg.id} className={cn('flex gap-3 px-3 py-2.5', seg.id === activeId && 'bg-accent-subtle')}>
+            <li key={seg.id} className={cn('flex flex-wrap gap-x-3 gap-y-2 px-3 py-2.5', seg.id === activeId && 'bg-accent-subtle')}>
               <button
                 type="button"
                 onClick={() => onSeek(seg.start)}
@@ -126,17 +175,24 @@ export function TranscriptEditor({ transcript, onSave, describeError, onSeek, vi
                 value={value}
                 rows={Math.min(5, Math.max(1, Math.ceil(value.length / 60)))}
                 aria-label={t.videoDetail.segmentAt.replace('{time}', time)}
-                onChange={(e) => {
-                  const text = cleanCueInput(e.target.value);
-                  setDrafts((prev) => ({ ...prev, [seg.id]: text }));
-                  if (state === 'saved' || state === 'error') setState('idle');
-                }}
+                aria-describedby={st === 'conflict' ? conflictId : undefined}
+                onChange={(e) => type(seg, e.target.value)}
                 className={cn(
                   'min-w-0 flex-1 resize-y rounded-sm [field-sizing:content] border border-transparent bg-transparent px-1.5 py-1 text-sm leading-relaxed text-fg',
                   'hover:border-border-strong focus:border-focus-ring',
                   edited && 'border-warning-border bg-warning-subtle/40',
                 )}
               />
+              {st === 'conflict' && (
+                <div id={conflictId} className="basis-full rounded-md border border-warning-border bg-warning-subtle px-3 py-2 sm:ml-[3.25rem]">
+                  <p className="text-xs font-semibold text-fg-muted">{t.videoDetail.changedElsewhere}</p>
+                  <p className="mt-0.5 whitespace-pre-line break-words text-sm text-fg">{seg.text.trim()}</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => { takeTheirs(seg.id); setState('idle'); }}>{t.videoDetail.useTheirText}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { keepMine(seg); setState('idle'); }}>{t.videoDetail.keepMine}</Button>
+                  </div>
+                </div>
+              )}
             </li>
           );
         })}
@@ -145,6 +201,13 @@ export function TranscriptEditor({ transcript, onSave, describeError, onSeek, vi
         )}
       </ol>
 
+      {conflicts > 0 && (
+        <p role="alert" className="mt-3 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-[13px] font-semibold text-fg">
+          <IconCircleAlert size={15} className="mt-0.5 shrink-0 text-warning" />
+          {plural(locale, conflicts, { one: t.videoDetail.transcriptConflictOne, other: t.videoDetail.transcriptConflictOther })}
+        </p>
+      )}
+
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
         <SaveStatus state={status} error={error} className="mr-auto" />
         {changed > 0 && (
@@ -152,7 +215,7 @@ export function TranscriptEditor({ transcript, onSave, describeError, onSeek, vi
             {t.videoDetail.discard}
           </Button>
         )}
-        <Button variant="primary" size="sm" onClick={save} disabled={changed === 0} loading={state === 'saving'}>
+        <Button variant="primary" size="sm" onClick={save} disabled={changed === 0 || conflicts > 0} loading={state === 'saving'}>
           {t.videoDetail.saveTranscript}
         </Button>
       </div>

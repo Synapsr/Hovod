@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useBlocker, type BlockerFunction } from 'react-router-dom';
 import { useT } from '../../lib/i18n/index.js';
 import { ConfirmDialog } from '../ui/index.js';
+import { leaveNeedsConfirm } from './leave.js';
 
 /* ─── Which editors hold unsaved changes ─────────────────── */
 
@@ -40,24 +41,35 @@ export function useDirtyRegistry() {
 
 /**
  * While `dirty`, anything that would drop the edits asks first: switching tabs
- * (through `guard`), following an in-app link, Back/Forward, and closing or
- * reloading the browser tab (the browser's own prompt).
- *
- * The app uses a declarative router, which has no navigation blocker, so links
- * are intercepted before the router sees the click and Back/Forward is undone
- * and replayed once the user agrees.
+ * (through `guard`), every in-app navigation (links, Back/Forward, `navigate`),
+ * held by the router before it happens, and closing or reloading the browser
+ * tab (the browser's own prompt). Leaving after "Discard" navigates once.
  */
 export function useLeaveGuard(dirty: boolean) {
   const { t } = useT();
-  const navigate = useNavigate();
-  const location = useLocation();
   const [pending, setPending] = useState<{ proceed: () => void; cancel?: () => void } | null>(null);
-  const bypassPop = useRef(false);
+  /** Set while a navigation the user already agreed to runs (a guarded tab switch). */
+  const agreed = useRef(false);
+
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) => !agreed.current && leaveNeedsConfirm(dirty, currentLocation, nextLocation),
+    [dirty],
+  );
+  const blocker = useBlocker(shouldBlock);
 
   /** Runs `action` now, or after the user agrees to drop the edits. */
   const guard = useCallback((action: () => void, onCancel?: () => void) => {
-    if (!dirty) action();
-    else setPending({ proceed: action, cancel: onCancel });
+    const run = () => {
+      // The router checks its blocker synchronously when the navigation starts.
+      agreed.current = true;
+      try {
+        action();
+      } finally {
+        agreed.current = false;
+      }
+    };
+    if (!dirty) run();
+    else setPending({ proceed: run, cancel: onCancel });
   }, [dirty]);
 
   // Closing or reloading the tab.
@@ -71,73 +83,35 @@ export function useLeaveGuard(dirty: boolean) {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
 
-  // In-app links (sidebar, breadcrumbs…): stopped before the router handles the click.
+  // The edits were saved or discarded while a navigation was held: let it go.
   useEffect(() => {
-    if (!dirty) return;
-    const onClick = (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const anchor = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!anchor || anchor.hasAttribute('download')) return;
-      if (anchor.target && anchor.target !== '_self') return;
-      const url = new URL(anchor.href, window.location.href);
-      // Other sites unload the page: the beforeunload prompt covers them.
-      if (url.origin !== window.location.origin) return;
-      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPending({ proceed: () => navigate(`${url.pathname}${url.search}${url.hash}`) });
-    };
-    document.addEventListener('click', onClick, true);
-    return () => document.removeEventListener('click', onClick, true);
-  }, [dirty, navigate]);
+    if (blocker.state === 'blocked' && !dirty) blocker.proceed();
+  }, [blocker, dirty]);
 
-  // Back / Forward: undone before the router sees it, replayed if the user agrees.
-  useEffect(() => {
-    if (!dirty) return;
-    const here = (window.history.state as { idx?: unknown } | null)?.idx;
-    let restoring = false;
-    const onPopState = (e: PopStateEvent) => {
-      if (bypassPop.current) {
-        bypassPop.current = false;
-        return;
-      }
-      if (restoring) {
-        restoring = false;
-        e.stopImmediatePropagation();
-        return;
-      }
-      const target = (e.state as { idx?: unknown } | null)?.idx;
-      if (typeof here !== 'number' || typeof target !== 'number' || target === here) return;
-      e.stopImmediatePropagation();
-      const delta = here - target;
-      restoring = true;
-      window.history.go(delta);
-      setPending({
-        proceed: () => {
-          bypassPop.current = true;
-          window.history.go(-delta);
-        },
-      });
-    };
-    window.addEventListener('popstate', onPopState, true);
-    return () => window.removeEventListener('popstate', onPopState, true);
-  }, [dirty, location.key]);
+  const held = blocker.state === 'blocked' && dirty;
+  const open = pending !== null || held;
 
-  const dialog = pending ? (
+  const dialog = open ? (
     <ConfirmDialog
       title={t.videoDetail.leaveTitle}
       description={t.videoDetail.leaveDescription}
       confirmLabel={t.videoDetail.leaveConfirm}
       cancelLabel={t.videoDetail.leaveCancel}
       onClose={() => {
-        const cancel = pending.cancel;
-        setPending(null);
-        cancel?.();
+        if (pending) {
+          const cancel = pending.cancel;
+          setPending(null);
+          cancel?.();
+        }
+        if (blocker.state === 'blocked') blocker.reset();
       }}
       onConfirm={() => {
-        const proceed = pending.proceed;
-        setPending(null);
-        proceed();
+        if (pending) {
+          const proceed = pending.proceed;
+          setPending(null);
+          proceed();
+        }
+        if (blocker.state === 'blocked') blocker.proceed();
       }}
     />
   ) : null;

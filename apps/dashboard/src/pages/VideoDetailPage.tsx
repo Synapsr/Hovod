@@ -128,7 +128,8 @@ export function VideoDetailPage() {
       </div>
 
       <DirtyReportProvider value={report}>
-        <Tabs value={tab} onValueChange={changeTab} items={tabs} label={t.videoDetail.sections} className="mt-8">
+        {/* Keyed by video: no editor state carries over to another video. */}
+        <Tabs key={asset.id} value={tab} onValueChange={changeTab} items={tabs} label={t.videoDetail.sections} className="mt-8">
           <TabPanel value="overview" className="pt-6">
             <OverviewTab asset={asset} onChangeThumbnail={() => setThumbnailOpen(true)} posterVersion={posterVersion} />
           </TabPanel>

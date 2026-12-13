@@ -9,7 +9,7 @@
     "start": "vite preview --host 0.0.0.0 --port 3001",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "node --import tsx --test scripts/test-metadata.mts scripts/test-accent.mts scripts/test-i18n.mts scripts/test-format.mts scripts/test-locale-switch.mts scripts/test-text-tracks.mts",
+    "test": "node --import tsx --test scripts/test-metadata.mts scripts/test-accent.mts scripts/test-i18n.mts scripts/test-format.mts scripts/test-locale-switch.mts scripts/test-text-tracks.mts scripts/test-leave-guard.mts",
     "i18n:report": "tsx scripts/i18n-report.mts"
   },
   "dependencies": {

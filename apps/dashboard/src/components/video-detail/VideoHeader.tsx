@@ -28,6 +28,7 @@ import { VideoSettingsModal } from '../VideoSettingsModal.js';
 import { assetKey, useUpdateAsset } from './data.js';
 import { DownloadMenu } from './DownloadMenu.js';
 import { IconArrowLeft, IconExternalLink, IconImage } from './icons.js';
+import { LEAVE_WITHOUT_ASKING } from './leave.js';
 
 /** A delete the API refused, in words the person can act on. */
 export function deleteErrorMessage(err: unknown, t: Translations): string {
@@ -67,7 +68,8 @@ export function VideoHeader({ asset, manifestUrl, onChangeThumbnail }: VideoHead
     queryClient.removeQueries({ queryKey: assetKey(asset.id) });
     queryClient.invalidateQueries({ queryKey: ['assets'] });
     toast({ title: t.videoDetail.deleted, tone: 'success' });
-    navigate('/videos');
+    // The video and its edits are gone: nothing left to confirm.
+    navigate('/videos', { state: LEAVE_WITHOUT_ASKING });
   };
 
   return (

@@ -32,6 +32,8 @@ interface CaptionsTabProps {
   onSubtitlesChanged: () => void;
 }
 
+const NO_CHAPTERS: Chapter[] = [];
+
 /** `?v=` so a download right after an edit never gets a cached copy. */
 function withVersion(url: string, version: string | null) {
   return version ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}` : url;
@@ -64,13 +66,14 @@ export function CaptionsTab({ asset, playback, videoRef, onSeek, onSubtitlesChan
     return err instanceof Error && err.message ? err.message : null;
   };
 
-  const saveTranscript = async (next: Transcript) => {
-    await saveTranscriptMutation.mutateAsync({ transcript: next, version: transcript.data?.version ?? null });
+  // Each editor says which stored copy its edits were made over.
+  const saveTranscript = async (next: Transcript, version: string | null) => {
+    await saveTranscriptMutation.mutateAsync({ transcript: next, version });
     onSubtitlesChanged();
   };
 
-  const saveChapters = async (next: Chapter[]) => {
-    await saveChaptersMutation.mutateAsync({ chapters: next, version: chapters.data?.version ?? null });
+  const saveChapters = async (next: Chapter[], version: string | null) => {
+    await saveChaptersMutation.mutateAsync({ chapters: next, version });
   };
 
   /**
@@ -129,6 +132,7 @@ export function CaptionsTab({ asset, playback, videoRef, onSeek, onSubtitlesChan
           ) : (
             <TranscriptEditor
               transcript={transcript.data.transcript}
+              version={transcript.data.version}
               onSave={saveTranscript}
               describeError={describeError}
               onSeek={onSeek}
@@ -146,7 +150,8 @@ export function CaptionsTab({ asset, playback, videoRef, onSeek, onSubtitlesChan
             <LoadError onRetry={() => chapters.refetch()} />
           ) : (
             <ChapterEditor
-              chapters={chapters.data?.chapters ?? []}
+              chapters={chapters.data?.chapters ?? NO_CHAPTERS}
+              version={chapters.data?.version ?? null}
               durationSec={asset.durationSec}
               onSave={saveChapters}
               describeError={describeError}
