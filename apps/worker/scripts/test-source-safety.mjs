@@ -70,10 +70,11 @@ test('archive deadline includes transfer time at 1 MiB/s', () => {
 
 const dbTest = { skip: !process.env.HOVOD_TEST_DATABASE_URL };
 
-async function pendingArchive(t) {
+async function pendingArchive(t, name = 'input.mp4') {
   const dir = await scratch(t);
   await mkdir(path.join(dir, 'clip'));
-  const file = path.join(dir, 'clip/input.mp4');
+  const file = path.join(dir, 'clip', name);
+  const key = `${S3_PATHS.SOURCES_PREFIX}/clip/${name}`;
   await writeFile(file, 'video');
   const { db, pool } = createDb(process.env.HOVOD_TEST_DATABASE_URL, { connectionLimit: 1 });
   t.after(() => pool.end());
@@ -81,7 +82,7 @@ async function pendingArchive(t) {
     id VARCHAR(36) PRIMARY KEY, source_key VARCHAR(512), status VARCHAR(32), metadata JSON,
     error_message VARCHAR(1024), updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   )`);
-  await pool.query("INSERT INTO assets VALUES ('clip', 'key', ?, JSON_OBJECT('other', 42), NULL, NOW())", [ASSET_STATUS.READY]);
+  await pool.query("INSERT INTO assets VALUES ('clip', ?, ?, JSON_OBJECT('other', 42), NULL, NOW())", [key, ASSET_STATUS.READY]);
   await db.update(assets).set({ metadata: initialArchiveMetadata(5) });
   const state = async () => {
     const [[row]] = await pool.query('SELECT metadata, status, error_message FROM assets');
@@ -93,7 +94,7 @@ async function pendingArchive(t) {
   };
   const expire = () => pool.query("UPDATE assets SET metadata = JSON_SET(metadata, '$.sourceArchive.due', 0)");
   const sweep = (send, live = false) => retryArchives(db, { send }, 'bucket', dir, async () => live);
-  return { dir, file, db, pool, state, expire, sweep };
+  return { dir, file, key, db, pool, state, expire, sweep };
 }
 
 test('pending archives survive failures, skip live jobs and retry once across concurrent sweeps', dbTest, async (t) => {
@@ -119,6 +120,38 @@ test('pending archives survive failures, skip live jobs and retry once across co
   assert.equal(puts, 2);
   assert.equal(await state(), undefined);
   assert.deepEqual(await readdir(dir), []);
+});
+
+test('the file named by the source key is archived, then the whole upload directory is removed', dbTest, async (t) => {
+  const { dir, key, state, sweep } = await pendingArchive(t, 'input.Ab3_x-9.mp4');
+  // A stray attempt file that never committed, and a legacy name: neither is the source
+  await writeFile(path.join(dir, 'clip', 'input.mp4'), 'stale');
+  await writeFile(path.join(dir, 'clip', 'input.zz9.mp4'), 'other attempt');
+  const puts = [];
+  await sweep(async (command) => {
+    if (command instanceof PutObjectCommand) {
+      let body = '';
+      for await (const chunk of command.input.Body) body += chunk;
+      puts.push([command.input.Key, body]);
+      return {};
+    }
+    return { ContentLength: 5 };
+  });
+  assert.deepEqual(puts, [[key, 'video']]);
+  assert.equal(await state(), undefined);
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test('a source key that is not a direct upload file is never archived', dbTest, async (t) => {
+  const { pool, state, sweep, file } = await pendingArchive(t);
+  for (const bad of ['key', 'sources/other/input.mp4', 'sources/clip/../clip/input.mp4', 'sources/clip/source.mov']) {
+    await pool.query("UPDATE assets SET source_key = ?, metadata = JSON_SET(metadata, '$.sourceArchive.due', 0, '$.sourceArchive.status', ?)", [bad, SOURCE_ARCHIVE.PENDING]);
+    let sends = 0;
+    await sweep(async () => { sends++; return {}; });
+    assert.equal(sends, 0, bad);
+    assert.equal((await state()).status, SOURCE_ARCHIVE.PENDING, bad);
+    assert.equal(await readFile(file, 'utf8'), 'video');
+  }
 });
 
 test('a deletion between selection and claim prevents the PUT', dbTest, async (t) => {

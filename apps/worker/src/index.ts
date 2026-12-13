@@ -20,6 +20,7 @@ import {
   usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
 } from '@hovod/db';
 import { initialArchiveMetadata, retryArchives } from './archive.js';
+import { localUploadPath } from './source-path.js';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
@@ -412,24 +413,10 @@ async function fetchPublicUrl(rawUrl: string, signal: AbortSignal): Promise<Resp
   throw new UnrecoverableError(`Source URL redirected more than ${MAX_IMPORT_REDIRECTS} times`);
 }
 
-/**
- * The direct-upload file of this asset on the shared volume: the one named by
- * the `source_key` committed with the upload (`input.<attempt>.mp4`, or
- * `input.mp4` for older uploads). Any other file in the directory belongs to an
- * attempt that did not commit and is never read.
- */
-const LOCAL_SOURCE_NAME = /^input(?:\.[A-Za-z0-9_-]{1,32})?\.mp4$/;
-function localUploadPath(asset: typeof assets.$inferSelect): string | null {
-  const prefix = `${S3_PATHS.SOURCES_PREFIX}/${asset.id}/`;
-  if (!asset.sourceKey?.startsWith(prefix)) return null;
-  const name = asset.sourceKey.slice(prefix.length);
-  return LOCAL_SOURCE_NAME.test(name) ? path.join(env.UPLOAD_DIR, asset.id, name) : null;
-}
-
 async function resolveSource(asset: typeof assets.$inferSelect, tmpDir: string): Promise<ResolvedSource> {
   /* Local shared volume → URL → S3 fallback */
   // Reprocessing an unarchived original must prefer the local copy and restart archival on success.
-  const localSourcePath = localUploadPath(asset);
+  const localSourcePath = localUploadPath(env.UPLOAD_DIR, asset.id, asset.sourceKey);
   if (localSourcePath) {
     try {
       const localStat = await stat(localSourcePath);

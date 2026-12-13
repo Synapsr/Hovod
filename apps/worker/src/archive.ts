@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, open, rm, rmdir, unlink } from 'node:fs/promises';
+import { lstat, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { and, eq, sql } from 'drizzle-orm';
 import { assets, ASSET_STATUS, SOURCE_ARCHIVE } from '@hovod/db';
+import { localUploadPath } from './source-path.js';
 import type { DrizzleInstance } from './types.js';
 
 const MAX_ATTEMPTS = 8;
@@ -113,16 +114,20 @@ export async function retryArchives(db: DrizzleInstance, s3: S3Client, bucket: s
         .where(owned).catch((err) => console.warn(`[worker] Archive heartbeat failed for ${id}: ${err.message}`));
     }, 60_000);
 
-    const file = path.join(uploadDir, id, 'input.mp4');
+    // The committed upload file named by the source key (input.<attempt>.mp4)
+    const dir = path.join(uploadDir, id);
+    const file = localUploadPath(uploadDir, id, key);
     try {
-      if (!key) throw new Error('Missing source key');
+      if (!key || !file) throw new Error('Missing or invalid source key');
       const result = await archiveSource(s3, bucket, key, file, Number(row.bytes));
       const [confirmed] = await db.update(assets).set({ metadata: clearArchive })
         .where(and(owned, eq(assets.sourceKey, key)));
       if (confirmed.affectedRows) {
         if (result === 'missing') console.error(`[worker] Original missing locally and in storage for ${id}`);
         if (result === 'uploaded') {
-          await unlink(file).then(() => rmdir(path.dirname(file))).catch((err) =>
+          // The asset is ready, so no upload can start in this directory: a stray
+          // attempt file left behind must not keep it alive forever.
+          await rm(dir, { recursive: true, force: true }).catch((err) =>
             console.warn(`[worker] Archive verified for ${id}, local cleanup failed: ${err.message}`));
         }
         continue;
@@ -150,7 +155,7 @@ export async function retryArchives(db: DrizzleInstance, s3: S3Client, bucket: s
     const [asset] = await db.select({ id: assets.id }).from(assets).where(eq(assets.id, id));
     if (!asset) {
       await Promise.all([
-        rm(path.dirname(file), { recursive: true, force: true }),
+        rm(dir, { recursive: true, force: true }),
         key && s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })),
       ]).catch((err) => console.error(`[worker] Failed to clean up deleted archive ${id}: ${err.message}`));
     }
