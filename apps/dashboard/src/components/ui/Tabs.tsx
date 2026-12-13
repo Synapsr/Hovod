@@ -5,8 +5,11 @@ import { cn } from './cn.js';
 export interface TabItem {
   value: string;
   label: ReactNode;
-  /** Count chip after the label (totals across all pages, not just the visible one). */
-  count?: number;
+  /**
+   * Count chip after the label (totals across all pages, not just the visible
+   * one). A string carries a formatted or partial figure, such as "2,000+".
+   */
+  count?: number | string;
   icon?: ReactNode;
   disabled?: boolean;
 }

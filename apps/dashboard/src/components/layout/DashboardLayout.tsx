@@ -200,7 +200,8 @@ export function DashboardLayout() {
           </header>
         </div>
 
-        <main id="main" tabIndex={-1} className="flex-1 outline-none">
+        {/* Bottom room for the upload tray while it is shown (set by the tray). */}
+        <main id="main" tabIndex={-1} className="flex-1 pb-[var(--hv-tray-clearance,0px)] outline-none">
           <div className="px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
             <div className="mx-auto max-w-6xl">
               <Outlet />
