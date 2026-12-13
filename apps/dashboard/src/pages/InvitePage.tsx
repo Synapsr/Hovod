@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api.js';
-import { isLoggedIn, setToken } from '../lib/auth.js';
+import { getUser, isLoggedIn, setToken } from '../lib/auth.js';
 import { useT } from '../lib/i18n/index.js';
 import { AuthError, AuthField, AuthNotice, AuthShell, AuthSubmit, PasswordField, authLinkClass } from '../components/AuthShell.js';
 import { Skeleton } from '../components/ui/index.js';
@@ -17,6 +17,7 @@ import type { InvitePreview, MeData } from '../lib/types.js';
 export function InvitePage() {
   const { t, locale } = useT();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { token = '' } = useParams();
 
   const [name, setName] = useState('');
@@ -31,10 +32,13 @@ export function InvitePage() {
     retry: false,
   });
 
-  // Who this browser is signed in as, if anyone (a 401 just means nobody).
+  // Who this browser is signed in as, if anyone (a 401 just means nobody). Keyed
+  // by the session's account, so another sign-in in this tab is never answered
+  // from the previous one's cache.
   const signedIn = isLoggedIn();
+  const sessionUser = signedIn ? getUser()?.sub ?? null : null;
   const { data: me, isLoading: meLoading } = useQuery({
-    queryKey: ['invite-session'],
+    queryKey: ['invite-session', sessionUser],
     queryFn: () => api<MeData>('/v1/auth/me'),
     enabled: signedIn,
     retry: false,
@@ -63,6 +67,9 @@ export function InvitePage() {
         body: JSON.stringify(body),
       });
       setToken(data.token);
+      // The session may now be another account or organization: nothing cached
+      // for the previous one (me, orgs, videos…) may carry over.
+      queryClient.clear();
       navigate('/videos', { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && needsPassword) {

@@ -33,7 +33,10 @@ const auth: Messages<'auth'> = {
   orgNameDefaultAnonymous: 'Mein Arbeitsbereich',
   summaryPlan: 'Tarif {plan}',
   summaryPrice: '{price}/Monat',
-  summaryTrial: '{days} Tage kostenlos, danach {price} pro Monat zzgl. MwSt. Jederzeit kündbar.',
+  summaryTrial: {
+    one: '{count} Tag kostenlos, danach {price} pro Monat zzgl. MwSt. Jederzeit kündbar.',
+    other: '{count} Tage kostenlos, danach {price} pro Monat zzgl. MwSt. Jederzeit kündbar.',
+  },
   summaryPaid: 'Monatliche Abrechnung, zzgl. MwSt. Jederzeit kündbar.',
   billedIn: 'Dieser Tarif wird in {currency} abgerechnet.',
   securePayment: 'Die Zahlung wird sicher über Stripe abgewickelt. Jederzeit kündbar.',

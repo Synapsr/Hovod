@@ -8,7 +8,7 @@ import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
 import { logout } from '../lib/auth.js';
-import { checkoutCurrencyFor, planInCurrency, readSignupIntent } from '../lib/signup-intent.js';
+import { billedInCurrency, offerCurrency, plansInCurrency, readSignupIntent } from '../lib/signup-intent.js';
 import { Button, IconLogOut, Modal, Spinner as KitSpinner } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
 import { HovodLogo } from './HovodLogo.js';
@@ -28,11 +28,12 @@ export const SELF_HOST_README_URL = 'https://github.com/Synapsr/Hovod#readme';
  */
 export const ME_QUERY_KEY = ['me'] as const;
 
-export function useMe() {
+export function useMe(enabled = true) {
   return useQuery({
     queryKey: ME_QUERY_KEY,
     queryFn: () => api<MeData>('/v1/auth/me'),
     staleTime: 30_000,
+    enabled,
   });
 }
 
@@ -125,9 +126,10 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const { me } = useSubscription();
   const [error, setError] = useState('');
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  // The currency the site's signup link asked for, where the plan's price supports it.
+  // The currency the site's signup link asked for, when every plan's price supports it.
   const [intent] = useState(readSignupIntent);
-  const shownPlans = useMemo(() => plans.map((p) => planInCurrency(p, intent.currency)), [plans, intent.currency]);
+  const shownPlans = useMemo(() => plansInCurrency(plans, intent.currency), [plans, intent.currency]);
+  const billedIn = billedInCurrency(shownPlans, intent.currency);
   // Set when the server refused the promised trial: the offer is re-worded and the
   // next click opens a paid Checkout knowingly.
   const [trialLost, setTrialLost] = useState(false);
@@ -139,7 +141,7 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const start = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate({ plan, expectTrial: !!trialDays, currency: checkoutCurrencyFor(plans.find((p) => p.id === plan), intent.currency) });
+    checkout.mutate({ plan, expectTrial: !!trialDays, currency: offerCurrency(plans, intent.currency) });
   };
 
   return (
@@ -168,6 +170,11 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
         />
       </div>
 
+      {billedIn && (
+        <p className="mt-4 text-center text-xs text-fg-muted" data-testid="paywall-currency-note">
+          {t.billing.pricesIn.replace('{currency}', billedIn)}
+        </p>
+      )}
       <p className="mt-4 text-center text-xs text-fg-subtle">{t.auth.securePayment}</p>
 
       <div className="mt-6 rounded-lg border border-border bg-surface-raised px-4 py-3">

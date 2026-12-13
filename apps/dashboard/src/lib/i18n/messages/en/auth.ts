@@ -31,7 +31,10 @@ export default {
   orgNameDefaultAnonymous: 'My workspace',
   summaryPlan: '{plan} plan',
   summaryPrice: '{price}/month',
-  summaryTrial: 'Free for {days} days, then {price} per month excl. tax. Cancel anytime.',
+  summaryTrial: {
+    one: 'Free for {count} day, then {price} per month excl. tax. Cancel anytime.',
+    other: 'Free for {count} days, then {price} per month excl. tax. Cancel anytime.',
+  },
   summaryPaid: 'Billed monthly, excl. tax. Cancel anytime.',
   billedIn: 'This plan is billed in {currency}.',
   securePayment: 'Payment is handled securely by Stripe. Cancel anytime.',

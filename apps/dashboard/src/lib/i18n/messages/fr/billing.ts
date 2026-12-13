@@ -66,6 +66,7 @@ const billing: Messages<'billing'> = {
   goToDashboard: 'Aller au tableau de bord',
   cancelAccountKept: 'Votre compte et votre organisation sont conservés.',
   signInToRestart: 'Se connecter pour relancer le paiement',
+  pricesIn: 'Les prix sont en {currency}, la devise de facturation.',
 };
 
 export default billing;

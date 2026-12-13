@@ -33,7 +33,10 @@ const auth: Messages<'auth'> = {
   orgNameDefaultAnonymous: 'Mon espace',
   summaryPlan: 'Forfait {plan}',
   summaryPrice: '{price}/mois',
-  summaryTrial: 'Gratuit pendant {days} jours, puis {price} HT par mois. Résiliable à tout moment.',
+  summaryTrial: {
+    one: 'Gratuit pendant {count} jour, puis {price} HT par mois. Résiliable à tout moment.',
+    other: 'Gratuit pendant {count} jours, puis {price} HT par mois. Résiliable à tout moment.',
+  },
   summaryPaid: 'Facturé chaque mois, HT. Résiliable à tout moment.',
   billedIn: 'Ce forfait est facturé en {currency}.',
   securePayment: 'Le paiement est sécurisé par Stripe. Résiliable à tout moment.',

@@ -33,7 +33,10 @@ const auth: Messages<'auth'> = {
   orgNameDefaultAnonymous: 'Mi espacio',
   summaryPlan: 'Plan {plan}',
   summaryPrice: '{price}/mes',
-  summaryTrial: 'Gratis durante {days} días, después {price} al mes sin impuestos. Cancela cuando quieras.',
+  summaryTrial: {
+    one: 'Gratis durante {count} día, después {price} al mes sin impuestos. Cancela cuando quieras.',
+    other: 'Gratis durante {count} días, después {price} al mes sin impuestos. Cancela cuando quieras.',
+  },
   summaryPaid: 'Facturación mensual, sin impuestos. Cancela cuando quieras.',
   billedIn: 'Este plan se factura en {currency}.',
   securePayment: 'El pago se procesa de forma segura con Stripe. Cancela cuando quieras.',

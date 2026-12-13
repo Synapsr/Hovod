@@ -64,4 +64,5 @@ export default {
   goToDashboard: 'Go to the dashboard',
   cancelAccountKept: 'Your account and organization are saved.',
   signInToRestart: 'Sign in to restart checkout',
+  pricesIn: 'Prices are in {currency}, the currency you will be billed in.',
 };

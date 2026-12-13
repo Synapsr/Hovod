@@ -6,9 +6,11 @@ import type { PlanId, PlanInfo } from './types.js';
  * What the site's signup link asks for, e.g.
  * `/signup?plan=pro&cur=EUR&lang=fr&src=pricing&placement=card`.
  *
- * Read once on arrival and kept for the browser tab, so a detour through
- * /login, a canceled Checkout or the paywall still knows the plan and the
- * currency the visitor came for. Pure helpers first, so the tests can import them.
+ * Read once on arrival and kept for the browser tab (all but `lang`), so a
+ * detour through /login, a canceled Checkout or the paywall still knows the
+ * plan and the currency the visitor came for. `lang` is applied only from the
+ * address it arrives with: the language picker's later choice is the one kept.
+ * Pure helpers first, so the tests can import them.
  */
 
 export interface SignupIntent {
@@ -61,12 +63,60 @@ export function planInCurrency(plan: PlanInfo, currency: string | null | undefin
   return typeof amount === 'number' ? { ...plan, amount, currency: code } : plan;
 }
 
-/** The currency to ask Checkout for: only one the plan's price supports. */
-export function checkoutCurrencyFor(plan: PlanInfo | undefined, currency: string | null | undefined): string | undefined {
-  if (!plan || !currency) return undefined;
+/** Whether the plan's price can be charged in `code` (lowercase). */
+function supportsCurrency(plan: PlanInfo, code: string): boolean {
+  return code === plan.currency.toLowerCase() || typeof plan.currencies?.[code] === 'number';
+}
+
+/**
+ * The one currency every plan on the page is shown and charged in: the asked
+ * one, lowercase, when every plan's price supports it. Otherwise `undefined`:
+ * each plan in its price's own currency, never a mix of the asked one and others.
+ * Also the currency passed to Checkout.
+ */
+export function offerCurrency(plans: readonly PlanInfo[], currency: string | null | undefined): string | undefined {
+  if (!currency || plans.length === 0) return undefined;
   const code = currency.toLowerCase();
-  if (code === plan.currency.toLowerCase()) return code;
-  return typeof plan.currencies?.[code] === 'number' ? code : undefined;
+  return plans.every((plan) => supportsCurrency(plan, code)) ? code : undefined;
+}
+
+/** The plans as the page shows them: all in the asked currency, or all in their own (see `offerCurrency`). */
+export function plansInCurrency(plans: readonly PlanInfo[], currency: string | null | undefined): PlanInfo[] {
+  const code = offerCurrency(plans, currency);
+  return code ? plans.map((plan) => planInCurrency(plan, code)) : [...plans];
+}
+
+/**
+ * The currency to name in a "billed in" note: the one the shown plans are in,
+ * when the link asked for another and they all share one. `null` otherwise.
+ */
+export function billedInCurrency(shownPlans: readonly PlanInfo[], currency: string | null | undefined): string | null {
+  if (!currency || shownPlans.length === 0) return null;
+  const codes = new Set(shownPlans.map((plan) => plan.currency.toLowerCase()));
+  if (codes.size !== 1) return null;
+  const [code] = [...codes];
+  return code && code !== currency.toLowerCase() ? code.toUpperCase() : null;
+}
+
+/** Longest organization name the API accepts. */
+export const ORG_NAME_MAX = 255;
+
+/**
+ * The organization name used when the field is left empty: the localized
+ * template (`{name}'s workspace`) filled with the name as typed (no `$`
+ * substitution), cut to what the API accepts without splitting a character.
+ */
+export function defaultOrgName(template: string, name: string, anonymous: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return anonymous;
+  let value = template.replace('{name}', () => trimmed);
+  if (value.length > ORG_NAME_MAX) {
+    value = value.slice(0, ORG_NAME_MAX);
+    // Do not leave half of a surrogate pair at the end.
+    if (/[\uD800-\uDBFF]$/.test(value)) value = value.slice(0, -1);
+    value = value.trimEnd();
+  }
+  return value;
 }
 
 /** `src` / `placement` for the signup request, or nothing. */
@@ -90,24 +140,35 @@ export function intentQuery(intent: SignupIntent): string {
 
 const STORAGE_KEY = 'hovod_signup_intent';
 
-export function readSignupIntent(): SignupIntent {
+/** What the tab kept: everything but `lang`, which only the incoming address applies. */
+export type StoredSignupIntent = Omit<SignupIntent, 'lang'>;
+
+function withoutLang({ lang: _lang, ...rest }: SignupIntent): StoredSignupIntent {
+  return rest;
+}
+
+export function readSignupIntent(): StoredSignupIntent {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    return parseSignupIntent(new URLSearchParams(JSON.parse(raw) as Record<string, string>));
+    return withoutLang(parseSignupIntent(new URLSearchParams(JSON.parse(raw) as Record<string, string>)));
   } catch {
     return {};
   }
 }
 
-/** Stores what the current address carries (merged over what the tab already knows) and returns the result. */
-export function rememberSignupIntent(search: string): SignupIntent {
-  const merged = mergeSignupIntent(readSignupIntent(), parseSignupIntent(search));
+/**
+ * Stores what the current address carries (merged over what the tab already
+ * knows) and returns the result, without `lang`: read that one from the
+ * address itself (`parseSignupIntent(search).lang`), so a later visit without
+ * it never overrides the language the visitor picked meanwhile.
+ */
+export function rememberSignupIntent(search: string): StoredSignupIntent {
+  const merged = withoutLang(mergeSignupIntent(readSignupIntent(), parseSignupIntent(search)));
   try {
     const flat: Record<string, string> = {};
     if (merged.plan) flat.plan = merged.plan;
     if (merged.currency) flat.cur = merged.currency;
-    if (merged.lang) flat.lang = merged.lang;
     if (merged.src) flat.src = merged.src;
     if (merged.placement) flat.placement = merged.placement;
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(flat));

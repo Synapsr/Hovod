@@ -5,11 +5,7 @@ import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
 import { AuthError, AuthField, AuthShell, AuthSubmit, authLinkClass } from '../components/AuthShell.js';
 import { IconCheck, IconCircleCheck, IconCopy, Skeleton, copyText } from '../components/ui/index.js';
-
-/** The reset command of the all-in-one image (`hovod` is the container name used by the docs). */
-export function resetCommand(email: string): string {
-  return `docker exec hovod hovod-cli reset-password ${email.trim() || '<email>'}`;
-}
+import { resetCommand } from '../lib/reset-command.js';
 
 /**
  * `/forgot-password` — available in both modes. The API always answers 200 so the

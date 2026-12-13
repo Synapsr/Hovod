@@ -4,11 +4,12 @@ import { useCheckout } from '../lib/billing.js';
 import { DEFAULT_PLAN, resolvePlans, toPlanId } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { isLoggedIn, logout } from '../lib/auth.js';
-import { checkoutCurrencyFor, planInCurrency, readSignupIntent } from '../lib/signup-intent.js';
+import { paywallTrialDays } from '../lib/trial.js';
+import { billedInCurrency, offerCurrency, plansInCurrency, readSignupIntent } from '../lib/signup-intent.js';
 import { AuthError, AuthShell, authLinkClass } from '../components/AuthShell.js';
 import { PlanCards } from '../components/PlanCards.js';
 import { buttonClasses } from '../components/ui/index.js';
-import { SELF_HOST_README_URL } from '../components/SubscriptionGate.js';
+import { SELF_HOST_README_URL, useMe } from '../components/SubscriptionGate.js';
 import { useT } from '../lib/i18n/index.js';
 import type { PlanId } from '../lib/types.js';
 
@@ -20,15 +21,22 @@ export function BillingCancelPage() {
   const [error, setError] = useState('');
   const [intent] = useState(readSignupIntent);
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  const shownPlans = useMemo(() => plans.map((p) => planInCurrency(p, intent.currency)), [plans, intent.currency]);
+  // One currency for every plan, as on the sign-up page and the paywall.
+  const shownPlans = useMemo(() => plansInCurrency(plans, intent.currency), [plans, intent.currency]);
+  const billedIn = billedInCurrency(shownPlans, intent.currency);
   const [selected, setSelected] = useState<PlanId>(() => toPlanId(searchParams.get('plan')) ?? intent.plan ?? DEFAULT_PLAN);
-  const checkout = useCheckout(setError, t);
   const signedIn = isLoggedIn();
+  const { data: me } = useMe(signedIn);
+  // As on the paywall: the trial is promised only while this org can still get it,
+  // and a refusal re-words the offer so the next click knowingly opens a paid Checkout.
+  const [trialLost, setTrialLost] = useState(false);
+  const trialDays = signedIn && cloud ? paywallTrialDays(config, me?.org, trialLost) : null;
+  const checkout = useCheckout(setError, t, () => setTrialLost(true));
 
   const restart = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate({ plan, currency: checkoutCurrencyFor(plans.find((p) => p.id === plan), intent.currency) });
+    checkout.mutate({ plan, expectTrial: !!trialDays, currency: offerCurrency(plans, intent.currency) });
   };
 
   if (!cloud && !isLoading) {
@@ -56,14 +64,22 @@ export function BillingCancelPage() {
       {error && <div className="mb-4"><AuthError message={error} /></div>}
 
       {signedIn ? (
-        <PlanCards
-          plans={shownPlans}
-          selected={selected}
-          onSelect={restart}
-          ctaLabel={t.billing.retryCheckout}
-          pendingPlan={checkout.isPending ? checkout.variables?.plan ?? null : null}
-          disabled={checkout.isPending}
-        />
+        <>
+          <PlanCards
+            plans={shownPlans}
+            selected={selected}
+            onSelect={restart}
+            ctaLabel={trialDays ? t.plans.startTrial : t.billing.retryCheckout}
+            pendingPlan={checkout.isPending ? checkout.variables?.plan ?? null : null}
+            disabled={checkout.isPending}
+            trialDays={trialDays}
+          />
+          {billedIn && (
+            <p className="mt-4 text-center text-xs text-fg-muted" data-testid="cancel-currency-note">
+              {t.billing.pricesIn.replace('{currency}', billedIn)}
+            </p>
+          )}
+        </>
       ) : (
         // Without a session there is no organization to check out for: sign in first.
         <Link to={`/login?from=${encodeURIComponent('/billing/cancel')}`} className={buttonClasses({ variant: 'primary', className: 'h-10 w-full' })}>

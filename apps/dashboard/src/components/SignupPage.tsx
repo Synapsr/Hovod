@@ -7,11 +7,14 @@ import { useServerConfig } from '../lib/server-config.js';
 import { useLanguageChoice } from '../lib/account-locale.js';
 import { useT } from '../lib/i18n/index.js';
 import {
-  checkoutCurrencyFor,
-  planInCurrency,
+  billedInCurrency,
+  defaultOrgName,
+  offerCurrency,
+  parseSignupIntent,
+  plansInCurrency,
   rememberSignupIntent,
   signupAttribution,
-  type SignupIntent,
+  type StoredSignupIntent,
 } from '../lib/signup-intent.js';
 import { AuthError, AuthField, AuthShell, AuthSubmit, IconLock, PasswordField, authLinkClass } from './AuthShell.js';
 import { PlanCards } from './PlanCards.js';
@@ -33,32 +36,37 @@ const EMAIL_TAKEN = 'email_taken';
  * exists (the token is stored first, so the user comes back signed in).
  *
  * The site's signup link (`?plan=&cur=&lang=&src=&placement=`) preselects the
- * plan, shows the price in the asked currency when Stripe can charge it, sets
- * the interface language and is kept for the tab (see lib/signup-intent).
+ * plan, shows the prices in the asked currency when Stripe can charge every
+ * plan in it, sets the interface language and is kept for the tab (see
+ * lib/signup-intent).
  */
 export function SignupPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const target = safeRedirect(searchParams.get('from'));
-  const { t, locale } = useT();
+  const { t, locale, fmt } = useT();
   const chooseLanguage = useLanguageChoice();
   const { config, cloud, isLoading: configLoading } = useServerConfig();
 
   // Read once: the link's values, merged over what this tab already knew.
-  const [intent] = useState<SignupIntent>(() => rememberSignupIntent(location.search));
+  const [intent] = useState<StoredSignupIntent>(() => rememberSignupIntent(location.search));
 
-  // `lang` from the link sets the interface language, once.
+  // `lang` sets the interface language once, and only from the address this
+  // page was opened with: never from the tab's memory, which would undo a
+  // language picked since.
   const langApplied = useRef(false);
   useEffect(() => {
     if (langApplied.current) return;
     langApplied.current = true;
-    if (intent.lang && intent.lang !== locale) void chooseLanguage(intent.lang);
+    const lang = parseSignupIntent(location.search).lang;
+    if (lang && lang !== locale) void chooseLanguage(lang);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  const shownPlans = useMemo(() => plans.map((p) => planInCurrency(p, intent.currency)), [plans, intent.currency]);
+  // One currency for every plan: the asked one only when all of them support it.
+  const shownPlans = useMemo(() => plansInCurrency(plans, intent.currency), [plans, intent.currency]);
   const [plan, setPlan] = useState<PlanId>(() => intent.plan ?? DEFAULT_PLAN);
   const selectedPlan = shownPlans.find((p) => p.id === plan) ?? shownPlans[0];
   const trialDays = config?.trial?.days && config.trial.days > 0 ? config.trial.days : null;
@@ -72,9 +80,7 @@ export function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
 
-  const orgDefault = name.trim()
-    ? t.auth.orgNameDefault.replace('{name}', name.trim())
-    : t.auth.orgNameDefaultAnonymous;
+  const orgDefault = defaultOrgName(t.auth.orgNameDefault, name, t.auth.orgNameDefaultAnonymous);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,7 +91,7 @@ export function SignupPage() {
       const body: Record<string, unknown> = { email, password, name, locale, orgName: orgName.trim() || orgDefault };
       if (cloud) {
         body.plan = plan;
-        const currency = checkoutCurrencyFor(plans.find((p) => p.id === plan), intent.currency);
+        const currency = offerCurrency(plans, intent.currency);
         if (currency) body.currency = currency;
         const attribution = signupAttribution(intent);
         if (attribution) body.attribution = attribution;
@@ -127,10 +133,11 @@ export function SignupPage() {
         : t.auth.createAccount;
 
   const loginState: LoginState = { email, finishCheckout: cloud };
+  const loginPath = `/login${searchParams.get('from') ? `?from=${encodeURIComponent(target)}` : ''}`;
   const price = selectedPlan ? formatPlanPrice(selectedPlan, locale) : '';
   const planName = selectedPlan?.id === 'business' ? t.plans.business : t.plans.pro;
-  // Asked for a currency this plan cannot be charged in: say which one it is billed in.
-  const billedInOther = !!intent.currency && !!selectedPlan && selectedPlan.currency.toLowerCase() !== intent.currency;
+  // Asked for a currency the plans cannot all be charged in: say which one this plan is billed in.
+  const billedIn = selectedPlan ? billedInCurrency([selectedPlan], intent.currency) : null;
 
   const form = (
     <form onSubmit={handleSubmit} className="space-y-4" aria-describedby={cloud ? 'signup-summary' : undefined}>
@@ -178,12 +185,13 @@ export function SignupPage() {
         maxLength={255}
         autoComplete="organization"
         placeholder={orgDefault}
-        hint={t.auth.orgNameHint.replace('{default}', orgDefault)}
+        // The default carries the typed name, which may be one long unbroken word.
+        hint={<span className="[overflow-wrap:anywhere]">{t.auth.orgNameHint.replace('{default}', () => orgDefault)}</span>}
       />
 
       {emailTaken && (
         <AuthError message={cloud ? t.auth.emailTakenCheckout : t.auth.emailTaken}>
-          <Link to="/login" state={loginState} className={`${authLinkClass} mt-1 inline-block`} data-testid="signup-email-taken">
+          <Link to={loginPath} state={loginState} className={`${authLinkClass} mt-1 inline-block`} data-testid="signup-email-taken">
             {t.auth.signInInstead}
           </Link>
         </AuthError>
@@ -193,19 +201,19 @@ export function SignupPage() {
       {cloud && selectedPlan && (
         <div id="signup-summary" className="rounded-lg border border-border bg-surface-raised px-3.5 py-3" data-testid="signup-summary">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="text-sm font-semibold text-fg">{t.auth.summaryPlan.replace('{plan}', planName)}</span>
+            <span className="text-sm font-semibold text-fg">{t.auth.summaryPlan.replace('{plan}', () => planName)}</span>
             <span className="text-sm font-semibold text-fg tabular-nums whitespace-nowrap">
-              {t.auth.summaryPrice.replace('{price}', price)}
+              {t.auth.summaryPrice.replace('{price}', () => price)}
             </span>
           </div>
           <p className="mt-1 text-[13px] text-fg-muted">
             {trialDays
-              ? t.auth.summaryTrial.replace('{days}', String(trialDays)).replace('{price}', price)
+              ? fmt.plural(trialDays, t.auth.summaryTrial).replace('{price}', () => price)
               : t.auth.summaryPaid}
           </p>
-          {billedInOther && (
+          {billedIn && (
             <p className="mt-1 text-[13px] text-fg-muted" data-testid="signup-currency-note">
-              {t.auth.billedIn.replace('{currency}', selectedPlan.currency.toUpperCase())}
+              {t.auth.billedIn.replace('{currency}', billedIn)}
             </p>
           )}
         </div>
@@ -219,7 +227,7 @@ export function SignupPage() {
   const footer = (
     <>
       {t.auth.haveAccount}{' '}
-      <Link to={`/login${searchParams.get('from') ? `?from=${encodeURIComponent(target)}` : ''}`} className={authLinkClass}>
+      <Link to={loginPath} className={authLinkClass}>
         {t.auth.signIn}
       </Link>
     </>
