@@ -1,6 +1,6 @@
 # API Reference
 
-Hovod exposes a RESTful API over HTTP. Every endpoint is prefixed with `/v1/` and returns JSON.
+Hovod exposes a RESTful API over HTTP. Most endpoints use the `/v1/` prefix and return JSON.
 
 **Base URL:** the API's public origin — `http://localhost:3000` for the all-in-one image and local dev, `http://localhost:3002` for the Compose development stack.
 
@@ -41,9 +41,12 @@ List endpoints add a `pagination` block next to `data`:
 | `404` | Not found — also returned for a resource owned by another organization |
 | `409` | Conflict with the resource's current state |
 | `410` | Gone (invitation expired or already accepted) |
-| `413` | Request body too large |
+| `413` | Request body too large — `code: payload_too_large`, see [upload errors](#upload-errors) |
+| `415` | Unsupported image type — see [upload errors](#upload-errors) |
+| `422` | Image dimensions above the pixel cap — see [upload errors](#upload-errors) |
 | `429` | Rate limit exceeded (see `Retry-After`) |
 | `500` | Internal server error |
+| `502` | Storage operation failed |
 
 ### 402 error codes
 
@@ -58,6 +61,27 @@ Only ever returned when the server runs in cloud mode (`HOVOD_CLOUD=true`). A se
 | `api_keys_limit` | The plan's API-key ceiling is reached |
 | `members_limit` | The plan's member ceiling (members + open invitations) is reached |
 
+### Upload errors
+
+Raw-body endpoints enforce their size limit while the body is read, whether or not the client sends `Content-Length`: the request is answered as soon as the limit is crossed and the connection is closed.
+
+| Endpoint | Limit |
+|----------|-------|
+| `PUT /v1/assets/:id/upload` | 5 GiB (5,368,709,120 bytes) |
+| `PUT /v1/assets/:id/thumbnail` | 10 MiB |
+| `PUT /v1/settings/logo` | 5 MiB |
+| `POST /v1/billing/webhook` | 2 MiB |
+
+Images (thumbnail, logo) are identified from their content, not from the `Content-Type` header, and stored with the detected type. Every replacement is stored under a new object key, so the public URL changes with each upload. Accepted: PNG, JPEG and WebP, at most 16,384 px per side and 50 megapixels. SVG and any other format are refused.
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| `413` | `payload_too_large` | The body exceeds the endpoint's limit |
+| `415` | `unsupported_image_type` | The file is not a PNG, JPEG or WebP image (SVG included) |
+| `400` | `invalid_image` | The image is empty or its header is unreadable |
+| `422` | `image_too_large` | The image dimensions exceed the pixel cap |
+| `409` | — | Logo: the logo kept changing while this one was being saved; retry |
+
 ---
 
 ## Authentication
@@ -69,18 +93,22 @@ Every `/v1/` endpoint requires a credential except the public ones listed below.
 | `Authorization: Bearer <jwt>` | Access token from `POST /v1/auth/login`, `/v1/auth/signup`, `/v1/auth/switch-org` or an invitation acceptance. Valid **24 hours**. |
 | `X-Api-Key: mk_live_…` | Organization API key (`POST /v1/orgs/:orgId/api-keys`). |
 
-The JWT payload is `{ sub, org, tv }` (user id, current organization id, `users.token_version`), signed HS256 with `JWT_SECRET`. It carries no plan or tier — entitlements are read from the database on every request (30 s cache), so a plan change takes effect immediately.
+The JWT payload is `{ sub, org, mid, tv }` (user id, current organization id, the `org_members.id` of the membership the token was issued for, `users.token_version`), signed HS256 with `JWT_SECRET`. It carries no plan or tier — entitlements are read from the database on every request (30 s cache), so a plan change takes effect immediately.
 
 Changing the password (`POST /v1/auth/change-password`), resetting it, or calling `POST /v1/auth/logout-all` increments `token_version` and invalidates every token issued earlier; the first two return a fresh token so the current device stays signed in.
+
+Every request made with a token also checks that the membership it was issued for still exists. A removed member's sessions for that organization answer `401` from their next request (within 5 seconds on the other replicas of a multi-replica deployment); their other organizations are unaffected, and joining the organization again does not revive them. A request whose body was still arriving when the member was removed is refused as well: every request that can write is checked again once its body is in (an upload, once the file is complete). A token issued before tokens carried `mid` is accepted only if it was issued at least one minute after the user joined that organization; otherwise its user signs in again.
 
 ### API key scopes
 
 | `scopes` | Effect |
 |----------|--------|
-| omitted, or `["read","write"]` | Full access |
+| omitted at creation, or `["read","write"]` | Full access |
 | `["read"]` | `GET`/`HEAD` only — any other method answers `403` |
 
-A key past its `expiresAt` answers `401`. Keys are revoked automatically when the member who created them is removed from the organization.
+Only a key stored without scopes (created before scopes existed, or with `scopes` omitted) has full access; a stored value without `write` — an empty or unreadable list included — is read-only.
+
+A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the same transaction, when the member who created them is removed from the organization (a key being created at that moment is either revoked with them or refused); a key whose creator is no longer a member answers `401`, and is deleted — not restored — if they join the organization again.
 
 Endpoints reserved to owners and admins that accept API keys (the settings writes below) judge a key by the user who created it: a read+write key works while its creator is an owner or admin of the organization, and answers `403` once the creator is a member. A key with no known creator (one created through another API key) answers `403` there.
 
@@ -284,8 +312,8 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
 | `/v1/orgs/:orgId/members` | `GET` | any member | `id`, `userId`, `role`, `email`, `name`, `joinedAt` |
-| `/v1/orgs/:orgId/members/:memberId` | `PATCH` | owner, admin | `{ role: "admin" \| "member" }` — the owner's role cannot change |
-| `/v1/orgs/:orgId/members/:memberId` | `DELETE` | owner, admin | Removes the member **and revokes the API keys they created** (`revokedApiKeys` in the response). The owner cannot be removed |
+| `/v1/orgs/:orgId/members/:memberId` | `PATCH` | owner, admin | `{ role: "admin" \| "member" }` — only an owner may grant `admin` (same rule as invitations), even to a member who already holds it; the owner's role cannot change. `409` when the member's role changed in the meantime |
+| `/v1/orgs/:orgId/members/:memberId` | `DELETE` | owner, admin | Removes the member **and revokes the API keys they created** in one transaction (`revokedApiKeys` in the response); their sessions for the organization stop working at once. The owner cannot be removed |
 
 ### Invitations (organization side)
 
@@ -323,7 +351,7 @@ The invitation lasts 7 days and replaces any open invitation for the same addres
 `{ password?, name?, locale? }`.
 
 - **New account** (`requiresSignup: true`): `password` is required; the account is created with the invited address, already marked verified, and with `locale` as its interface language when given. → `201`
-- **Existing account**: possessing the link is not enough — send either that account's `Authorization: Bearer` token or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
+- **Existing account**: possessing the link is not enough — send either a valid `Authorization: Bearer` token of that account (on any of its organizations; checked like any authenticated request, so a token revoked by a removal or a sign-out does not count) or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
 
 ```json
 { "data": { "token": "eyJ…", "created": true,
@@ -351,7 +379,7 @@ In cloud mode this is where the storage / encoding pre-checks run (`402`).
 
 ### `GET /v1/assets` — list
 
-One page of the organization's assets, newest first (`created_at DESC, id DESC`), keyset-paginated.
+One keyset-paginated page of the organization's assets, newest first by default.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -360,16 +388,21 @@ One page of the organization's assets, newest first (`created_at DESC, id DESC`)
 | `sourceType` | string | — | `upload` or `url` |
 | `metadata.<key>` | string | — | Exact, case-sensitive match on a custom metadata key/value. Up to 10 filters, nonempty keys ≤255 characters, values ≤255 characters. Multiple keys must all match |
 | `limit` | number | `50` | 1–200 |
-| `cursor` | string | — | Opaque `nextCursor` from the previous page |
+| `sort` | string | `-created_at` | `created_at`, `title` or `duration` in ascending order. Prefix with `-` for descending order |
+| `include` | string | — | `counts`, `views` or both as a comma-separated list |
+| `cursor` | string | — | Opaque `nextCursor` from the previous page. An empty value requests the first page |
 | `fields` | string | `default` | `full` also returns `description`, `metadata`, `customMetadata` and `publicSettings` |
 
 ```bash
+curl "http://localhost:3000/v1/assets?include=counts,views&sort=-duration&status=ready" -H "Authorization: Bearer $TOKEN"
 curl "http://localhost:3000/v1/assets?limit=50&q=launch" -H "Authorization: Bearer $TOKEN"
 curl "http://localhost:3000/v1/assets?limit=50&q=launch&cursor=WyIyMDI2…" -H "Authorization: Bearer $TOKEN"
 curl "http://localhost:3000/v1/assets?status=ready,error&metadata.genre=documentary" -H "Authorization: Bearer $TOKEN"
 ```
 
-Filters combine with AND, except the statuses within `status`, which combine with OR. `metadata.<key>` queries the `customMetadata` supplied at asset creation or update; it does not filter the system `metadata` field. Keys containing dots are literal keys, not nested JSON paths. URL-encode keys and values as needed. Repeat the same filters when requesting the next page with `cursor`; use `fields=full` if the response should include the custom metadata.
+Filters combine with AND, except the statuses within `status`, which combine with OR. `metadata.<key>` queries the `customMetadata` supplied at asset creation or update; it does not filter the system `metadata` field. Keys containing dots are literal keys, not nested JSON paths. URL-encode keys and values as needed. Use `fields=full` to include custom metadata in the response.
+
+Repeat the same filters and sort when requesting the next page with `cursor`. Ties use the asset ID in the same direction. Unknown durations come last in both directions. Title order follows the database collation and can differ between MySQL and MariaDB. Digits in titles sort as text, so “Episode 10” can precede “Episode 2”. Sorting by title or duration requires sorting the matching rows on each request. Results reflect live data, so changes to a sort key between requests can move an asset across the page boundary.
 
 **Response** `200`
 
@@ -388,6 +421,7 @@ Filters combine with AND, except the statuses within `status`, which combine wit
       "customThumbnailKey": null,
       "durationSec": 128,
       "errorMessage": null,
+      "sourceArchive": null,
       "createdAt": "2026-06-01T12:00:00.000Z",
       "updatedAt": "2026-06-01T12:05:30.000Z",
       "thumbnailUrl": "https://cdn.example.com/playback/a1b2c3d4e5f6/thumbnail.jpg",
@@ -400,9 +434,21 @@ Filters combine with AND, except the statuses within `status`, which combine wit
 
 `pagination.total` is present only when no filter (`q`, `status`, `sourceType`, `metadata.<key>`) is applied. `nextCursor` is `null` on the last page. A request with no pagination parameter still returns a page — it never dumps the whole library.
 
-**Errors**: `400` for an invalid `cursor`, a `limit` outside 1–200, an empty or unknown `status` / unknown `sourceType`, or metadata filters exceeding the write limits. Repeating `status` or a metadata parameter (for example `metadata.genre=a&metadata.genre=b`) is also invalid; use comma-separated values only for `status`.
+With `include=counts`, the response also contains a top-level object such as `"counts": {"all":128,"ready":109,"processing":12,"error":2,"waiting":5}`. Counts cover the organization and respect `q`, `sourceType` and metadata filters. They ignore `status`, the cursor and the page size. Processing combines `uploaded`, `queued` and `processing`. Waiting counts `created`. Legacy rows with status `deleted` count only toward `counts.all`, so it can exceed the sum of the four buckets. Migration `0010_assets_org_status` adds a covering index on `(org_id, status)` for the grouped count without additional filters.
+
+With `include=views`, each asset also has a numeric `views30d`, including zero. A view is a session started within the last 30 days with at least one second watched or a playback position of at least one second. Views are computed only for the current page and cannot be used for sorting.
+
+**Errors**: `400` for an unknown `sort` or `include` value, an invalid cursor or one from a different sort, a `limit` outside 1–200, an empty or unknown `status` / unknown `sourceType`, or metadata filters exceeding the write limits. Repeating `status` or a metadata parameter (for example `metadata.genre=a&metadata.genre=b`) is also invalid; use comma-separated values for `status` and `include`.
 
 ### `GET /v1/assets/:id` — detail
+
+Both the list (default and full) and detail responses include `sourceArchive`. A ready video remains playable with `errorMessage: null` while the worker archives its original.
+
+| `sourceArchive` | Meaning |
+|---|---|
+| `null` | No outstanding archive task. This also applies to imports without an original. |
+| `"pending"` | The worker is waiting to upload, uploading, verifying or retrying the original. |
+| `"attention"` | Automatic retries stopped. An operator must check storage and the shared upload volume. |
 
 The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. `404` for an asset of another organization.
 
@@ -421,13 +467,31 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete**: the row (renditions, jobs and playback sessions cascade) and every S3 object under `sources/{id}/` and `playback/{id}/`. Irreversible; there is no `deleted` state and no trash.
+**Hard delete** is irreversible. The API cancels waiting, prioritized and delayed jobs (including retries), attempts to abort pending multipart uploads for the exact source key, deletes objects under `playback/{id}/`, then deletes the row (cascading to renditions, jobs and playback sessions) in a transaction that commits only once the objects under `sources/{id}/` and the local upload directory `UPLOAD_DIR/{id}/` are gone. Only then does it emit `asset.deleted`. There is no trash.
+
+- **409** (`asset_busy`) — a worker is active, including background work after `ready`, or claimed the job during cancellation. After a worker crash, restart a worker so BullMQ can recover stalled jobs. When the queue entry is missing, recent processing records are protected for two minutes in case Redis lost data.
+- **409** (`asset_busy`) also applies during a concurrent file write or deletion, to an unconfirmed signed PUT until confirmation or expiry (15 minutes), and to a direct upload while the asset is `created` and a file in its upload directory was written within the last hour.
+- **502** (`asset_delete_incomplete`) — storage cleanup failed. The API attempts each failed key up to three times in total. For persistent per-key errors the message includes the remaining count and server logs identify the keys. The row stays available for another DELETE. Cancelled jobs stay cancelled and their records show `failed` with a cancellation message. Files already removed are not restored and playback may be incomplete.
+
+Storage credentials must allow object listing and deletion. If multipart listing returns `AccessDenied` or `NotImplemented`, the API logs a warning and continues. Configure a bucket lifecycle rule to expire unfinished uploads. Object retention can prevent deletion until it expires. Deletion does not revoke previously issued PUT URLs or purge CDN caches.
 
 ```json
 { "data": { "id": "a1b2c3d4e5f6", "deleted": true } }
 ```
 
 ---
+
+## Organization export
+
+See [Export an organization’s video library](export.md) for the standalone CLI and migration instructions. These GET requests require read access and return 404 for another organization’s asset.
+
+### `GET /v1/assets/:id/export`
+
+Returns `data.comments` (id, authorName, body, timestampSec, createdAt) and `data.reactions` (id, emoji, createdAt) for any asset state. Each list is ordered by creation time then ID. Both use the same `offset` (default 0) and `limit` (1–200, default 200). While `pagination.hasMore` is true, increment the offset by `pagination.limit`. On the first page `data.tracks` maps available filenames (transcript.json, subtitles.vtt, chapters.json) to playback URLs, including manually edited tracks. Later pages return an empty map.
+
+### `GET /v1/assets/:id/export/source`
+
+Streams a completed direct upload still on the shared volume (the file named by its `sourceKey`) as `application/octet-stream` with Content-Length. Returns 404 if unavailable locally. Prefer the [signed download](#get-v1assetsiddownload) for archived sources; the export script uses this route when the signed download answers `archive_pending` or `archive_attention`.
 
 ## Uploading
 
@@ -441,7 +505,7 @@ PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
 POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
 ```
 
-The URL is valid for 1 hour. `upload-complete` `HEAD`s the object before promoting the asset, so a failed upload answers `400` instead of queueing a broken job.
+The URL is valid for 15 minutes. `upload-complete` `HEAD`s the object before promoting the asset, so a failed upload answers `400` instead of queueing a broken job.
 
 ### 2. S3 multipart (large, resumable)
 
@@ -463,7 +527,7 @@ The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 pa
 PUT /v1/assets/:id/upload      (raw file body, up to 5 GB)
 ```
 
-Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint.
+Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). Every request writes its own file (`input.<attempt>.mp4`), and the asset becomes `uploaded` only once that complete file is in place, in the same transaction that records its name as `sourceKey`: until then the asset reads as `created` and cannot be processed, a concurrent upload of the same asset answers `409`, and any failure leaves the asset `created` with no file of this request left behind. The worker reads only the file named by `sourceKey`, so a failed attempt can never replace the committed source. If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint. A body above 5 GB is refused with `413 payload_too_large` — up front when `Content-Length` says so, otherwise as soon as the 5 GB mark is crossed — with the same cleanup, so the asset can be retried (use the multipart upload for larger files).
 
 ### 4. Import from a URL
 
@@ -506,7 +570,7 @@ Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on t
 
 ### `PUT /v1/assets/:id/thumbnail`
 
-Raw image body (`image/jpeg`, `image/png` or `image/webp`, ≤ 10 MB). Each upload gets a unique key so the public URL changes and caches do not serve the old one; the previous custom thumbnail is deleted.
+Raw image body: PNG, JPEG or WebP, ≤ 10 MB, detected from the file content (see [upload errors](#upload-errors) for `413` / `415` / `422`). Each upload gets a unique key so the public URL changes and caches do not serve the old one; the previous custom thumbnail is deleted.
 
 ```json
 { "data": { "thumbnailUrl": "https://cdn.example.com/playback/a1…/custom-thumbnail-x1y2z3.jpg", "hasCustomThumbnail": true } }
@@ -528,6 +592,15 @@ A one-hour presigned download link.
 ```json
 { "data": { "downloadUrl": "https://…", "fileSizeBytes": 734003200 } }
 ```
+
+For original downloads the API checks storage before signing a URL.
+
+| HTTP status | Meaning |
+|---|---|
+| 409 `archive_pending` | The original is being archived. Retry later. |
+| 404 | No source key is available or the original object was not found. |
+| 503 `archive_attention` | Automatic retries stopped. Contact the operator. |
+| 503 | Storage could not verify the object. On AWS, missing keys can return 403 without `s3:ListBucket`, which the API treats as a verification failure. |
 
 ---
 
@@ -568,7 +641,7 @@ Authenticated and **org-scoped**: an asset id belonging to another organization 
 }
 ```
 
-`canEdit` is `true` when the request carries a bearer token for the owning organization — the dashboard preview uses it, and the player then suppresses its own analytics so owner previews are never counted as views. `ai` is `null` when there is no AI output.
+`canEdit` is `true` when the request carries a valid bearer token for the owning organization (current `token_version`, user still a member) — the dashboard preview uses it, and the player then suppresses its own analytics so owner previews are never counted as views. `ai` is `null` when there is no AI output.
 
 This endpoint does **not** count a view. Views come exclusively from the player's `view_start` event.
 
@@ -693,7 +766,9 @@ Every metric answers the same window, including the per-asset tiles. Sessions ar
 
 ### `GET /v1/assets/:id/analytics?period=30d`
 
-`period`: `7d` | `30d` (default) | `90d` | `all`. The 7-day window returns hourly buckets, the others daily.
+For export, `?period=all&format=daily` returns only `data.timeSeries`, with one row per UTC start date with retained sessions. Each row has `date`, `sessions` (including sessions that never became views), `views`, `uniqueViewers` among views, and `watchTimeSec`. This format omits empty days and has no chart bucket cap.
+
+`period`: `7d` | `30d` (default) | `90d` | `all`. In the default response, the 7-day window returns hourly buckets, the others daily.
 
 ```json
 {
@@ -750,8 +825,8 @@ Branding, the logo and AI defaults, per organization. Every member can read them
 | `/v1/settings/public` | `GET` | public | `primaryColor`, `theme`, `logoUrl` of the instance defaults — used by the public pages |
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
 | `/v1/settings` | `PATCH` | owner, admin | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
-| `/v1/settings/logo` | `PUT` | owner, admin | Raw image body (PNG, JPEG, SVG or WebP, ≤ 5 MB) → `{ logoUrl }` |
-| `/v1/settings/logo` | `DELETE` | owner, admin | → `{ deleted: true \| false }` |
+| `/v1/settings/logo` | `PUT` | owner, admin | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
+| `/v1/settings/logo` | `DELETE` | owner, admin | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
 
 ---
 
@@ -764,7 +839,7 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 | `/v1/billing/checkout` | `POST` | any member | `{ plan }` → `{ checkoutUrl, url }`. The paywall's retry path. `409` `already_subscribed` when the org is `active`, `trialing` or `past_due` — use the portal instead |
 | `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan }`. Called on the Checkout return so activation does not wait for the webhook. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
-| `/v1/billing/webhook` | `POST` | Stripe | Raw body, signature-verified with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
+| `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
 Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 
@@ -826,7 +901,7 @@ Set `WEBHOOK_URL` (instance-wide) and/or an organization's `webhookUrl` (`PATCH 
 | `ai.completed` | Transcription / subtitles / chapters finished |
 | `ai.failed` | The AI phase failed |
 
-Delivery is fire-and-forget with a 10 s timeout, and every target is re-validated against the SSRF guard (https required) immediately before delivery. **There are no retries yet** — durable delivery with backoff and a delivery log is on the roadmap.
+Delivery is asynchronous and never blocks the asset pipeline. Each request goes out over a fresh HTTPS connection (`User-Agent: Hovod-Webhook/1`): the target must use **https** and pass the SSRF guard, and the address is checked again when the connection opens, so a DNS change after validation cannot redirect it to a private network. The certificate is verified against the original hostname, redirects are not followed, the whole delivery (DNS, connection and response) must finish within **10 s**, and at most 16 KiB of the response is read. A non-2xx status, a timeout or a network error counts as a failure and is logged with the event type and the target's hostname only. **There are no retries yet**: durable delivery with backoff and a delivery log is on the roadmap.
 
 ---
 

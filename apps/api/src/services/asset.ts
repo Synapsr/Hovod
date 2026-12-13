@@ -1,9 +1,20 @@
-import { eq, and } from 'drizzle-orm';
-import { assets } from '@hovod/db';
-import { S3_PATHS } from '@hovod/db';
-import { db } from '../db.js';
+import { eq, and, getTableColumns, sql } from 'drizzle-orm';
+import { assets, S3_PATHS } from '@hovod/db';
+import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
+import { db, pool } from '../db.js';
 import { env, appUrl } from '../env.js';
-import { NotFoundError } from '../middleware/error-handler.js';
+import { AppError, NotFoundError } from '../middleware/error-handler.js';
+import type { AssetListQuery } from './asset-list.js';
+
+export const sourceArchive = sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${assets.metadata}, '$.sourceArchive.status'))`;
+
+// Keep lease tokens and retry bookkeeping out of the public system metadata.
+export function publicAsset<T extends { sourceArchive: string | null }>(asset: T) {
+  if (!asset.sourceArchive || !('metadata' in asset)) return asset;
+  const metadata = typeof asset.metadata === 'string' ? JSON.parse(asset.metadata) : { ...asset.metadata as object };
+  delete metadata.sourceArchive;
+  return { ...asset, metadata };
+}
 
 /**
  * Find an asset by ID inside an organization, or throw NotFoundError.
@@ -13,16 +24,52 @@ import { NotFoundError } from '../middleware/error-handler.js';
  * exactly that). A missing org is treated like a missing asset — 404, never a
  * leak of whether the id exists.
  */
-export async function findAssetOrFail(id: string, orgId: string | undefined) {
+export async function findAssetOrFail(
+  id: string,
+  orgId: string | undefined,
+  executor: Pick<MySql2Database, 'select'> = db,
+) {
   if (!orgId) throw new NotFoundError('Asset not found');
 
-  const [asset] = await db
-    .select()
+  const [asset] = await executor
+    .select({ ...getTableColumns(assets), sourceArchive })
     .from(assets)
     .where(and(eq(assets.id, id), eq(assets.orgId, orgId)))
     .limit(1);
   if (!asset) throw new NotFoundError('Asset not found');
   return asset;
+}
+
+/**
+ * Serialize delete, enqueue and file publication across API replicas. A named
+ * lock leaves the asset row free for foreign keys (e.g. new playback sessions)
+ * during storage calls. Use the same connection for all SQL inside the callback.
+ */
+export async function withAssetWrite<T>(
+  request: { params: { id: string }; orgId?: string },
+  write: (asset: typeof assets.$inferSelect, connection: MySql2Database) => Promise<T>,
+): Promise<T> {
+  // Use the canonical id even when the database collation ignores case.
+  const { id } = await findAssetOrFail(request.params.id, request.orgId);
+  const name = `hovod:asset:${id}`;
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.query('SELECT GET_LOCK(?, 0) AS acquired', [name]);
+    if ((rows as { acquired: number }[])[0].acquired !== 1) {
+      throw new AppError(409, 'Another asset operation is in progress. Retry shortly.', 'asset_busy');
+    }
+    const connection = drizzle(conn);
+    const asset = await findAssetOrFail(id, request.orgId, connection);
+    return await write(asset, connection);
+  } finally {
+    try {
+      await conn.query('SELECT RELEASE_LOCK(?)', [name]);
+      conn.release();
+    } catch {
+      // Never return a session that may still hold a lock to the pool.
+      conn.destroy();
+    }
+  }
 }
 
 export function getThumbnailUrl(assetId: string, status: string, customThumbnailKey?: string | null): string | null {
@@ -44,37 +91,73 @@ export function getPlaybackUrls(assetId: string, playbackId: string) {
   };
 }
 
-export function getSourceKey(assetId: string): string {
-  return `${S3_PATHS.SOURCES_PREFIX}/${assetId}/input.mp4`;
+/**
+ * Source object key. A direct upload passes its attempt id so every attempt
+ * writes its own file (`input.<attempt>.mp4`); the key committed with the
+ * `uploaded` status names the only file the worker will read.
+ */
+export function getSourceKey(assetId: string, attemptId?: string): string {
+  return `${S3_PATHS.SOURCES_PREFIX}/${assetId}/${attemptId ? `input.${attemptId}.mp4` : 'input.mp4'}`;
+}
+
+const LOCAL_SOURCE_NAME = /^input(?:\.[A-Za-z0-9_-]{1,32})?\.mp4$/;
+
+/**
+ * Name of the direct-upload file on the shared volume: the one recorded in the
+ * source key (`input.<attempt>.mp4`, or `input.mp4` for older uploads). Null
+ * when the key does not name a direct upload of this asset.
+ */
+export function localSourceName(assetId: string, sourceKey: string | null): string | null {
+  const prefix = `${S3_PATHS.SOURCES_PREFIX}/${assetId}/`;
+  if (!sourceKey?.startsWith(prefix)) return null;
+  const name = sourceKey.slice(prefix.length);
+  return LOCAL_SOURCE_NAME.test(name) ? name : null;
 }
 
 /* ─── Keyset pagination ──────────────────────────────────── */
 
-/** Position in the `(created_at DESC, id DESC)` ordering of a list page. */
-export interface AssetCursor {
-  /** `created_at` of the last row of the previous page, as an ISO string. */
-  createdAt: string;
-  /** `id` of that same row — breaks ties between rows sharing a timestamp. */
+type Sort = AssetListQuery['sort'];
+interface AssetCursor {
+  key: string | number | null;
   id: string;
 }
 
-/** Encode a cursor as an opaque base64url token. */
-export function encodeCursor(cursor: AssetCursor): string {
-  return Buffer.from(JSON.stringify([cursor.createdAt, cursor.id]), 'utf8').toString('base64url');
+/** Preserve the original two-element token for newest-first clients. */
+export function encodeCursor({ key, id }: AssetCursor, sort: Sort): string {
+  const values = sort === '-created_at' ? [key, id] : [sort, key, id];
+  return Buffer.from(JSON.stringify(values)).toString('base64url');
 }
 
-/** Decode a cursor token. Returns null for anything that is not one we issued. */
-export function decodeCursor(token: string): AssetCursor | null {
-  if (!token || token.length > 512) return null;
+export function decodeCursor(token: string, sort: Sort): AssetCursor | null {
   try {
-    const parsed = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')) as unknown;
-    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
-    const [createdAt, id] = parsed as [unknown, unknown];
-    if (typeof createdAt !== 'string' || typeof id !== 'string') return null;
-    if (!id || id.length > 36) return null;
-    const date = new Date(createdAt);
-    if (Number.isNaN(date.getTime())) return null;
-    return { createdAt, id };
+    const bytes = Buffer.from(token, 'base64url');
+    if (bytes.toString('base64url') !== token) return null;
+    const values: unknown = JSON.parse(bytes.toString('utf8'));
+    if (!Array.isArray(values)) return null;
+    if (sort !== '-created_at' && values.shift() !== sort) return null;
+    if (values.length !== 2) return null;
+    const [key, id] = values;
+    if (typeof id !== 'string' || !id || id.length > 36) return null;
+    switch (sort) {
+      case 'created_at':
+      case '-created_at': {
+        if (typeof key !== 'string') return null;
+        const date = new Date(key);
+        const year = date.getUTCFullYear();
+        if (year < 1970 || year > 2038 || date.toISOString() !== key) return null;
+        break;
+      }
+      case 'title':
+      case '-title':
+        if (typeof key !== 'string' || [...key].length > 255) return null;
+        break;
+      case 'duration':
+      case '-duration':
+        if (key === null) break;
+        if (!Number.isSafeInteger(key) || key < 0) return null;
+        break;
+    }
+    return { key, id };
   } catch {
     return null;
   }

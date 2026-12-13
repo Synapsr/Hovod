@@ -25,6 +25,8 @@ import time from './time.js';
 import ui from './ui.js';
 import languages from './languages.js';
 import language from './language.js';
+import library from './library.js';
+import upload from './upload.js';
 import type { LocaleMessages } from '../../types.js';
 
 const messages: LocaleMessages = {
@@ -55,6 +57,8 @@ const messages: LocaleMessages = {
   ui,
   languages,
   language,
+  library,
+  upload,
 };
 
 export default messages;

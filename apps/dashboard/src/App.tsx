@@ -20,6 +20,7 @@ import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
 import { InvitePage } from './pages/InvitePage.js';
 import { ToastProvider } from './components/ui/index.js';
+import { UploadShell } from './components/upload/UploadShell.js';
 
 // Public player pages are code-split so the dashboard bundle does not carry hls.js
 // (the /embed route is normally served by the standalone embed entry, this is the SPA fallback)
@@ -85,6 +86,8 @@ export function App() {
         {/* Dashboard routes — with sidebar */}
         <Route element={<AuthGuard />}>
           <Route element={<SubscriptionGate />}>
+            {/* One upload queue for every dashboard page, so moving around never stops an upload */}
+            <Route element={<UploadShell />}>
             <Route element={<DashboardLayout />}>
               <Route index element={<Navigate to="/videos" replace />} />
               <Route path="/videos" element={<VideosPage />} />
@@ -94,6 +97,7 @@ export function App() {
               <Route path="/api-keys" element={<ApiKeysPage />} />
               <Route path="/members" element={<MembersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+            </Route>
             </Route>
           </Route>
         </Route>

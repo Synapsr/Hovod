@@ -18,6 +18,7 @@ import {
   handleStripeEvent,
 } from '../services/billing.js';
 import { getOrgEntitlement, invalidateEntitlement } from '../services/entitlements.js';
+import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
 import { users } from '@hovod/db';
 
 /**
@@ -119,16 +120,11 @@ export async function billingRoutes(app: FastifyInstance) {
 
   /* ─── Stripe webhook ─────────────────────────────────────── */
   app.register(async function stripeWebhook(scope) {
-    // Raw body for signature verification (the global JSON parser would re-serialise it).
-    scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('*', function (_req, payload, done) {
-      const chunks: Buffer[] = [];
-      payload.on('data', (chunk: Buffer) => chunks.push(chunk));
-      payload.on('end', () => done(null, Buffer.concat(chunks)));
-      payload.on('error', done);
-    });
+    // Exact raw bytes for signature verification (the global JSON parser would
+    // re-serialise them), bounded by bodyLimit while they are read.
+    useRawBufferParser(scope);
 
-    scope.post('/v1/billing/webhook', { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+    scope.post('/v1/billing/webhook', { bodyLimit: BODY_LIMITS.STRIPE_WEBHOOK }, async (request, reply) => {
       const signature = request.headers['stripe-signature'];
       if (typeof signature !== 'string' || !signature || !env.STRIPE_WEBHOOK_SECRET) {
         return reply.code(400).send({ error: 'Missing Stripe signature' });
