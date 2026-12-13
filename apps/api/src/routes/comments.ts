@@ -7,7 +7,7 @@ import { assets, comments, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS, readPublicS
 import { db } from '../db.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { hasOrgReadAccess } from '../middleware/auth.js';
-import { REACTION_RATE_LIMIT, getReactionState, reactionStateQuery, resolveReactionTarget, setReaction } from '../services/reactions.js';
+import { REACTION_RATE_LIMIT, getReactionState, reactionSessionId, reactionStateQuery, resolveReactionTarget, setReaction } from '../services/reactions.js';
 
 function emailToGravatarHash(email: string): string {
   return createHash('md5').update(email.trim().toLowerCase()).digest('hex');
@@ -27,7 +27,7 @@ const listCommentsQuery = z.object({
 
 const createReactionBody = z.object({
   emoji: z.enum(REACTION_EMOJIS),
-  sessionId: z.string().min(1).max(64),
+  sessionId: reactionSessionId,
   /** Desired state; without it the reaction is toggled. */
   active: z.boolean().optional(),
 });

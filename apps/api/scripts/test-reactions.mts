@@ -55,7 +55,8 @@ try {
     `INSERT INTO assets (id, org_id, status, title, playback_id, public_settings) VALUES
       ('ra_on', 'org', 'ready', 'On', 'pb_on', NULL),
       ('ra_off', 'org', 'ready', 'Off', 'pb_off', '{"allowDownload":false,"showTranscript":true,"showChapters":true,"showComments":false}'),
-      ('ra_new', 'org', 'processing', 'Pending', 'pb_new', NULL)`,
+      ('ra_new', 'org', 'processing', 'Pending', 'pb_new', NULL),
+      ('ra_case', 'org', 'ready', 'Case', 'pb_CaseRace', NULL)`,
   );
   // Settings an older release wrapped in an extra JSON string.
   await pool.query(
@@ -65,6 +66,7 @@ try {
 
   const target = await svc.resolveReactionTarget('pb_on', pool);
   assert.deepEqual(target, { assetId: 'ra_on', playbackId: 'pb_on' });
+  assert.deepEqual(await svc.resolveReactionTarget('PB_On', pool), target, 'another spelling resolves to the stored playback id');
 
   // Toggle on, then off.
   let state = await svc.setReaction(target, 'viewer1', 'heart', undefined, pool);
@@ -186,6 +188,59 @@ try {
       assert.deepEqual(after.json().data.userReactions, [], `pair ${i}`);
     }
     ok('two simultaneous toggles through the route leave the reaction off');
+
+    // The same video through two spellings of its playback id, neither the
+    // stored one: one lock, so the two toggles still cancel out.
+    const caseRows = async (session: string, emoji: string) => {
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        "SELECT COUNT(*) AS n FROM reactions WHERE asset_id = 'ra_case' AND session_id = ? AND emoji = ?",
+        [session, emoji],
+      );
+      return Number(rows[0].n);
+    };
+    for (let i = 0; i < 10; i++) {
+      const session = `case-${i}`;
+      const pair = await Promise.all(['pb_caserace', 'PB_CASERACE'].map((id) => app.inject({
+        method: 'POST', url: `/v1/playback/${id}/reactions`, payload: { emoji: 'clap', sessionId: session },
+      })));
+      assert.deepEqual(pair.map((res) => res.statusCode), [200, 200]);
+      assert.equal(await caseRows(session, 'clap'), 0, `pair ${i}`);
+    }
+    ok('two simultaneous toggles through differently cased playback ids leave the reaction off');
+
+    // The table compares session ids without regard to case: so does the lock.
+    for (let i = 0; i < 10; i++) {
+      const pair = await Promise.all([`Viewer-Case-${i}`, `viewer-case-${i}`].map((session) => app.inject({
+        method: 'POST', url: '/v1/playback/pb_CaseRace/reactions', payload: { emoji: 'fire', sessionId: session },
+      })));
+      assert.deepEqual(pair.map((res) => res.statusCode), [200, 200]);
+      assert.equal(await caseRows(`viewer-case-${i}`, 'fire'), 0, `pair ${i}`);
+    }
+    ok('two simultaneous toggles through differently cased session ids leave the reaction off');
+
+    const [stored] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT DISTINCT BINARY playback_id AS id FROM reactions WHERE asset_id = 'ra_case'",
+    );
+    assert.deepEqual(stored.map((row) => String(row.id)), [], 'every toggle pair cancelled out');
+
+    for (const sessionId of ['', 'viewer 1', 'viewer1 ', 'vïewer1', 'x'.repeat(65)]) {
+      const res = await app.inject({
+        method: 'POST', url: '/v1/playback/pb_CaseRace/reactions', payload: { emoji: 'fire', sessionId },
+      });
+      assert.equal(res.statusCode, 400, JSON.stringify(sessionId));
+      const read = await app.inject({ method: 'GET', url: `/v1/playback/pb_CaseRace/reactions?sessionId=${encodeURIComponent(sessionId)}` });
+      assert.equal(read.statusCode, 400, JSON.stringify(sessionId));
+    }
+    const builtIn = await app.inject({
+      method: 'POST', url: '/v1/playback/PB_CASERACE/reactions', payload: { emoji: 'fire', sessionId: 'k3Jd9sLm2Qw8Xz7Rt1Vb', active: true },
+    });
+    assert.equal(builtIn.statusCode, 200);
+    assert.deepEqual(builtIn.json().data.userReactions, ['fire']);
+    const [written] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT BINARY playback_id AS id FROM reactions WHERE asset_id = 'ra_case'",
+    );
+    assert.deepEqual(written.map((row) => String(row.id)), ['pb_CaseRace'], 'writes carry the stored playback id');
+    ok('session ids outside [A-Za-z0-9_-]{1,64} are refused, the built-in format is accepted');
 
     const refusedPost = await app.inject({
       method: 'POST', url: '/v1/playback/pb_off/reactions', payload: { emoji: 'heart', sessionId: 'viewer9' },

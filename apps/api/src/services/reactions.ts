@@ -14,8 +14,16 @@ export const REACTION_RATE_LIMIT = {
     `reactions:${request.ip}:${(request.params as { playbackId?: string }).playbackId ?? ''}`,
 };
 
+/**
+ * A viewer's reaction id: ASCII letters, digits, `_` and `-` only. The
+ * reactions table compares it case-insensitively, and so does the toggle
+ * lock (see {@link withReactionLock}); characters the collation folds in
+ * other ways (accents, trailing spaces) are refused.
+ */
+export const reactionSessionId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'Invalid session id');
+
 export const reactionStateQuery = z.object({
-  sessionId: z.string().min(1).max(64).optional(),
+  sessionId: reactionSessionId.optional(),
 });
 
 export interface ReactionState {
@@ -35,7 +43,7 @@ export interface ReactionTarget {
  */
 export async function resolveReactionTarget(playbackId: string, pool: Pool = defaultPool): Promise<ReactionTarget> {
   const [rows] = await pool.query<RowDataPacket[]>(
-    'SELECT id, public_settings AS publicSettings FROM assets WHERE playback_id = ? AND status = ? LIMIT 1',
+    'SELECT id, playback_id AS playbackId, public_settings AS publicSettings FROM assets WHERE playback_id = ? AND status = ? LIMIT 1',
     [playbackId, ASSET_STATUS.READY],
   );
   const asset = rows[0];
@@ -45,7 +53,9 @@ export async function resolveReactionTarget(playbackId: string, pool: Pool = def
   if (!readPublicSettings(decodeJsonObject(asset.publicSettings)).showComments) {
     throw new AppError(403, 'Comments and reactions are turned off for this video', 'interactions_disabled');
   }
-  return { assetId: asset.id as string, playbackId };
+  // The stored spelling, not the request's: the lookup ignores case, and every
+  // write and lock must name the video the same way whatever URL was used.
+  return { assetId: asset.id as string, playbackId: asset.playbackId as string };
 }
 
 /** How long a toggle waits for another toggle of the same reaction to finish. */
@@ -54,15 +64,16 @@ const TOGGLE_LOCK_TIMEOUT_SEC = 5;
 /**
  * Runs `fn` on one connection while holding a named lock for one viewer's
  * reaction. The lock exists whether or not the reaction row does, so two
- * toggles of the same reaction never read the same state. The name is hashed
- * to stay within the 64 characters MySQL and MariaDB allow.
+ * toggles of the same reaction never read the same state. The key is
+ * lowercased so two spellings the unique index treats as equal share one lock,
+ * then hashed to stay within the 64 characters MySQL and MariaDB allow.
  */
 async function withReactionLock<T>(
   pool: Pool,
   key: [playbackId: string, sessionId: string, emoji: string],
   fn: (conn: PoolConnection) => Promise<T>,
 ): Promise<T> {
-  const name = `hovod_reaction_${createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 40)}`;
+  const name = `hovod_reaction_${createHash('sha256').update(JSON.stringify(key).toLowerCase()).digest('hex').slice(0, 40)}`;
   const conn = await pool.getConnection();
   let reusable = true;
   try {

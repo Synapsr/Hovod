@@ -686,9 +686,11 @@ All four endpoints are public and resolve the asset from the playback id; they o
 
 ### `POST /v1/playback/:playbackId/reactions`
 
-`{ emoji, sessionId, active? }` — sets that session's reaction: `active: true` adds it, `active: false` removes it, and without `active` it is toggled. Adding and removing are single idempotent statements; a toggle reads and changes the reaction under a lock held for that session and emoji, so concurrent toggles apply one after the other (two cancel out). A session holds at most one reaction per emoji, so repeated or concurrent requests never inflate the counts. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`; `sessionId` (≤ 64 characters) is an opaque id chosen by the client — the built-in pages use a random per-browser id, separate from the analytics viewer id. Answers with the same body as the `GET` below. Rate limited per IP and video (see [Rate limits](#rate-limits)).
+`{ emoji, sessionId, active? }` — sets that session's reaction: `active: true` adds it, `active: false` removes it, and without `active` it is toggled. Adding and removing are single idempotent statements; a toggle reads and changes the reaction under a lock held for that session and emoji, so concurrent toggles apply one after the other (two cancel out). A session holds at most one reaction per emoji, so repeated or concurrent requests never inflate the counts. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`; `sessionId` is an opaque id chosen by the client: 1–64 characters from `[A-Za-z0-9_-]` (anything else answers `400`), compared without regard to case. The built-in pages use a random per-browser id, separate from the analytics viewer id. Answers with the same body as the `GET` below. Rate limited per IP and video (see [Rate limits](#rate-limits)).
 
 ### `GET /v1/playback/:playbackId/reactions?sessionId=…`
+
+`sessionId` is optional and follows the same format as above.
 
 → `{ data: { counts: { fire: 12, heart: 3 }, userReactions: ["fire"] } }`
 
