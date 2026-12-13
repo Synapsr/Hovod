@@ -11,7 +11,7 @@ import {
 import { db } from '../db.js';
 import { cleanLabel, sha256Hex } from './crypto.js';
 import { CimdError, defaultCimdFetcher, fetchCimdDocument, isCimdClientId, keptMetadataValue, type CimdFetcher } from './cimd.js';
-import { classifyRedirectUri, isLoopbackRedirect, redirectDisplayHost } from './redirect.js';
+import { classifyRedirectUri, isLoopbackRedirect, matchRedirectUri, redirectDisplayHost } from './redirect.js';
 import { SlidingWindowLimiter } from './limiter.js';
 import { OAuthError } from './errors.js';
 
@@ -32,7 +32,7 @@ export interface ClientView {
   id: string;
   name: string;
   kind: OAuthClientKind;
-  /** A metadata-document (CIMD) client whose code goes back to an https address listed in that document. */
+  /** A metadata-document (CIMD) client whose code goes back to an https or loopback address listed in that document. */
   verified: boolean;
   /** Verified: the host serving the document. Otherwise where the user is sent back: a host, or `scheme://` for an app link. */
   domain: string;
@@ -310,21 +310,39 @@ const isHttpsRedirect = (uri: string) => {
 };
 
 /**
+ * A metadata document vouches for its domain when the code goes back to an
+ * https address it lists, or to a loopback address it lists (any port): a CLI
+ * on this computer, such as Claude Code or Codex. A private-use scheme
+ * (`cursor://…`) can be claimed by any installed app, so it never does.
+ */
+function documentVouches(client: Pick<OAuthClient, 'kind' | 'redirectUris'>, uri: string): boolean {
+  if (client.kind !== OAUTH_CLIENT_KIND.CIMD) return false;
+  const check = classifyRedirectUri(uri);
+  if (!check.ok) return false;
+  if (check.kind === 'https') return client.redirectUris.includes(uri);
+  if (check.kind === 'loopback') return matchRedirectUri(uri, client.redirectUris) !== null;
+  return false;
+}
+
+/**
  * How a client is presented. `redirectUri` is the one used by the current
- * request; without one (connection lists) the app's https redirect stands for it.
+ * request; without one (connection lists) the app's https redirect stands for
+ * it, then a loopback one for a metadata-document client.
  *
- * The domain of a metadata document is shown as verified only when the code
- * goes back to an https address that document lists. Any app on the user's
- * computer can answer a loopback or private-use redirect, so those show where
- * the code goes instead (`127.0.0.1:33418`, `cursor://`), like unverified apps.
+ * The domain of a metadata document is shown as verified when the code goes
+ * back to an https or loopback address that document lists (the consent
+ * screen describes a loopback redirect as "this computer"). A private-use
+ * redirect, and any redirect of an unverified app, shows where the code goes
+ * instead (`evilapp://`, `127.0.0.1:33418`).
  */
 export function clientView(client: Pick<OAuthClient, 'clientId' | 'kind' | 'name' | 'redirectUris'>, redirectUri?: string): ClientView {
   const shownUri = redirectUri
     ?? client.redirectUris.find(isHttpsRedirect)
+    ?? (client.kind === OAUTH_CLIENT_KIND.CIMD ? client.redirectUris.find(isLoopbackRedirect) : undefined)
     ?? client.redirectUris.find((uri) => !isLoopbackRedirect(uri))
     ?? client.redirectUris[0]
     ?? '';
-  const verified = client.kind === OAUTH_CLIENT_KIND.CIMD && isHttpsRedirect(shownUri) && client.redirectUris.includes(shownUri);
+  const verified = documentVouches(client, shownUri);
   const domain = verified ? new URL(client.clientId).hostname : redirectDisplayHost(shownUri);
   const brand = KNOWN_BRANDS.find((entry) => entry.pattern.test(client.name));
   const claimsToBe = brand && (!verified || !domainBelongsTo(domain, brand.domains)) ? client.name : null;

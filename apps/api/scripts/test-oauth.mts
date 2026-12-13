@@ -327,9 +327,15 @@ test('DCR: per-IP window allows 10 an hour and frees up as events age', () => {
 test('consent presentation: verified domains and borrowed product names', () => {
   const web = clientView({ clientId: 'https://claude.ai/oauth/client.json', kind: 'cimd', name: 'Claude', redirectUris: ['https://claude.ai/api/mcp/auth_callback'] });
   assert.deepEqual(web, { id: 'https://claude.ai/oauth/client.json', name: 'Claude', kind: 'cimd', verified: true, domain: 'claude.ai', claimsToBe: null });
-  // Any app on the user's computer can answer a loopback redirect: the document alone does not prove who gets the code.
+  // A CLI on this computer (Claude Code, Codex) is vouched for by its https metadata document when it returns to a loopback address the document lists.
   const local = clientView({ clientId: 'https://claude.ai/oauth/claude-code-client-metadata', kind: 'cimd', name: 'Claude Code', redirectUris: ['http://localhost/callback'] });
-  assert.deepEqual(local, { id: 'https://claude.ai/oauth/claude-code-client-metadata', name: 'Claude Code', kind: 'cimd', verified: false, domain: 'localhost', claimsToBe: 'Claude Code' });
+  assert.deepEqual(local, { id: 'https://claude.ai/oauth/claude-code-client-metadata', name: 'Claude Code', kind: 'cimd', verified: true, domain: 'claude.ai', claimsToBe: null });
+  assert.deepEqual(clientView({ clientId: 'https://claude.ai/oauth/claude-code-client-metadata', kind: 'cimd', name: 'Claude Code', redirectUris: ['http://localhost/callback'] }, 'http://localhost:54545/callback'),
+    local, 'any loopback port of a listed address');
+  const codex = { clientId: 'https://chatgpt.com/codex/client-metadata.json', kind: 'cimd' as const, name: 'Codex', redirectUris: ['http://127.0.0.1/auth/callback'] };
+  assert.deepEqual(clientView(codex, 'http://127.0.0.1:1455/auth/callback'), { id: codex.clientId, name: 'Codex', kind: 'cimd', verified: true, domain: 'chatgpt.com', claimsToBe: null });
+  assert.equal(clientView(codex, 'http://127.0.0.1:1455/other').verified, false, 'a loopback address the document does not list is not vouched for');
+  assert.equal(clientView({ ...codex, clientId: 'https://evil.test/client.json' }, 'http://127.0.0.1:1455/auth/callback').claimsToBe, 'Codex', 'a verified domain still may not borrow a product name');
   const impostor = clientView({ clientId: 'https://evil.test/client.json', kind: 'cimd', name: 'Claude', redirectUris: ['https://evil.test/cb'] });
   assert.equal(impostor.claimsToBe, 'Claude');
   const helper = { clientId: 'hvd_dcr_x', kind: 'dcr' as const, name: 'ChatGPT helper', redirectUris: ['http://127.0.0.1/cb', 'https://helper.example.test/cb'] };
@@ -356,8 +362,14 @@ test('consent presentation: a private-use redirect shows its scheme, never the h
   const shown = (uri?: string) => { const v = clientView(app, uri); return { verified: v.verified, domain: v.domain }; };
   assert.deepEqual(shown('https://app.example.test/cb'), { verified: true, domain: 'app.example.test' }, 'https redirect listed in the document');
   assert.deepEqual(shown('exampleapp://app.example.test/cb'), { verified: false, domain: 'exampleapp://' });
-  assert.deepEqual(shown('http://127.0.0.1:5000/cb'), { verified: false, domain: '127.0.0.1:5000' });
+  assert.deepEqual(shown('http://127.0.0.1:5000/cb'), { verified: true, domain: 'app.example.test' }, 'loopback redirect listed in the document');
   assert.deepEqual(shown(), { verified: true, domain: 'app.example.test' }, 'without a request, the https redirect represents the app');
+  // The same custom scheme from a metadata document: still the scheme, still unverified.
+  const native = { clientId: 'https://claude.ai/oauth/native.json', kind: 'cimd' as const, name: 'Claude', redirectUris: ['evilapp://claude.ai/callback'] };
+  assert.deepEqual(clientView(native, 'evilapp://claude.ai/callback'), { id: native.clientId, name: 'Claude', kind: 'cimd', verified: false, domain: 'evilapp://', claimsToBe: 'Claude' });
+  assert.deepEqual(clientView(native), clientView(native, 'evilapp://claude.ai/callback'));
+  // A registered (unverified) app returning to a loopback address shows that address.
+  assert.deepEqual(clientView({ clientId: 'hvd_dcr_y', kind: 'dcr', name: 'Local tool', redirectUris: ['http://127.0.0.1/cb'] }, 'http://127.0.0.1:7000/cb').domain, '127.0.0.1:7000');
 });
 
 test('redirect URIs and client ids: an empty user-info part is refused', () => {
@@ -1306,9 +1318,9 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal(fetches, 1);
     assert.equal((await probe(conn.tokens.access_token)).json.data.client.kind, 'cimd');
     const preview = await call('POST', '/v1/oauth/consent/preview', { token: await session(alice, orgA), json: { request: requestOf((await authorize(cimdId, 'http://127.0.0.1:1234/callback')).location) } });
-    // A loopback redirect can be answered by any app on the computer: the document's domain is not shown as verified.
-    assert.deepEqual(preview.json.data.client, { id: cimdId, name: 'Claude Code', kind: 'cimd', verified: false, domain: '127.0.0.1:1234', claimsToBe: 'Claude Code' });
-    assert.equal(preview.json.data.redirect.kind, 'loopback');
+    // A loopback address listed in the https document: verified by the document's domain, returning to this computer.
+    assert.deepEqual(preview.json.data.client, { id: cimdId, name: 'Claude Code', kind: 'cimd', verified: true, domain: 'claude.ai', claimsToBe: null });
+    assert.deepEqual(preview.json.data.redirect, { uri: 'http://127.0.0.1:1234/callback', host: '127.0.0.1:1234', kind: 'loopback' });
     assert.equal(fetches, 1, 'served from the cache');
 
     failing = true;
