@@ -198,6 +198,67 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.length, 2); ok('invitee sees 2 members');
     r = await api(port, 'POST', `/v1/orgs/${orgId}/members/invite`, { email: 'invitee@example.test' }, token);
     assert.equal(r.status, 409); ok('inviting an existing member → 409');
+
+    // Branding, logo and AI defaults: every member reads them, only owners and admins change them.
+    r = await api(port, 'POST', `/v1/orgs/${orgId}/members/invite`, { email: 'admin@example.test', role: 'admin' }, token);
+    r = await api(port, 'POST', `/v1/invitations/${r.json.data.inviteUrl.split('/invite/')[1]}/accept`, { password: 'password123', name: 'Admin' });
+    assert.equal(r.status, 201);
+    const adminToken = r.json.data.token;
+    r = await api(port, 'GET', '/v1/settings', undefined, inviteeToken);
+    assert.equal(r.status, 200); assert.equal(r.json.data.primaryColor, '#4f46e5');
+    ok('member GET /v1/settings → 200');
+    for (const body of [{ primaryColor: '#dc2626' }, { theme: 'light' }, { aiAutoTranscribe: false }]) {
+      r = await api(port, 'PATCH', '/v1/settings', body, inviteeToken);
+      assert.equal(r.status, 403, JSON.stringify(body));
+      assert.deepEqual(r.json, { error: 'Only organization owners and admins can change these settings' });
+    }
+    r = await api(port, 'PUT', '/v1/settings/logo', 'not-really-a-png', inviteeToken, { 'content-type': 'image/png' });
+    assert.equal(r.status, 403); assert.ok(r.json.error);
+    r = await api(port, 'DELETE', '/v1/settings/logo', undefined, inviteeToken);
+    assert.equal(r.status, 403); assert.ok(r.json.error);
+    r = await api(port, 'GET', '/v1/settings', undefined, token);
+    assert.deepEqual(r.json.data, { primaryColor: '#4f46e5', theme: 'dark', logoUrl: null, aiAutoTranscribe: true, aiAutoChapter: true });
+    ok('member PATCH /v1/settings, PUT and DELETE /v1/settings/logo → 403 { error }, nothing changed');
+    r = await api(port, 'PATCH', '/v1/settings', { primaryColor: '#16a34a' }, adminToken);
+    assert.equal(r.status, 200); assert.equal(r.json.data.primaryColor, '#16a34a');
+    r = await api(port, 'PATCH', '/v1/settings', { theme: 'light' }, token);
+    assert.equal(r.status, 200); assert.equal(r.json.data.primaryColor, '#16a34a'); assert.equal(r.json.data.theme, 'light');
+    ok('admin and owner PATCH /v1/settings → 200 with the stored settings');
+    r = await api(port, 'PUT', '/v1/settings/logo', Buffer.from('89504e470d0a1a0a', 'hex'), adminToken, { 'content-type': 'image/png' });
+    assert.equal(r.status, 200); assert.ok(r.json.data.logoUrl);
+    r = await api(port, 'DELETE', '/v1/settings/logo', undefined, inviteeToken);
+    assert.equal(r.status, 403);
+    r = await api(port, 'DELETE', '/v1/settings/logo', undefined, token);
+    assert.equal(r.status, 200); assert.equal(r.json.data.deleted, true);
+    ok('admin uploads the logo, a member cannot remove it, the owner can');
+
+    // API keys act with the role of the user who created them.
+    r = await api(port, 'PATCH', '/v1/settings', { aiAutoChapter: false }, undefined, { 'x-api-key': apiKey });
+    assert.equal(r.status, 200); ok('read+write key created by the owner → PATCH /v1/settings 200');
+    r = await api(port, 'POST', `/v1/orgs/${orgId}/api-keys`, { name: 'admin key' }, adminToken);
+    assert.equal(r.status, 201);
+    const adminKey = r.json.data.key;
+    r = await api(port, 'POST', `/v1/orgs/${orgId}/api-keys`, { name: 'admin read key', scopes: ['read'] }, adminToken);
+    const readKey = r.json.data.key;
+    r = await api(port, 'PATCH', '/v1/settings', { aiAutoChapter: true }, undefined, { 'x-api-key': adminKey });
+    assert.equal(r.status, 200); ok('read+write key created by an admin → 200');
+    r = await api(port, 'GET', '/v1/settings', undefined, undefined, { 'x-api-key': readKey });
+    assert.equal(r.status, 200); ok('read-only key GET /v1/settings → 200');
+    r = await api(port, 'GET', `/v1/orgs/${orgId}/members`, undefined, token);
+    const adminMember = r.json.data.find((m) => m.email === 'admin@example.test');
+    r = await api(port, 'PATCH', `/v1/orgs/${orgId}/members/${adminMember.id}`, { role: 'member' }, token);
+    assert.equal(r.status, 200);
+    r = await api(port, 'PATCH', '/v1/settings', { aiAutoChapter: false }, undefined, { 'x-api-key': adminKey });
+    assert.equal(r.status, 403); assert.ok(r.json.error);
+    r = await api(port, 'PATCH', '/v1/settings', { aiAutoChapter: false }, adminToken);
+    assert.equal(r.status, 403);
+    r = await api(port, 'POST', '/v1/assets', { title: 'Still writes assets' }, undefined, { 'x-api-key': adminKey });
+    assert.equal(r.status, 201);
+    ok('once its creator is a member, the key gets 403 on settings but still writes assets');
+    r = await api(port, 'GET', '/v1/settings', undefined, token);
+    assert.equal(r.json.data.aiAutoChapter, true); assert.equal(r.json.data.primaryColor, '#16a34a');
+    r = await api(port, 'PATCH', '/v1/settings', { primaryColor: '#4f46e5', theme: 'dark' }, token);
+    assert.equal(r.status, 200);
     r = await api(port, 'POST', `/v1/orgs/${orgId}/members`, { email: 'x@y.z' }, token);
     assert.equal(r.status, 404); ok('old POST /members endpoint is gone (404)');
 

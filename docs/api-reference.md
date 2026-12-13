@@ -82,6 +82,8 @@ Changing the password (`POST /v1/auth/change-password`), resetting it, or callin
 
 A key past its `expiresAt` answers `401`. Keys are revoked automatically when the member who created them is removed from the organization.
 
+Endpoints reserved to owners and admins that accept API keys (the settings writes below) judge a key by the user who created it: a read+write key works while its creator is an owner or admin of the organization, and answers `403` once the creator is a member. A key with no known creator (one created through another API key) answers `403` there.
+
 ### Public endpoints (no credential)
 
 `GET /health/*`, `GET /v1/config`, `GET /v1/settings/public`, everything under `/v1/playback/`, `POST /v1/analytics/events`, `POST /v1/auth/{signup,login,forgot-password,reset-password}`, `POST /v1/billing/webhook`, and everything under `/v1/invitations/`.
@@ -741,15 +743,15 @@ Same periods. `summary` has the same shape plus `totalAssets`; `topAssets` lists
 
 ## Settings
 
-Branding and AI defaults, per organization.
+Branding, the logo and AI defaults, per organization. Every member can read them; only owners and admins can change them (an API key counts as the user who created it, see [API key scopes](#api-key-scopes)). Anyone else gets `403 { "error": "Only organization owners and admins can change these settings" }`.
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
 | `/v1/settings/public` | `GET` | public | `primaryColor`, `theme`, `logoUrl` of the instance defaults — used by the public pages |
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
-| `/v1/settings` | `PATCH` | member | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
-| `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG, SVG or WebP, ≤ 5 MB) → `{ logoUrl }` |
-| `/v1/settings/logo` | `DELETE` | member | → `{ deleted: true \| false }` |
+| `/v1/settings` | `PATCH` | owner, admin | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
+| `/v1/settings/logo` | `PUT` | owner, admin | Raw image body (PNG, JPEG, SVG or WebP, ≤ 5 MB) → `{ logoUrl }` |
+| `/v1/settings/logo` | `DELETE` | owner, admin | → `{ deleted: true \| false }` |
 
 ---
 

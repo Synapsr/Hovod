@@ -7,6 +7,8 @@ import { settings, ID_LENGTH, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client } from '../s3.js';
+import { AppError } from '../middleware/error-handler.js';
+import { canManageSettings, SETTINGS_FORBIDDEN_MESSAGE } from '../services/settings-access.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -42,6 +44,15 @@ async function ensureSettingsRow(orgId: string | null | undefined) {
   return row!;
 }
 
+/**
+ * Branding, the logo and the AI defaults are changed by owners and admins only
+ * (an API key counts as the user who created it). Every member can read them.
+ */
+async function assertSettingsManager(request: FastifyRequest): Promise<void> {
+  const allowed = await canManageSettings(db, { orgId: request.orgId, userId: request.userId, apiKeyId: request.apiKeyId });
+  if (!allowed) throw new AppError(403, SETTINGS_FORBIDDEN_MESSAGE);
+}
+
 /* ─── Validation ─────────────────────────────────────────── */
 
 const updateBody = z.object({
@@ -75,6 +86,7 @@ export async function settingsRoutes(app: FastifyInstance) {
 
   /* ── PATCH settings ────────────────────────────────────── */
   app.patch('/v1/settings', async (request: FastifyRequest) => {
+    await assertSettingsManager(request);
     const body = updateBody.parse(request.body);
     const row = await ensureSettingsRow(request.orgId);
 
@@ -101,6 +113,8 @@ export async function settingsRoutes(app: FastifyInstance) {
 
     scope.put<{ Body: AsyncIterable<Buffer> }>('/v1/settings/logo', {
       bodyLimit: 5_242_880, // 5 MB
+      // Refused before the body is read.
+      preHandler: assertSettingsManager,
     }, async (request) => {
       const row = await ensureSettingsRow(request.orgId);
 
@@ -138,6 +152,7 @@ export async function settingsRoutes(app: FastifyInstance) {
 
   /* ── DELETE logo ───────────────────────────────────────── */
   app.delete('/v1/settings/logo', async (request: FastifyRequest) => {
+    await assertSettingsManager(request);
     const condition = orgCondition(request.orgId);
     const [row] = await db.select().from(settings).where(condition).limit(1);
 
