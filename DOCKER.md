@@ -327,7 +327,7 @@ Only `playback/*` and `settings/*` allow anonymous object reads. CORS allows bro
 
 #### Upgrading a local stack
 
-For the previous single-node MinIO Compose stack, use the updated checkout with the **original** `.env` and project name. Wait for uploads and jobs to finish and stop any host apps. Keep the same shell throughout and stop on any error. The copy helper requires Linux amd64 containers, Node.js 20.12+ on the host, access to GitHub releases and space for an archive, a temporary MinIO copy and RustFS. It copies current objects in one bucket, without old versions, ACLs or policies.
+For the previous single-node MinIO Compose stack, use the updated checkout with the **original** `.env` and project name. Wait for uploads and jobs to finish and stop any host apps. Keep the same shell throughout and stop on any error. The copy helper runs in Linux amd64 or arm64 containers (Apple Silicon included) and requires Node.js 20.12+ on the host, access to GitHub releases and space for an archive, a temporary MinIO copy and RustFS. It copies current objects in one bucket, without old versions, ACLs or policies.
 
 **1. Preserve credentials.** Find the old project with `docker compose ls -a` or the prefix of `_minio-data` in `docker volume ls`. Substitute that name below. Keep the backup outside the checkout.
 
