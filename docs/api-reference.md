@@ -194,7 +194,7 @@ Creates a user, an organization and the owner membership in one transaction.
 
 In cloud mode the response also carries `checkoutUrl`: the organization stays `pending` until the Stripe subscription is active (or trialing), and the client should redirect there. The Checkout starts with the free trial when one is configured and the owner never used or reserved one (one trial per owner, across all their organizations). The response's `trial` says whether it does.
 
-**Errors**: `400` (no plan in cloud mode), `403` (`REGISTRATION_ENABLED=false`, or the email domain is not in `REGISTRATION_ALLOWED_DOMAINS`), `409` `email_taken` (email already registered: the dashboard offers to sign in instead, which is also how a pending account finishes its checkout).
+**Errors**: `400` (no plan in cloud mode), `403` (`REGISTRATION_ENABLED=false`, or the email domain is not in `REGISTRATION_ALLOWED_DOMAINS`), `409` `email_taken` (email already registered, including when two signups for the same address race: the dashboard offers to sign in instead, which is also how a pending account finishes its checkout).
 
 ### `POST /v1/auth/login`
 
@@ -361,8 +361,8 @@ The invitation lasts 7 days and replaces any open invitation for the same addres
 
 `{ password?, name?, locale? }`.
 
-- **New account** (`requiresSignup: true`): `password` is required; the account is created with the invited address, already marked verified, and with `locale` as its interface language when given. → `201`
-- **Existing account**: possessing the link is not enough — send either a valid `Authorization: Bearer` token of that account (on any of its organizations; checked like any authenticated request, so a token revoked by a removal or a sign-out does not count) or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
+- **New account** (`requiresSignup: true`): `password` is required, at least 8 characters (`400` `password_too_short`); the account is created with the invited address, already marked verified, and with `locale` as its interface language when given. → `201`
+- **Existing account**: possessing the link is not enough — send either a valid `Authorization: Bearer` token of that account (on any of its organizations; checked like any authenticated request, so a token revoked by a removal or a sign-out does not count) or its `password`. → `200`, `401` with `code: "password_required"` otherwise (also for a wrong password of any length).
 
 ```json
 { "data": { "token": "eyJ…", "created": true,
@@ -898,7 +898,7 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
-| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial?, currency? }` → `{ checkoutUrl, url, trial }`. `currency` as for signup: used only when the plan's price supports it, and an open session in another currency is not handed out again. The paywall's retry path. One authorized Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first — and only once Stripe confirms it, otherwise `502` `stripe_unavailable` and the open session is kept (retry). `409` `already_subscribed` when the org is `active`, `trialing` or `past_due`, or its session was paid and is being confirmed — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
+| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial?, currency? }` → `{ checkoutUrl, url, trial }`. `currency` as for signup: used only when the plan's price supports it, and never for a Stripe customer already locked to another currency (an earlier subscription), which gets its own. An open session is handed out again only in that effective currency (the price's own when none applies). The paywall's retry path. One authorized Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first — and only once Stripe confirms it, otherwise `502` `stripe_unavailable` and the open session is kept (retry). `409` `already_subscribed` when the org is `active`, `trialing` or `past_due`, or its session was paid and is being confirmed — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
 | `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan, trial }`. Called on the Checkout return so activation does not wait for the webhook. Only the organization's current Checkout session may replace a live subscription; a superseded session is answered with the current state. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
 | `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first: it must belong to that organization and its current price must be `plan`'s, otherwise the organization is refreshed from Stripe and the answer is `409` `plan_changed` (confirm again). `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |

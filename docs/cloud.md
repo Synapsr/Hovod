@@ -50,13 +50,16 @@ to *cancel after all retries fail* (§5) — both are dashboard-only.
 
 **Signup link.** The site links to `/signup?plan=pro&cur=EUR&lang=fr&src=pricing&placement=card`.
 `plan` preselects the plan, `lang` sets the interface language, and `cur` shows
-the price in that currency and is passed to Checkout, but only when the plan's
+the prices in that currency and is passed to Checkout, but only when every plan's
 price has that currency among its `currency_options` (the `--also` currencies
-above); otherwise the page and Checkout use the price's own currency. Hovod never
-converts prices. `src` and `placement` are stored on the new Stripe customer as
-`signup_src` / `signup_placement` metadata. The dashboard keeps these values for
-the browser tab, so a detour through sign-in, a canceled Checkout or the paywall
-still uses them.
+above); otherwise every plan is shown, and charged, in its price's own currency,
+never a mix. Hovod never converts prices. A Stripe customer that already had a
+subscription is locked to that currency: its next Checkout uses it, whatever the
+link asked for. `src` and `placement` are stored on the new Stripe customer as
+`signup_src` / `signup_placement` metadata. The dashboard keeps `plan`, `cur`,
+`src` and `placement` for the browser tab, so a detour through sign-in, a
+canceled Checkout or the paywall still uses them; `lang` applies only when the
+address carries it, so a language picked afterwards is kept.
 
 **Known limitation — plan switching.** The API accepts the `products` list for
 `subscription_update` (it rejects unknown ids) but does not store it, so the

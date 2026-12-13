@@ -23,8 +23,16 @@ import { appLocaleSchema } from '../services/user-locale.js';
  */
 
 const tokenParam = z.object({ token: z.string().min(16).max(128) });
+/** New accounts choose a password of at least this length (as at signup). */
+const NEW_PASSWORD_MIN = 8;
+
 const acceptBody = z.object({
-  password: z.string().min(8).max(128).optional(),
+  /**
+   * The new account's password, or the existing account's own: any length is
+   * checked against it (older accounts may predate the minimum), so a short
+   * wrong one answers 401 like any wrong one.
+   */
+  password: z.string().min(1).max(128).optional(),
   name: z.string().min(1).max(255).optional(),
   /** Interface language of a new account (ignored for an existing one). */
   locale: appLocaleSchema.optional(),
@@ -115,6 +123,9 @@ export async function invitationRoutes(app: FastifyInstance) {
       userId = existing.id;
     } else {
       if (!body.password) throw new AppError(400, 'Choose a password to create your account', 'password_required');
+      if (body.password.length < NEW_PASSWORD_MIN) {
+        throw new AppError(400, `Choose a password of at least ${NEW_PASSWORD_MIN} characters`, 'password_too_short');
+      }
       userId = nanoid(ID_LENGTH.USER);
       newUser = {
         id: userId,

@@ -72,7 +72,7 @@ type FakeSession = { id: string; url: string; status: 'open' | 'complete' | 'exp
 const sessions = new Map<string, FakeSession>();
 const sessionExpires: string[] = [];
 /** Customers Stripe knows about, plus every create() call, so the tests can assert both. */
-const customers = new Map<string, { id: string; deleted?: boolean }>();
+const customers = new Map<string, { id: string; deleted?: boolean; currency?: string | null }>();
 const customerCreates: { email: string; idempotencyKey?: string; metadata?: Record<string, string> }[] = [];
 /** Stripe replays an idempotency key for 24 h: the same customer comes back for the same key. */
 const customerByKey = new Map<string, { id: string }>();
@@ -1205,15 +1205,56 @@ ok('a supported currency is passed to Checkout; src / placement are kept on the 
 
 const org120 = { id: 'bt_o120', name: 'Cur', stripeCustomerId: (await org('bt_o120')).stripeCustomerId, ownerId: 'bt_u120' };
 assert.equal((await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0, currency: 'eur' })).url, eur120.url);
-assert.equal((await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0 })).url, eur120.url);
+ok('the open session is reused when the same currency is asked for again');
+
+// No currency asked (a new tab, no link): the effective currency is the price's own (USD),
+// so the open EUR session is not handed out for a page that shows $29.
+const default120 = await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0 });
+assert.notEqual(default120.url, eur120.url);
+assert.equal(sessionByUrl(eur120.url).status, 'expired');
+assert.equal(sessionByUrl(default120.url).currency, 'usd');
+const eur120b = await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0, currency: 'eur' });
+assert.equal(sessionByUrl(eur120b.url).currency, 'eur');
+// A currency the price cannot be charged in (GBP) also means the price's own.
+const gbp120 = await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0, currency: 'gbp' });
+assert.notEqual(gbp120.url, eur120b.url);
+assert.equal(sessionByUrl(gbp120.url).currency, 'usd');
+assert.equal(sessionByUrl(gbp120.url).params.currency, undefined);
+assert.equal((await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0 })).url, gbp120.url);
 const usd120 = await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0, currency: 'usd' });
-assert.notEqual(usd120.url, eur120.url);
-assert.equal(sessionByUrl(usd120.url).params.currency, 'usd');
-ok('the open session is reused in the same currency (or when none is asked), replaced for another one');
+assert.equal(usd120.url, gbp120.url);
+ok('without a currency, or with one the price lacks, an open session in another currency is replaced by one in the price currency');
 
 const biz120 = await billing.startCheckout(org120, 'business', contact120, { trialDays: 0, currency: 'eur' });
 assert.equal(sessionByUrl(biz120.url).params.currency, undefined);
 ok('a currency the plan price does not support is not passed: Checkout uses the price currency');
+
+// A customer Stripe already locked to a currency (an earlier subscription, now
+// canceled) can only be charged in it: another currency is never sent.
+assert.equal(billing.checkoutCurrency(pricing.pro, 'eur', 'usd'), 'usd');
+assert.equal(billing.checkoutCurrency(pricing.pro, null, 'eur'), 'eur');
+assert.equal(billing.checkoutCurrency(pricing.pro, 'eur', null), 'eur');
+assert.equal(billing.checkoutCurrency(pricing.business, 'usd', 'eur'), null);
+await db.insert(users).values({ id: 'bt_u121', email: 'cur121@example.test', passwordHash: 'h' });
+customers.set('cus_bt121', { id: 'cus_bt121', currency: 'usd' });
+await db.insert(organizations).values({ id: 'bt_o121', name: 'Locked', slug: 'bt-o121', ownerId: 'bt_u121', stripeCustomerId: 'cus_bt121' });
+const org121 = { id: 'bt_o121', name: 'Locked', stripeCustomerId: 'cus_bt121', ownerId: 'bt_u121' };
+const contact121 = { email: 'cur121@example.test', userId: 'bt_u121' };
+const locked121 = await billing.startCheckout(org121, 'pro', contact121, { trialDays: 0, currency: 'eur' });
+assert.equal(sessionByUrl(locked121.url).params.currency, 'usd');
+assert.equal(sessionByUrl(locked121.url).customer, 'cus_bt121');
+assert.equal((await billing.startCheckout(org121, 'pro', contact121, { trialDays: 0, currency: 'eur' })).url, locked121.url);
+customers.set('cus_bt121', { id: 'cus_bt121', currency: 'eur' });
+const lockedEur121 = await billing.startCheckout(org121, 'pro', contact121, { trialDays: 0 });
+assert.notEqual(lockedEur121.url, locked121.url);
+assert.equal(sessionByUrl(lockedEur121.url).params.currency, 'eur');
+ok('a customer locked to a currency gets Checkout in that currency, whatever the link asked for');
+
+assert.equal(billing.fromStripeAmount(2900, 'usd'), 29);
+assert.equal(billing.fromStripeAmount(2900, 'EUR'), 29);
+assert.equal(billing.fromStripeAmount(4500, 'jpy'), 4500);
+assert.equal(billing.fromStripeAmount(12_500, 'kwd'), 12.5);
+ok('Stripe amounts are read in each currency own decimals (JPY whole units, KWD thousandths)');
 
 await app.close();
 

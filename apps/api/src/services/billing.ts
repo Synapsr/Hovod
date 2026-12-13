@@ -77,6 +77,22 @@ export interface PlanPrice {
   currencies: Record<string, number>;
 }
 
+/**
+ * Currencies whose Stripe amounts are not in hundredths: zero-decimal ones are
+ * whole units, three-decimal ones are thousandths.
+ * https://docs.stripe.com/currencies#special-cases
+ */
+const ZERO_DECIMAL_CURRENCIES = new Set(['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf']);
+const THREE_DECIMAL_CURRENCIES = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd']);
+
+/** A Stripe amount (smallest currency unit) in whole currency units. */
+export function fromStripeAmount(unitAmount: number, currency: string): number {
+  const code = currency.toLowerCase();
+  if (ZERO_DECIMAL_CURRENCIES.has(code)) return unitAmount;
+  if (THREE_DECIMAL_CURRENCIES.has(code)) return unitAmount / 1000;
+  return unitAmount / 100;
+}
+
 const PRICING_TTL_MS = 60 * 60 * 1000;
 let pricingCache: { at: number; value: Partial<Record<Plan, PlanPrice>> } | null = null;
 
@@ -98,11 +114,12 @@ export async function planPricing(): Promise<Partial<Record<Plan, PlanPrice>>> {
         const price = await getStripe().prices.retrieve(priceIdFor(plan), { expand: ['currency_options'] });
         // Tiered prices carry no unit_amount; there is nothing sensible to show.
         if (price.unit_amount === null) return null;
-        const currencies: Record<string, number> = { [price.currency]: price.unit_amount / 100 };
+        const amount = fromStripeAmount(price.unit_amount, price.currency);
+        const currencies: Record<string, number> = { [price.currency.toLowerCase()]: amount };
         for (const [code, option] of Object.entries(price.currency_options ?? {})) {
-          if (typeof option?.unit_amount === 'number') currencies[code.toLowerCase()] = option.unit_amount / 100;
+          if (typeof option?.unit_amount === 'number') currencies[code.toLowerCase()] = fromStripeAmount(option.unit_amount, code);
         }
-        return [plan, { amount: price.unit_amount / 100, currency: price.currency, currencies }] as const;
+        return [plan, { amount, currency: price.currency.toLowerCase(), currencies }] as const;
       }),
     );
     const value = Object.fromEntries(entries.filter((e): e is NonNullable<typeof e> => e !== null));
@@ -126,9 +143,20 @@ export function supportedCurrency(price: PlanPrice | undefined, requested: strin
   return Object.prototype.hasOwnProperty.call(price.currencies ?? {}, code) ? code : null;
 }
 
-export async function checkoutCurrency(plan: Plan, requested: string | null | undefined): Promise<string | null> {
-  if (!requested) return null;
-  return supportedCurrency((await planPricing())[plan], requested);
+/**
+ * The currency to pass to Checkout. Stripe locks a customer to the currency of
+ * its first subscription or invoice and refuses a Checkout in any other one, so
+ * a locked customer gets its own currency (when the price supports it) whatever
+ * was asked for; otherwise the requested currency when the price supports it.
+ * `null`: let Checkout use the price's own currency.
+ */
+export function checkoutCurrency(
+  price: PlanPrice | undefined,
+  requested: string | null | undefined,
+  customerCurrency: string | null | undefined,
+): string | null {
+  if (customerCurrency) return supportedCurrency(price, customerCurrency);
+  return supportedCurrency(price, requested);
 }
 
 /* ─── Error mapping ──────────────────────────────────────── */
@@ -173,13 +201,21 @@ function isMissingResource(err: unknown): boolean {
     || /No such (customer|subscription|checkout\.session|checkout session)/i.test(e.message ?? '');
 }
 
-/** Whether Stripe still knows the customer (a deleted or unknown one is not). Transient errors throw a 502. */
-async function customerExists(customerId: string): Promise<boolean> {
+interface CustomerState {
+  /** Stripe still knows the customer (a deleted or unknown one does not exist). */
+  exists: boolean;
+  /** The currency Stripe locked the customer to (its first subscription or invoice), lowercase. */
+  currency: string | null;
+}
+
+/** What Stripe says about a stored customer. Transient errors throw a 502. */
+async function customerState(customerId: string): Promise<CustomerState> {
   try {
-    const customer = await getStripe().customers.retrieve(customerId);
-    return !(customer as { deleted?: boolean }).deleted;
+    const customer = await getStripe().customers.retrieve(customerId) as { deleted?: boolean; currency?: string | null };
+    if (customer.deleted) return { exists: false, currency: null };
+    return { exists: true, currency: customer.currency ? customer.currency.toLowerCase() : null };
   } catch (err) {
-    if (isMissingResource(err)) return false;
+    if (isMissingResource(err)) return { exists: false, currency: null };
     throw stripeError(err, 'reading the billing account');
   }
 }
@@ -540,14 +576,11 @@ export async function startCheckout(
   opts: { trialDays?: number; expectTrial?: boolean; currency?: string | null } = {},
 ): Promise<CheckoutStart> {
   const trialDays = opts.trialDays ?? configuredTrialDays;
-  // Only a currency the plan's price supports; otherwise the price's own.
-  const currency = await checkoutCurrency(plan, opts.currency);
-  // An open session is handed out again only in the currency asked for now.
-  const sameCurrency = (session: { currency?: string | null }) => !currency || session.currency === currency;
+  const price = (await planPricing())[plan];
   const owners = [...new Set([org.ownerId, contact.userId ?? ''].filter(Boolean))];
   // Read before taking any lock (the common case then needs no Stripe call under
   // them), and trusted under the locks only if the org still stores that very id.
-  const checked = org.stripeCustomerId ? { id: org.stripeCustomerId, exists: await customerExists(org.stripeCustomerId) } : null;
+  const checked = org.stripeCustomerId ? { id: org.stripeCustomerId, ...(await customerState(org.stripeCustomerId)) } : null;
 
   const outcome = await db.transaction(async (tx): Promise<CheckoutOutcome> => {
     const locked = await lockUsersThenOrg(tx, owners, org.id);
@@ -568,9 +601,18 @@ export async function startCheckout(
     // The customer of the locked row. A dead one is only replaced when a new
     // session is about to be issued (never while a subscription can bill).
     const stored = locked.stripeCustomerId;
-    const storedAlive = !!stored && (checked?.id === stored ? checked.exists : await customerExists(stored));
+    const storedState = !stored ? null : checked?.id === stored ? checked : await customerState(stored);
+    const storedAlive = !!storedState?.exists;
     let customerId: string | null = storedAlive ? stored : null;
     const customer = async () => (customerId ??= await replaceCustomer(tx, locked, contact));
+
+    // The currency of a new session: the customer's locked one, else the one asked
+    // for, when the price supports it (else the price's own). An open session is
+    // handed out again only in that effective currency.
+    const currency = checkoutCurrency(price, opts.currency, storedAlive ? storedState?.currency : null);
+    const effectiveCurrency = currency ?? price?.currency ?? null;
+    const sameCurrency = (session: { currency?: string | null }) =>
+      !effectiveCurrency || session.currency?.toLowerCase() === effectiveCurrency;
 
     // Stripe, not the mirror, says whether a subscription of this org can still bill.
     const live = await liveSubscriptionOf(locked, customerId);
