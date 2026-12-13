@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { PLAN, PLAN_LIMITS, TRIAL } from '@hovod/db';
 import { pool } from '../db.js';
-import { env, isCloud, emailEnabled, trialDays, mcpEnabled, appUrl } from '../env.js';
+import { env, isCloud, emailEnabled, trialDays, appUrl } from '../env.js';
+import { assistantsEnabled } from '../assistants.js';
 import { planPricing } from '../services/billing.js';
 
 /** Plans advertised to the signup page (cloud only). */
@@ -43,7 +44,7 @@ export async function healthRoutes(app: FastifyInstance) {
       trial: isCloud && trialDays > 0 ? { days: trialDays, limits: PLAN_LIMITS[TRIAL] } : null,
       emailEnabled,
       registrationEnabled: env.REGISTRATION_ENABLED,
-      mcp: { enabled: mcpEnabled, url: mcpEnabled ? `${appUrl}/mcp` : null },
+      mcp: assistantsEnabled() ? { enabled: true, url: `${appUrl}/mcp` } : { enabled: false, url: null },
     },
   }));
 }

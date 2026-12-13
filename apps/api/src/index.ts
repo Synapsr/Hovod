@@ -27,8 +27,25 @@ import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
-import { oauthRoutes, oauthCorsOptions } from './oauth/index.js';
-import { mcpRoutes, mcpCorsOptions, isInternalRequest, stripInternalMarker, MCP_URL } from './mcp/index.js';
+import { assistantsEnabled, isAssistantProtocolPath, isConsentPagePath, setAssistantsEnabled } from './assistants.js';
+import { oauthRoutes, oauthCorsOptions, resolveOAuthAccessToken, recordActivity, grantOrganizations, switchActiveOrg } from './oauth/index.js';
+import { mcpRoutes, mcpCorsOptions, isInternalRequest, stripInternalMarker, setOAuthBridge, MCP_URL } from './mcp/index.js';
+
+/* ─── AI assistants ──────────────────────────────────────── */
+
+// One switch (MCP_ENABLED) for everything assistants reach: `/mcp`, the OAuth
+// server and its discovery documents, and the consent page. Applied before any
+// route is registered. The nightly OAuth and confirmation cleanups run either way.
+setAssistantsEnabled(mcpEnabled);
+
+// `/mcp` accepts the OAuth server's access tokens and records each write
+// action of a connection in its activity log (shown on the Assistants page).
+setOAuthBridge({
+  resolveAccessToken: (raw) => resolveOAuthAccessToken(raw),
+  recordActivity,
+  organizations: grantOrganizations,
+  switchActiveOrg,
+});
 
 const app = createServer();
 
@@ -115,11 +132,20 @@ const defaultCorsOptions = {
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key'],
 };
 
+/**
+ * OAuth discovery and token endpoints answer any origin without credentials
+ * (browser-based MCP clients); the MCP endpoint follows its own origin
+ * allow-list (MCP_ALLOWED_ORIGINS); everything else keeps CORS_ORIGIN. While
+ * assistants are switched off, their paths are plain JSON 404s without any
+ * CORS header.
+ */
+function corsOptionsFor(url: string) {
+  if (!assistantsEnabled() && (isAssistantProtocolPath(url) || isConsentPagePath(url))) return { origin: false };
+  return oauthCorsOptions(url) ?? mcpCorsOptions(url) ?? defaultCorsOptions;
+}
+
 app.register(cors, {
-  // OAuth discovery and token endpoints answer any origin without credentials
-  // (browser-based MCP clients); the MCP endpoint follows its own origin
-  // allow-list (MCP_ALLOWED_ORIGINS); everything else keeps CORS_ORIGIN.
-  delegator: (request, callback) => callback(null, oauthCorsOptions(request.url) ?? mcpCorsOptions(request.url) ?? defaultCorsOptions),
+  delegator: (request, callback) => callback(null, corsOptionsFor(request.url)),
 });
 
 // Runs once helmet/rate-limit/cors are loaded and before the route plugins are,

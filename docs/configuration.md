@@ -125,7 +125,7 @@ AI assistants (hosted chat assistants, code editors, CLIs) connect to `APP_URL` 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp`. `false` removes it: `/mcp` answers a JSON 404 to every method, without CORS headers, and `GET /v1/config` reports `mcp.enabled: false` |
+| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and the OAuth server assistants sign in with. `false` turns both off together: `/mcp`, `/oauth/*` (consent page included) and the `/.well-known/oauth-*` discovery documents answer a JSON 404 to every method without CORS headers, `/v1/oauth/*` answers a JSON 404 like any unknown `/v1` route, `GET /v1/config` reports `mcp.enabled: false`, and the dashboard's AI assistants page says the feature is unavailable. Connections stop working while it is off; the nightly cleanup of expired OAuth tokens, codes and confirmations keeps running |
 | `MCP_ALLOWED_ORIGINS` | *(empty)* | Browser origins allowed to call `/mcp` besides `APP_URL`'s own origin, comma-separated (for example a browser-based MCP client). `*` turns the Origin check off. Clients that send no `Origin` header (hosted assistants, code editors, CLIs) are not affected |
 | `MCP_OAUTH_DCR` | `true` | Allow dynamic client registration (`POST /oauth/register`), which Grok Build, Gemini CLI, Devin and Le Chat need. Registrations are rate-limited, shown as unverified on the consent screen and purged after 24 h without a connection. With `false`, clients that publish a metadata document (Claude, ChatGPT, VS Code, Codex) keep working |
 

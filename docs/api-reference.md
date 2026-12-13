@@ -1108,14 +1108,14 @@ The browser entry point of the authorization code flow. Query: `response_type=co
 
 | `grant_type` | Parameters | Notes |
 |--------------|------------|-------|
-| `authorization_code` | `code`, `redirect_uri`, `client_id`, `code_verifier`, `resource` | A code is valid for 60 seconds and works once. Reusing a code revokes the connection's tokens |
+| `authorization_code` | `code`, `redirect_uri`, `client_id`, `code_verifier`, `resource` | A code is valid for 60 seconds and works once. Reusing a code ends the whole connection |
 | `refresh_token` | `refresh_token`, `client_id`, `resource` | Refresh tokens rotate on every use. An old token used again within 30 seconds of rotation answers `invalid_grant`; later reuse revokes the connection |
 
 Response: `{ "access_token": "hvd_at_…", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "hvd_rt_…", "scope": "…" }`. Access tokens last one hour; refresh tokens expire after 90 days without use. Tokens are opaque and stored hashed.
 
 #### `POST /oauth/register`
 
-Dynamic client registration (RFC 7591). Absent when `MCP_OAUTH_DCR` is `false`. JSON body up to 8 KB: `redirect_uris` (at most 5), `client_name` (at most 100 characters), optional `application_type`. Hovod forces `token_endpoint_auth_method` to `none` and returns `client_id` (`hvd_dcr_…`) without a secret. Limits: 10 registrations per hour per IP and 500 per day overall. A registration with no connection after 24 hours is deleted. Clients registered this way are labelled "Unverified app" on the consent screen.
+Dynamic client registration (RFC 7591). Absent when `MCP_OAUTH_DCR` is `false`. JSON body up to 8 KB: `redirect_uris` (at most 5), `client_name` (at most 100 characters), optional `grant_types` (must include `authorization_code`, may add `refresh_token`), `response_types` (`["code"]`), `client_uri`, `software_id` and `software_version`. Hovod forces `token_endpoint_auth_method` to `none` and returns `client_id` (`hvd_dcr_…`) without a secret. Limits: 10 registrations per hour per IP (counted per API replica) and 500 per day overall. A registration with no connection after 24 hours is deleted. Clients registered this way are labelled "Unverified app" on the consent screen.
 
 #### `POST /oauth/revoke`
 
@@ -1125,7 +1125,7 @@ RFC 7009. Form body: `token` (an access or refresh token), `client_id`. Revokes 
 
 #### `POST /mcp`
 
-The MCP endpoint, stateless, Streamable HTTP with plain JSON responses (no event stream). It serves the 2026-07-28 revision and 2025-era clients from the same handler. `GET` and `DELETE` answer `405`.
+The MCP endpoint, stateless, Streamable HTTP with plain JSON responses (no event stream). It serves the 2026-07-28 revision and 2025-era clients from the same handler. `GET`, `PUT`, `PATCH` and `DELETE` answer `405` (`Allow: POST`); a preflight from an origin that is not allowed answers `403`. Limits: 240 requests per minute per connection (then `429` with `Retry-After`), 10 rejected credentials per minute per IP (then `429` instead of `401`), 300 requests without a credential per minute per IP, and bodies up to 1 MiB (`413`).
 
 Credential, one of:
 
@@ -1172,7 +1172,7 @@ Disconnects an assistant. The connection's owner revokes it entirely; an organiz
 
 #### `GET /v1/oauth/grants/:id/activity`
 
-The latest changes the assistant made through this connection, newest first: tool, target id and title, outcome (`done` or `refused`) and time. Reads are not recorded. Entries are kept for 30 days.
+The latest changes the assistant made through this connection, newest first: tool, target id and title, outcome (`success`, `error` or `declined`, shown as Succeeded, Failed and Declined) and time. Reads are not recorded. Entries are kept for 30 days.
 
 ### Related behaviour
 

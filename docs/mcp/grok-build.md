@@ -21,7 +21,7 @@ Your MCP address:
 1. Open this link on the machine where Grok Build is installed:
 
    ```text
-   cursor://anysphere.cursor-deeplink/mcp/install?name=hovod&config=eyJ1cmwiOiJodHRwczovL2FwcC5ob3ZvZC5kZXYvbWNwIn0%3D
+   cursor://anysphere.cursor-deeplink/mcp/install?name=Hovod&config=eyJ1cmwiOiJodHRwczovL2FwcC5ob3ZvZC5kZXYvbWNwIn0%3D
    ```
 
    The `config` value is `{"url":"https://app.hovod.dev/mcp"}` encoded in base64. For a self-hosted address, encode your own: `printf '{"url":"https://<your-domain>/mcp"}' | base64`, then URL-encode the result (`=` becomes `%3D`). The **AI assistants** page in Hovod builds the link for your server.
@@ -47,9 +47,9 @@ Then open **Customize** in the sidebar and check that **hovod** is on. Grok Buil
 
 Hovod's consent screen opens in your browser:
 
-- **Who is asking**: Grok Build registers through dynamic client registration, so Hovod cannot verify its domain. It shows **Unverified app** with the address it will send you back to (`http://localhost:8787/callback` for the desktop app, `https://www.cursor.com/agents/mcp/oauth/callback` for web agents). If the name contains a well-known brand it may read "claims to be …". Continue only if you started the connection from Grok Build a moment ago.
-- **Organizations it can access** and **Access** (**View only**, **View and edit**, **Full control**), as in [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Who is asking**: Grok Build registers through dynamic client registration, so Hovod cannot verify its domain. It shows **Unverified app — it will send you back to an app on this computer (localhost:8787)** for the desktop app, or the domain **www.cursor.com** for web agents. If the registered name contains *Cursor* or *Grok*, the title reads *An app claiming to be …*. Continue only if you started the connection from Grok Build a moment ago.
+- **Organizations it can access** and **Access level** (**View only**, **View and edit**, **Full control**), as in [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 **AI assistants** in the Hovod dashboard then lists the app, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)).
 
@@ -61,7 +61,7 @@ For destructive actions Hovod adds its own confirmation, which Grok Build shows 
 
 ## API key instead of sign-in
 
-For automation, create a read-only key under **AI assistants → Advanced: connect with an API key** and reference it by environment variable:
+For automation, create a read-only key under **AI assistants → Advanced · Connect with an API key** and reference it by environment variable:
 
 ```json
 {
@@ -94,7 +94,7 @@ Web and cloud agents connect from the vendor's cloud: they need a public HTTPS a
 The desktop app can reach it. If the sign-in refuses plain HTTP outside `localhost`, put Hovod behind HTTPS or use an API key.
 
 **It stopped working after I changed my password.**
-Changing your password or choosing *log out everywhere* disconnects assistants on purpose. Sign in again.
+Changing or resetting your password, or choosing **Sign out of all other devices** (Settings → Account → Sessions), disconnects assistants on purpose. Sign in again.
 
 **Behind a proxy.**
 Forward `/mcp`, `/oauth/` and `/.well-known/` unchanged and keep the `Authorization` header: see [Reverse proxy rules](../mcp.md#reverse-proxy-rules).

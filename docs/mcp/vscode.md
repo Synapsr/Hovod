@@ -69,8 +69,8 @@ Hovod's consent screen opens in your browser:
 
 - **Who is asking**: *"VS Code wants to access your Hovod account"* with **Verified: vscode.dev**. VS Code registers through a client metadata document. If it falls back to dynamic registration instead, Hovod shows **Unverified app**.
 - **Organizations it can access**: tick the organizations VS Code may use.
-- **Access**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 **AI assistants** in the Hovod dashboard then lists VS Code as connected, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)).
 
@@ -80,7 +80,7 @@ Open the Chat view in agent mode and ask: *"List my 5 latest videos with their v
 
 ## API key instead of sign-in
 
-For a shared machine or automation, create a read-only key under **AI assistants → Advanced: connect with an API key**, keep it in an environment variable, and reference it:
+For a shared machine or automation, create a read-only key under **AI assistants → Advanced · Connect with an API key**, keep it in an environment variable, and reference it:
 
 ```json
 {
@@ -94,7 +94,7 @@ For a shared machine or automation, create a read-only key under **AI assistants
 }
 ```
 
-Do not paste the key into a file you commit. In the Local `.vscode/mcp.json`, add an `inputs` entry with `"id": "hovod-key"`, `"type": "promptString"` and `"password": true`, then use `"Authorization": "Bearer ${input:hovod-key}"` in `headers`. VS Code asks for the key once and keeps it out of the file.
+The snippet Hovod's dashboard prints uses the Local `.vscode/mcp.json` format (`servers`); for `.mcp.json`, rename `servers` to `mcpServers`. Do not paste the key into a file you commit. In the Local `.vscode/mcp.json`, add an `inputs` entry with `"id": "hovod-key"`, `"type": "promptString"` and `"password": true`, then use `"Authorization": "Bearer ${input:hovod-key}"` in `headers`. VS Code asks for the key once and keeps it out of the file.
 
 ## Disconnect
 
@@ -119,7 +119,7 @@ Make sure `APP_URL` on your server is the address you entered, and that your pro
 VS Code runs locally, so a private address works. If sign-in refuses plain HTTP outside `localhost`, put Hovod behind HTTPS or use an [API key](#api-key-instead-of-sign-in).
 
 **It stopped working after I changed my password.**
-Changing your password or choosing *log out everywhere* disconnects assistants on purpose. Choose **Authenticate** again.
+Changing or resetting your password, or choosing **Sign out of all other devices** (Settings → Account → Sessions), disconnects assistants on purpose. Choose **Authenticate** again.
 
 ## Sources
 

@@ -266,7 +266,7 @@ All successful responses are `{ "data": … }`; list endpoints add `{ "paginatio
 Hovod has a built-in [Model Context Protocol](https://modelcontextprotocol.io) endpoint, `https://<your-domain>/mcp` (`https://app.hovod.dev/mcp` on Hovod Cloud). Connect Claude, ChatGPT, Claude Code, VS Code, Codex or Grok Build once, then manage videos, captions and analytics by asking.
 
 - You sign in with your Hovod account and choose what the assistant may do: **View only**, **View and edit** or **Full control**, never above your role, across one or several organizations.
-- Destructive actions ask for your confirmation, every change an assistant makes is listed under **AI assistants** in the dashboard, and **Disconnect** cuts access at once.
+- Destructive actions ask for your confirmation, every change a signed-in assistant makes is listed under **AI assistants** in the dashboard, and **Disconnect** cuts access at once.
 - On by default; `MCP_ENABLED=false` turns it off. Claude and ChatGPT connect from the internet, so self-hosted servers need a public HTTPS `APP_URL` for them; local clients work on a private network.
 
 Guides: **[docs/mcp.md](docs/mcp.md)**, with one page each for [Claude](docs/mcp/claude.md), [ChatGPT](docs/mcp/chatgpt.md), [Claude Code](docs/mcp/claude-code.md), [Grok Build](docs/mcp/grok-build.md), [VS Code](docs/mcp/vscode.md), [Codex](docs/mcp/codex.md) and [other clients](docs/mcp/other-clients.md).

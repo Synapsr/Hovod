@@ -43,8 +43,8 @@ Hovod's consent screen opens in your browser:
 
 - **Who is asking**: *"Codex wants to access your Hovod account"*. Codex registers through a client metadata document, so Hovod shows its verified domain; if it falls back to dynamic registration, Hovod shows **Unverified app** instead.
 - **Organizations it can access**: tick the organizations Codex may use.
-- **Access**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 **AI assistants** in the Hovod dashboard then lists Codex as connected, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)).
 
@@ -67,7 +67,7 @@ Codex stops a tool call after 60 seconds by default (`tool_timeout_sec`) and a s
 
 ## Use an API key instead (headless, CI)
 
-Create a read-only key under **AI assistants → Advanced: connect with an API key**, keep it in an environment variable, and tell Codex which one:
+Create a read-only key under **AI assistants → Advanced · Connect with an API key**, keep it in an environment variable, and tell Codex which one:
 
 ```toml
 [mcp_servers.hovod]
@@ -94,7 +94,7 @@ Codex runs locally, so a private address works. If sign-in refuses plain HTTP ou
 Forward `/mcp`, `/oauth/` and `/.well-known/` unchanged, keep the `Authorization` header and do not redirect to another host: see [Reverse proxy rules](../mcp.md#reverse-proxy-rules).
 
 **It stopped working after I changed my password.**
-Changing your password or choosing *log out everywhere* disconnects assistants on purpose. Run `codex mcp login hovod` again.
+Changing or resetting your password, or choosing **Sign out of all other devices** (Settings → Account → Sessions), disconnects assistants on purpose. Run `codex mcp login hovod` again.
 
 **ChatGPT on the web does not use this.**
 ChatGPT on the web does not read local Codex configuration. To use Hovod there, see [ChatGPT](chatgpt.md).

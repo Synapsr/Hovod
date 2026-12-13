@@ -7,12 +7,6 @@ export const MCP_PATH = '/mcp';
 /** The address users paste into their assistant. */
 export const MCP_URL = `${appUrl}${MCP_PATH}`;
 
-/** RFC 9728 protected-resource metadata of `/mcp`, named in every 401. */
-export const PROTECTED_RESOURCE_METADATA_URL = `${appUrl}/.well-known/oauth-protected-resource${MCP_PATH}`;
-
-/** Upper bound of the scopes a client may ask for; the user picks the actual level at consent. */
-export const ADVERTISED_SCOPE = 'read write admin offline_access';
-
 /** API version, reported as the MCP server version. */
 export const SERVER_VERSION: string = (() => {
   try {

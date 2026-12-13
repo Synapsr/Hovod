@@ -34,8 +34,8 @@ Hovod's consent screen opens in a window:
 
 - **Who is asking**: *"ChatGPT wants to access your Hovod account"* with **Verified: chatgpt.com**. ChatGPT registers through a client metadata document, so Hovod can verify the domain.
 - **Organizations it can access**: tick the organizations ChatGPT may use. The current one is preselected.
-- **Access**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 Back in Hovod, **AI assistants** lists ChatGPT as connected, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)).
 
@@ -43,7 +43,7 @@ Back in Hovod, **AI assistants** lists ChatGPT as connected, with its recent act
 
 Start a new conversation and mention the plugin with `@` (type `@` and select Hovod), or select **+** and enter its name, or select **Plugins** in the message box. ChatGPT also uses installed plugins on its own when they look relevant to your request. For example: *"@Hovod list my 5 latest videos with their views this month."*
 
-- ChatGPT treats any tool without a read-only marker as a **write action** and asks you to confirm it; you may remember your choice for the rest of that conversation. Hovod marks its read tools as read-only, so reading does not prompt.
+- ChatGPT treats any tool without a read-only marker as a **write action** and asks you to confirm it; you may remember your choice for the rest of that conversation. Hovod marks its read tools as read-only, so reading does not prompt (`switch_organization` is marked as a write, because it changes the active organization for every chat, so ChatGPT asks before switching).
 - Deleting and other high-impact actions add Hovod's own two-step confirmation: ChatGPT receives a summary and a single-use code, and must show you the summary and call again only after you agree. See [Confirmations](../mcp.md#confirmations-for-destructive-actions).
 - Hovod's `search` and `fetch` tools make videos available to ChatGPT deep research and company knowledge (read-only tools only).
 
@@ -70,7 +70,7 @@ Select **Refresh** on the connection at <https://chatgpt.com/plugins>, then star
 OpenAI's help article lists Business and Enterprise/Edu. Use [Claude](claude.md), [Claude Code](claude-code.md), [Codex](codex.md) or [VS Code](vscode.md) instead.
 
 **`invalid_client`.**
-The registration expired or was replaced. Disconnect in Hovod and reconnect.
+Hovod could not fetch or accept ChatGPT's client metadata document, or received too many requests for it in a minute. Retry in a minute; on a self-hosted server, check that it can make outbound HTTPS requests to the public internet.
 
 ## Sources
 

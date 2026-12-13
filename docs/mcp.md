@@ -77,7 +77,7 @@ When you connect an assistant, Hovod shows a consent screen: who is asking, whic
 | Level | The assistant can | Tools |
 |-------|-------------------|-------|
 | **View only** | Read videos, captions, comments, statistics, settings, members and API-key names | 15 |
-| **View and edit** (preselected) | Also upload, import, edit, process and delete videos; edit captions, chapters and comments; change settings | 26 |
+| **View and edit** (preselected) | Also upload, import, edit, process and delete videos; edit captions and chapters; delete comments and change settings (owners and admins only) | 26 (25 for members) |
 | **Full control** | Also manage members, invitations and API keys. Only for owners and admins | 30 |
 
 The assistant only sees the tools its level allows, so a View only connection cannot even try to change something.
@@ -99,7 +99,7 @@ The assistant's real rights are always the **lower** of the level you chose and 
 
 ## Organizations
 
-One connection can cover **several organizations**, which suits agencies. On the consent screen you tick the organizations the assistant may use; the current one is preselected.
+One connection can cover **several organizations**, which suits agencies. On the consent screen you tick the organizations the assistant may use; the current one is preselected. When you reconnect an app you already connected, its previous organizations and level are preselected instead.
 
 - Every tool acts on one **active** organization, and every result names it, so the assistant always knows where it works.
 - Ask "which organizations can you use?" or "switch to Studio B": the assistant calls `list_organizations` and `switch_organization`. It can only switch among the organizations you allowed.
@@ -119,8 +119,8 @@ Deleting is permanent, so Hovod asks you first. These actions need your explicit
 
 How the question reaches you depends on the assistant:
 
-1. **Assistants that support confirmation forms** (Claude, VS Code, Grok Build, and Claude Code) show a Hovod confirmation in their own interface, for example *"Delete 'Q4 launch' (12 min, 3,402 views in 30 days)? This permanently removes the video, its captions, comments and statistics."* The model cannot answer for you.
-2. **Other assistants** (such as ChatGPT and Codex) get a two-step flow. The first call returns a summary of what would happen and a single-use confirmation code, valid for five minutes and tied to those exact arguments. The assistant must show you the summary and call again only after you agree. Any change to the request invalidates the code.
+1. **Assistants that use the 2026-07-28 protocol and support confirmation forms** show a Hovod confirmation in their own interface, for example *"Delete "Q4 launch" (12:04, 3,402 views in 30 days) from Acme? This permanently removes the video, its captions, comments and statistics."* The model cannot answer for you.
+2. **All other assistants**, including any client still on the 2025 protocol (such as ChatGPT and Codex today), get a two-step flow. The first call returns a summary of what would happen and a single-use confirmation code, valid for five minutes and tied to those exact arguments. The assistant must show you the summary and call again only after you agree. Any change to the request invalidates the code.
 
 Your assistant also asks before running tools that change things, according to its own settings. That second layer is yours to configure in each assistant's tool permissions.
 
@@ -128,14 +128,14 @@ Hovod never deletes in bulk: one object per call. There is no tool to delete an 
 
 ## Assistant activity log
 
-Hovod records every **change** an assistant makes through a connection (reads are not recorded):
+Hovod records every **change** an assistant makes through a signed-in connection, and each switch of organization (reads are not recorded, and neither are calls made with an API key):
 
 - which tool ran;
 - the target: its id and title at that time;
-- the outcome: done or refused;
+- the outcome: succeeded, failed, or declined (you refused the confirmation);
 - when.
 
-Open **AI assistants** in the dashboard and look under a connected assistant to see its latest actions. Entries are kept for 30 days. From there you can **Disconnect** the assistant immediately if something looks wrong. Hovod's own server logs never contain what an assistant sent or received.
+Open **AI assistants** in the dashboard (in the sidebar, under Workspace) and look under a connected assistant to see its latest actions. Entries are kept for 30 days. From there you can **Disconnect** the assistant immediately if something looks wrong. Hovod's own server logs never contain what an assistant sent or received.
 
 ## Tools
 
@@ -148,7 +148,7 @@ The assistant sees the subset allowed by your [access level](#access-levels). Na
 | `list_videos` | Lists videos, newest first, filtered by status or title words | View only |
 | `get_video` | One video: status, captions, chapters, public page settings, metadata and share links | View only |
 | `get_download_link` | A download link for the original or the MP4, valid one hour | View only |
-| `create_video_upload` | Starts a local upload and returns a one-hour upload URL | View and edit |
+| `create_video_upload` | Starts a local upload and returns an upload URL valid 15 minutes | View and edit |
 | `finish_video_upload` | Checks the uploaded file and starts processing | View and edit |
 | `import_video_from_url` | Creates a video from a public link to a video file | View and edit |
 | `process_video` | Retries a failed video or regenerates captions and chapters (re-encodes; confirmation needed on a ready video) | View and edit |
@@ -183,7 +183,7 @@ The assistant sees the subset allowed by your [access level](#access-levels). Na
 | Tool | What it does | Needs |
 |------|--------------|-------|
 | `get_settings` | Branding, organization name and AI defaults for new uploads | View only |
-| `update_settings` | Changes accent color, public theme, logo, organization name, automatic captions and chapters | View and edit |
+| `update_settings` | Changes accent color, public theme, logo, organization name, automatic captions and chapters (owners and admins) | View and edit |
 | `list_members` | Members with roles, plus pending invitations for owners and admins | View only |
 | `invite_member` | Invites someone by email (confirmation needed) | Full control |
 | `update_member_role` | Changes a member's role between member and admin (confirmation needed to promote) | Full control |
@@ -233,13 +233,13 @@ This reduces the risk; it cannot remove it for every model. That is why destruct
 
 - Approve their own access: only your signed-in Hovod session can approve a connection.
 - Exceed your role, or use an organization you did not allow.
-- Keep working after you sign out everywhere, change or reset your password, or lose membership of the organization. Changing your password or choosing *log out everywhere* **disconnects every assistant**; reconnect them afterwards.
+- Keep working after you sign out everywhere, change or reset your password, or lose membership of the organization. Changing or resetting your password, or choosing **Sign out of all other devices** (Settings → Account → Sessions), **disconnects every assistant**; reconnect them afterwards.
 
 ## Disconnecting
 
-In Hovod: **AI assistants** → **Connected assistants** → **Disconnect**. The assistant loses access immediately, and its tokens stop working. You can reconnect at any time.
+In Hovod: **AI assistants** → **Connected assistants** → **Disconnect**. The assistant loses access within seconds, and its tokens stop working. You can reconnect at any time.
 
-Also remove the connector in the assistant itself so it does not keep an unusable entry: each [client guide](#connect-your-assistant) says how. Owners and admins can remove one organization from a member's connection without disconnecting the rest.
+Also remove the connector in the assistant itself so it does not keep an unusable entry: each [client guide](#connect-your-assistant) says how. Owners and admins can remove one organization from a member's connection without disconnecting the rest: **All connections to {organization}** → **Remove access**.
 
 ## API keys for headless clients
 
@@ -251,8 +251,8 @@ Authorization: Bearer mk_live_…
 
 or `X-Api-Key: mk_live_…`.
 
-- Owners and admins can create a read-only key valid for 90 days from **AI assistants** → **Advanced: connect with an API key**. It is shown once, inside ready-to-paste settings.
-- The key keeps its own access (`read` or `read+write`). Tools that need a signed-in person (members, API keys, switching organizations) are hidden, and the connection serves the key's organization only.
+- Owners and admins can create a read-only key valid for 90 days from **AI assistants** → **Advanced · Connect with an API key**: choose your assistant, then **Create Key**. It is shown once, inside ready-to-paste settings for the assistant you chose.
+- The key keeps its own access (`read` or `read+write`). Tools that need a signed-in person (`list_members`, `list_api_keys`, `get_usage_and_billing`, `switch_organization`) and the Full control tools are hidden: a `read` key lists 11 tools, a `read+write` key 22. The connection serves the key's organization only, and its calls are not in the activity log.
 - Anyone who holds the key has that access: keep it in an environment variable or a secret store, never in a repository or a chat.
 - ChatGPT does not accept static keys. Use the sign-in flow there.
 
@@ -266,7 +266,7 @@ MCP is built into the Hovod API and **on by default**: nothing to install. The s
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MCP_ENABLED` | `true` | Serves `/mcp`, `/oauth/*` and the discovery documents under `/.well-known/`. Set `false` to switch MCP off completely |
+| `MCP_ENABLED` | `true` | Serves `/mcp` and the OAuth server: `/oauth/*` (consent page included), the `/.well-known/oauth-*` documents and `/v1/oauth/*`. `false` turns all of them off together (JSON 404), and the AI assistants page says MCP is unavailable |
 | `MCP_OAUTH_DCR` | `true` | Allows dynamic client registration. Needed by Grok Build, Gemini CLI, Devin Desktop and Le Chat. Claude, ChatGPT, VS Code and Codex register through client metadata documents and keep working when it is `false`. Clients registered this way are labelled "Unverified app" on the consent screen |
 | `MCP_ALLOWED_ORIGINS` | *(empty)* | Extra browser origins allowed to call `/mcp`, comma-separated. Empty means only the origin of `APP_URL`. `*` turns the check off. Desktop and cloud assistants send no `Origin` header, so this matters only for browser-based clients, such as an MCP inspector running on another site |
 
@@ -279,7 +279,7 @@ MCP is built into the Hovod API and **on by default**: nothing to install. The s
 Whatever sits in front of Hovod (Caddy, nginx, Traefik, a cloud load balancer) must:
 
 - forward `/mcp`, `/oauth/…`, `/.well-known/…` and `/v1/…` to the API, **unchanged** (no path prefix, no rewrite);
-- keep the `Authorization` header and the `MCP-Protocol-Version` and `Mcp-Method` headers;
+- keep the `Authorization` and `X-Api-Key` headers and the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers;
 - not redirect to another host: some clients drop `Authorization` when a redirect leaves the host, which looks like an endless sign-in loop. Redirect `www` and `http` to the final address before the client ever sees them;
 - not buffer or time out too early: `/mcp` answers plain JSON, but a proxy read timeout shorter than about 60 seconds can cut long tool calls.
 
@@ -335,7 +335,7 @@ Uploads from a chat use the S3 upload address (`S3_PUBLIC_ENDPOINT`). The assist
 ## Troubleshooting
 
 **The assistant says "unauthorized" or keeps asking me to sign in.**
-The connection was revoked or expired. Disconnect it in Hovod, remove the connector in the assistant, and add it again. Changing your password or signing out everywhere disconnects assistants on purpose. If the loop persists on a self-hosted server, check `APP_URL` and the [reverse proxy rules](#reverse-proxy-rules): a redirect to another host drops the credentials.
+The connection was revoked or expired. Disconnect it in Hovod, remove the connector in the assistant, and add it again. Changing or resetting your password, or **Sign out of all other devices**, disconnects assistants on purpose. If the loop persists on a self-hosted server, check `APP_URL` and the [reverse proxy rules](#reverse-proxy-rules): a redirect to another host drops the credentials.
 
 **"redirect_uri" error, or the Hovod window shows an error page instead of the consent screen.**
 The request expired (it is valid for 10 minutes) or the assistant's callback address does not match what it registered. Start the connection again from the assistant. If you registered your own OAuth client in the assistant, remove it and use the default option.
@@ -353,7 +353,7 @@ The level you chose, or your role, is too low for that tool. Disconnect, reconne
 On Hovod Cloud, a plan limit or an inactive subscription blocks the change. Reads still work. Open the link in the message.
 
 **The connector shows no tools, or fewer than expected.**
-The tool list follows your access level, role and credential type. A View only connection lists 15 tools; an API key hides the tools that need a signed-in person. Disconnect and reconnect after changing the level.
+The tool list follows your access level, role and credential type. A View only connection lists 15 tools, View and edit 26 (25 for a member), Full control 30; a `read` API key lists 11 and a `read+write` key 22. Disconnect and reconnect after changing the level.
 
 **Self-host: the assistant cannot reach the server at all.**
 Claude and ChatGPT connect from the internet: your address must be public, HTTPS, and resolve to a public IPv4 address. See [Which clients reach a private server](#which-clients-reach-a-private-server).

@@ -49,10 +49,10 @@ Anthropic's help article states that installing connectors on mobile is in beta,
 
 When you select **Connect**, Hovod opens its consent screen:
 
-- **Who is asking**: *"Claude wants to access your Hovod account"* with **Verified: claude.ai**. Claude registers through a client metadata document, so Hovod can show the verified domain. If you see **Unverified app** here, stop and cancel.
+- **Who is asking**: *"Claude wants to access your Hovod account"* with **Verified: claude.ai**. Claude registers through a client metadata document, so Hovod can show the verified domain. If you see **Unverified app** here, stop and choose **Deny**.
 - **Organizations it can access**: tick the organizations Claude may use; the current one is preselected. A Claude connection can cover several.
-- **Access**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only). Your role always caps the level. See [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only). Your role always caps the level. See [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 Afterwards, **AI assistants** in the Hovod dashboard lists Claude as connected, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)).
 
@@ -80,7 +80,7 @@ It cannot be used from Claude web, desktop or mobile. Options: publish Hovod ove
 Check `APP_URL` (it must be the address you typed into Claude), that your proxy does not redirect to another host (Claude drops the `Authorization` header when a redirect leaves the host), and that it passes `/.well-known/`, `/oauth/` and `/mcp` unchanged. See [Reverse proxy rules](../mcp.md#reverse-proxy-rules).
 
 **It worked, then asked to reconnect.**
-Changing your Hovod password, or choosing *log out everywhere*, disconnects assistants on purpose. Select **Reconnect**.
+Changing or resetting your Hovod password, or choosing **Sign out of all other devices** (Settings → Account → Sessions), disconnects assistants on purpose. Select **Reconnect**.
 
 **Claude says there are no Hovod tools.**
 Switch Hovod on for the chat (the **+** menu) and check the access level you chose: a View only connection exposes read tools only.

@@ -69,7 +69,7 @@ Authorization: Bearer mk_live_…
 
 `X-Api-Key: mk_live_…` is accepted too.
 
-1. In Hovod, as an owner or admin, open **AI assistants → Advanced: connect with an API key**. Hovod creates a **read-only key valid for 90 days**, shows it once, and prints ready-to-paste settings for each client. Create a read+write key from **API keys** only if the job needs to change things.
+1. In Hovod, as an owner or admin, open **AI assistants → Advanced · Connect with an API key**. Hovod creates a **read-only key valid for 90 days**, shows it once, and prints ready-to-paste settings for each client. Create a read+write key from **API keys** only if the job needs to change things.
 2. Store the key in an environment variable or a secret store. Never put it in a repository, a screenshot or a chat.
 3. Give the client the address and the header. For Gemini CLI:
 
@@ -98,7 +98,7 @@ A client that follows the current MCP authorization rules needs nothing else fro
 2. Reads the protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` and the authorization-server metadata at `/.well-known/oauth-authorization-server`.
 3. Registers: Hovod accepts **client ID metadata documents** (the `client_id` is an `https` URL of a JSON document, preferred) and **dynamic client registration** (RFC 7591, when `MCP_OAUTH_DCR` is on).
 4. Starts the authorization code flow with **PKCE `S256`** (the only method accepted) and the `resource` parameter set to the MCP address. The response carries `iss` (RFC 9207). Redirect URIs must match exactly, except for the port of a loopback address (`http://127.0.0.1`, `http://localhost`, `http://[::1]`).
-5. Exchanges the code at `/oauth/token` (form-encoded) and sends `Authorization: Bearer hvd_at_…` on every call. Access tokens last one hour; refresh tokens rotate on every use and expire after 90 days without use. Reusing an old refresh token disconnects the connection.
+5. Exchanges the code at `/oauth/token` (form-encoded) and sends `Authorization: Bearer hvd_at_…` on every call. Access tokens last one hour; refresh tokens rotate on every use and expire after 90 days without use. Reusing an old refresh token more than 30 seconds after it was rotated disconnects the connection (within 30 seconds it is only refused).
 
 Check from a shell that your server answers like this:
 
@@ -112,7 +112,7 @@ The first must show `401` and the `WWW-Authenticate` line. The two documents mus
 
 Other details a client author may need:
 
-- `/mcp` accepts `POST` only and answers plain JSON (no event stream); `GET` and `DELETE` answer `405`. The endpoint serves both the 2026-07-28 revision and 2025-era clients that still open with `initialize`.
+- `/mcp` accepts `POST` only and answers plain JSON (no event stream); `GET`, `PUT`, `PATCH` and `DELETE` answer `405` (`Allow: POST`); a preflight from an origin that is not allowed answers `403`. The endpoint serves both the 2026-07-28 revision and 2025-era clients that still open with `initialize`.
 - Browser-based clients must have their origin in `MCP_ALLOWED_ORIGINS`; clients that run server-side or on your desktop send no `Origin` and are not affected.
 - Endpoint details: [API reference](../api-reference.md#oauth-and-mcp).
 
@@ -124,8 +124,8 @@ Whatever the client, the Hovod consent screen shows:
 
 - **Who is asking**: the client's name. Clients registered through a metadata document show **Verified:** and the domain. Clients that registered dynamically show **Unverified app** and the address they will return you to.
 - **Organizations it can access**: tick the organizations the client may use.
-- **Access**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), capped by your role. See [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), capped by your role. See [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 Every connection then appears under **AI assistants → Connected assistants**, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)) and a **Disconnect** button.
 

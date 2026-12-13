@@ -70,10 +70,12 @@ try {
   await pool.query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ('m1', 'o1', 'u1', 'owner'), ('m2', 'o2', 'u2', 'owner'), ('m3', 'o2', 'u1', 'member')");
 
   const upgrade = await runMigrations(pool, { logger: quiet });
-  assert.deepEqual(upgrade.applied.filter((f) => f >= '0012'), [MIGRATION]);
+  // 0012 and anything newer, in order (later releases add migrations after it).
+  assert.deepEqual(upgrade.applied, (await listMigrationFiles(MIGRATIONS_DIR)).filter((f) => f >= '0012'));
+  assert.equal(upgrade.applied[0], MIGRATION);
   assert.deepEqual(await oauthTables(), TABLES);
   assert.equal(await count('SELECT COUNT(*) FROM users'), 2, 'existing rows untouched');
-  ok('upgrade applies 0012 on top of existing data');
+  ok('upgrade applies 0012 (then any newer migration) on top of existing data');
 
   assert.deepEqual((await runMigrations(pool, { logger: quiet })).applied, []);
   ok('second boot is a no-op');

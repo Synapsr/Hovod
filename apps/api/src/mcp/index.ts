@@ -7,8 +7,10 @@ import {
   type AuthInfo,
   type McpRequestContext,
 } from '@modelcontextprotocol/server';
-import { appUrl, mcpEnabled } from '../env.js';
-import { ADVERTISED_SCOPE, LIMITS, MCP_PATH, PROTECTED_RESOURCE_METADATA_URL, originAllowed } from './config.js';
+import { appUrl } from '../env.js';
+import { assistantsEnabled } from '../assistants.js';
+import { wwwAuthenticate } from '../oauth/index.js';
+import { LIMITS, MCP_PATH, originAllowed } from './config.js';
 import { mcpCredential, resolvePrincipal } from './principal.js';
 import { buildMcpServer, type McpRequestState } from './server.js';
 
@@ -49,7 +51,7 @@ export function isMcpPath(url: string): boolean {
  */
 export function mcpCorsOptions(url: string) {
   if (!isMcpPath(url)) return null;
-  if (!mcpEnabled) return { origin: false };
+  if (!assistantsEnabled()) return { origin: false };
   if (pathOf(url) !== MCP_PATH) return null;
   return {
     origin: (origin: string | undefined, callback: (err: Error | null, allow: boolean) => void) =>
@@ -64,13 +66,6 @@ export function mcpCorsOptions(url: string) {
 
 function jsonRpcError(code: number, message: string) {
   return { jsonrpc: '2.0', error: { code, message }, id: null };
-}
-
-/** `WWW-Authenticate` of a 401: where to discover the authorization server, and the scope upper bound. */
-function wwwAuthenticate(invalidToken: boolean): string {
-  const parts = [`resource_metadata="${PROTECTED_RESOURCE_METADATA_URL}"`, `scope="${ADVERTISED_SCOPE}"`];
-  if (invalidToken) parts.push('error="invalid_token"');
-  return `Bearer ${parts.join(', ')}`;
 }
 
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'upgrade', 'host']);
@@ -110,7 +105,7 @@ function registerSwitchedOff(app: FastifyInstance): void {
 }
 
 export async function mcpRoutes(app: FastifyInstance): Promise<void> {
-  if (!mcpEnabled) {
+  if (!assistantsEnabled()) {
     registerSwitchedOff(app);
     return;
   }
@@ -210,7 +205,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     const principal = token ? await resolvePrincipal(token) : null;
     if (!principal) {
       if (await (token ? authFailures : discoveryProbes)(request, reply)) return reply;
-      reply.header('www-authenticate', wwwAuthenticate(!!token));
+      // Where to discover the OAuth server, and the scope upper bound (the OAuth server's own header).
+      reply.header('www-authenticate', wwwAuthenticate(token ? { error: 'invalid_token' } : {}));
       return reply.code(401).send({
         error: token
           ? 'This connection is no longer valid — reconnect Hovod in your assistant'

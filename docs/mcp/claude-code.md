@@ -17,7 +17,7 @@ Your MCP address:
    claude mcp add --transport http --scope user hovod https://app.hovod.dev/mcp
    ```
 
-2. In a Claude Code session, type `/mcp`, choose **hovod**, and follow the browser sign-in. From a shell, `claude mcp login hovod` does the same.
+2. In a Claude Code session, type `/mcp`, choose **hovod**, then **Authenticate**, and follow the browser sign-in. From a shell, `claude mcp login hovod` does the same.
 3. Allow access in the Hovod window that opens: see [What you see in Hovod](#what-you-see-in-hovod).
 4. Back in `/mcp`, Hovod shows **Connected**.
 
@@ -33,8 +33,8 @@ Hovod's consent screen opens in your browser:
 
 - **Who is asking**: *"Claude Code wants to access your Hovod account"* with **Verified: claude.ai**. Claude Code registers through a client metadata document published by Anthropic.
 - **Organizations it can access**: tick the organizations it may use.
-- **Access**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
-- **Allow access** or **Cancel**.
+- **Access level**: **View only**, **View and edit** (preselected) or **Full control** (owners and admins only), always capped by your role. See [Access levels](../mcp.md#access-levels).
+- **Allow access** or **Deny**.
 
 **AI assistants** in the Hovod dashboard then lists Claude Code as connected, with its recent actions (see the [activity log](../mcp.md#assistant-activity-log)).
 
@@ -42,7 +42,7 @@ Hovod's consent screen opens in your browser:
 
 Ask in plain language. Claude Code can combine Hovod with your shell:
 
-- *"Upload `./launch.mp4` to Hovod as 'Q4 launch' and tell me when it is ready."* The file goes straight from your machine to storage through a one-hour upload URL.
+- *"Upload `./launch.mp4` to Hovod as 'Q4 launch' and tell me when it is ready."* The file goes straight from your machine to storage through an upload URL valid 15 minutes.
 - *"Read the transcript of my latest video and fix the spelling of product names."*
 
 Confirmations for destructive actions appear as a Hovod question inside Claude Code: see [Confirmations](../mcp.md#confirmations-for-destructive-actions). You can pre-approve read tools with a permission rule such as `mcp__hovod__list_videos`, or all of them with `mcp__hovod__*`; keep write tools on approval.
@@ -51,7 +51,7 @@ Output limits: results over 25,000 tokens (`MAX_MCP_OUTPUT_TOKENS`) are saved to
 
 ## Use an API key instead (headless, CI)
 
-For a server or CI job that cannot open a browser, use a read-only API key created in Hovod under **AI assistants → Advanced: connect with an API key**:
+For a server or CI job that cannot open a browser, use a read-only API key created in Hovod under **AI assistants → Advanced · Connect with an API key**:
 
 ```bash
 claude mcp add --transport http --scope user hovod https://app.hovod.dev/mcp \
@@ -84,7 +84,7 @@ Other useful commands: `claude mcp list` and `claude mcp get hovod` (shows the r
 ## Troubleshooting
 
 **`/mcp` shows "Needs authentication" or "Failed to connect (401)".**
-Sign in again from `/mcp`, or `claude mcp login hovod`. If you changed your Hovod password or chose *log out everywhere*, assistants are disconnected on purpose; sign in again.
+Sign in again from `/mcp`, or `claude mcp login hovod`. If you changed or reset your Hovod password, or chose **Sign out of all other devices**, assistants are disconnected on purpose; sign in again.
 
 **Browser sign-in lands on a connection error.**
 The browser could not reach Claude Code's local callback (a remote shell, a container). Copy the full address from the browser and paste it into the Claude Code prompt, or set `--callback-port` and forward that port.

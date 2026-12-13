@@ -5,9 +5,10 @@
  * and talks to `/mcp` with `@modelcontextprotocol/client` in both protocol eras
  * (2025 `initialize`, and 2026-07-28 stateless requests).
  *
- * Assistant connections come from a stand-in authorization server
- * (mcp-oauth-stub.mjs, plugged in through the same bridge as the real one); API
- * keys are the real thing.
+ * Most assistant connections come from a stand-in authorization server
+ * (mcp-oauth-stub.mjs, plugged in through the same bridge as the real one); one
+ * is made through the real OAuth flow (registration, consent, token) to check
+ * the wiring. API keys are the real thing.
  *
  * Needs `npm run build -w @hovod/api` and a test stack. Enable with HOVOD_TEST_STACK=1
  * (skips otherwise); same variables as test-cloud-integration.mjs:
@@ -20,10 +21,10 @@
  * restart that lost its data with an empty Redis database index (15).
  */
 import { spawn } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,7 +95,7 @@ async function ensureBucket() {
 }
 
 function boot(env, port) {
-  const child = spawn('node', ['--import', './apps/api/scripts/mcp-oauth-stub.mjs', 'apps/api/dist/index.js'], {
+  const child = spawn('node', ['apps/api/scripts/mcp-oauth-stub.mjs'], {
     cwd: WT, env: { ...BASE_ENV, ...env, PORT: String(port), DATABASE_URL: dbUrl(env.DB) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -858,6 +859,58 @@ writeGrants({});
     assert.ok(!log.some((e) => e.grantId === undefined));
     ok('every write is recorded for the connection (success, declined, error, with what it acted on), reads are not');
 
+    /* ── A connection made through the real OAuth server ── */
+    {
+      const redirectUri = 'http://127.0.0.1:8123/callback';
+      const registered = await fetch(`${appUrl}/oauth/register`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Wiring test', redirect_uris: ['http://127.0.0.1/callback'] }),
+      });
+      assert.equal(registered.status, 201);
+      const clientId = (await registered.json()).client_id;
+      const verifier = randomBytes(32).toString('base64url');
+      const authorize = await fetch(`${appUrl}/oauth/authorize?${new URLSearchParams({
+        response_type: 'code', client_id: clientId, redirect_uri: redirectUri, state: 'st',
+        resource: `${appUrl}/mcp`, scope: 'read write offline_access',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+      })}`, { redirect: 'manual' });
+      assert.equal(authorize.status, 302);
+      const request = new URL(authorize.headers.get('location')).searchParams.get('request');
+      r = await api(port, 'POST', '/v1/oauth/consent/decision', { request, allow: true, orgIds: [orgA], access: 'write' }, ownerToken);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      const exchanged = await fetch(`${appUrl}/oauth/token`, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code', code: new URL(r.json.data.redirectTo).searchParams.get('code'),
+          redirect_uri: redirectUri, client_id: clientId, code_verifier: verifier, resource: `${appUrl}/mcp`,
+        }),
+      });
+      assert.equal(exchanged.status, 200);
+      const accessToken = (await exchanged.json()).access_token;
+      const grant = (await api(port, 'GET', '/v1/oauth/grants', undefined, ownerToken)).json.data.find((g) => g.client.name === 'Wiring test');
+      assert.ok(grant, 'the connection is listed');
+
+      for (const era of ['legacy', 'modern']) {
+        const client = await connect(port, accessToken, { era });
+        assert.deepEqual(await toolNames(client), sorted([...READ_TOOLS, ...WRITE_TOOLS]), era);
+        await client.close();
+      }
+      const client = await connect(port, accessToken);
+      let res = await call(client, 'list_organizations');
+      assert.equal(res.error, null); assert.deepEqual(res.data.organizations.map((o) => o.id), [orgA]);
+      const renamed = await seedVideo(DB, orgA, 'Before');
+      res = await call(client, 'update_video', { videoId: renamed, title: 'Renamed by an assistant' });
+      assert.equal(res.error, null, JSON.stringify(res.error));
+      assert.equal((await sql(DB, 'SELECT title FROM assets WHERE id = ?', [renamed]))[0].title, 'Renamed by an assistant');
+      await client.close();
+      const log = (await api(port, 'GET', `/v1/oauth/grants/${grant.id}/activity`, undefined, ownerToken)).json.data;
+      assert.ok(log.some((e) => e.tool === 'update_video' && e.outcome === 'success' && e.targetId === renamed), JSON.stringify(log));
+      assert.equal((await api(port, 'DELETE', `/v1/oauth/grants/${grant.id}`, undefined, ownerToken)).status, 200);
+      const after = await fetch(`${appUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` }, body: JSON.stringify(ping) });
+      assert.equal(after.status, 401); assert.match(after.headers.get('www-authenticate'), /error="invalid_token"/);
+    }
+    ok('real OAuth connection (registration, consent, token): tools at its level, a write lands in its activity, Disconnect → 401 at once');
+
     /* ── Text written by others is labelled ── */
     await sql(DB, 'UPDATE organizations SET name = ? WHERE id = ?', [`Acme\u202e Studio\u200b ${INJECTION}`, orgA]);
     await sql(DB, 'UPDATE users SET name = ? WHERE id = ?', [`${INJECTION} member`, joined.member.userId]);
@@ -981,7 +1034,7 @@ await resetDb('hovod_mcp_cloud');
 }
 
 /* ═══ 3. Switched off ════════════════════════════════════════ */
-console.log('\n[3] MCP_ENABLED=false: /mcp is a plain JSON 404');
+console.log('\n[3] MCP_ENABLED=false: /mcp and the OAuth server are a plain JSON 404');
 {
   const port = BASE_PORT + 5;
   const appUrl = `http://127.0.0.1:${port}`;
@@ -1010,6 +1063,30 @@ console.log('\n[3] MCP_ENABLED=false: /mcp is a plain JSON 404');
       }
     }
     ok('MCP_ENABLED=false: every method on /mcp (OPTIONS included) → JSON 404 without CORS headers; /v1/config says disabled');
+
+    const login = await api(port, 'POST', '/v1/auth/login', { email: 'owner@example.test', password: 'password123' });
+    assert.equal(login.status, 200);
+    const session = login.json.data.token;
+    for (const [method, path, headers] of [
+      ['GET', '/.well-known/oauth-authorization-server', {}], ['GET', '/.well-known/oauth-protected-resource/mcp', {}],
+      ['GET', '/oauth/authorize?client_id=x', {}], ['POST', '/oauth/token', { 'content-type': 'application/x-www-form-urlencoded' }],
+      ['POST', '/oauth/register', { 'content-type': 'application/json' }], ['POST', '/oauth/revoke', { 'content-type': 'application/x-www-form-urlencoded' }],
+      ['OPTIONS', '/oauth/token', preflight], ['GET', '/oauth/consent?request=x', {}],
+      ['GET', '/v1/oauth/grants', { authorization: `Bearer ${session}` }],
+    ]) {
+      const res = await fetch(`${appUrl}${path}`, {
+        method,
+        headers: { origin: 'https://inspector.example.test', ...headers },
+        ...(method === 'POST' ? { body: headers['content-type'] === 'application/json' ? '{}' : 'x=1' } : {}),
+      });
+      const label = `${method} ${path}`;
+      assert.equal(res.status, 404, label);
+      assert.deepEqual(await res.json(), { error: 'Not found' }, label);
+      // `/v1` keeps CORS_ORIGIN like any unknown /v1 route; assistant paths get no CORS header at all.
+      if (!path.startsWith('/v1/')) assert.equal(res.headers.get('access-control-allow-origin'), null, `${label}: access-control-allow-origin`);
+    }
+    if (existsSync(path.join(WT, 'apps/dashboard/dist/index.html'))) assert.equal((await fetch(`${appUrl}/videos`)).status, 200, 'the dashboard itself is served');
+    ok('MCP_ENABLED=false also turns off the OAuth server: discovery, authorize, token, registration, revocation and consent page → JSON 404 without CORS; the dashboard API → JSON 404');
   } catch (err) {
     console.error(p.log().slice(-4000));
     throw err;
