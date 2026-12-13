@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -376,30 +376,37 @@ export async function assetRoutes(app: FastifyInstance) {
         throw new AppError(400, hint);
       }
 
-      // Claim the asset first, then move the complete file into place: only the
-      // request that wins the conditional update publishes its bytes. Processing
-      // starts on an explicit request made after this response.
+      // Claim and publish in one transaction: the conditional update locks the row,
+      // the file is moved into place, and only then is `uploaded` committed. Until
+      // that commit every other reader (a process request included) still sees
+      // `created`, a concurrent upload waits on the row lock and then finds the
+      // asset taken, and any failure rolls the claim back on the server side, even
+      // if this process dies. Processing starts on an explicit request made after
+      // this response.
       const sourceKey = getSourceKey(asset.id);
-      const updateResult = await db.update(assets)
-        .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
-        .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
-
-      if (updateResult[0].affectedRows === 0) {
-        await removeStaging();
-        return reply.code(409).send({ error: 'Asset was modified concurrently' });
-      }
-
+      let published = false;
+      let claimed = false;
       try {
-        await rename(stagingPath, filePath);
+        claimed = await db.transaction(async (tx) => {
+          const [result] = await tx.update(assets)
+            .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
+            .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
+          if (result.affectedRows === 0) return false;
+          await rename(stagingPath, filePath);
+          published = true;
+          return true;
+        });
       } catch (err) {
+        // The file is in place but the commit failed or was not acknowledged
+        if (published) await discardUnclaimedSource(asset.id, filePath, request.log);
+        if (!isLockContention(err)) throw err;
+      } finally {
+        // This request's own staging file, on every outcome (already gone once
+        // renamed), removed before anything is answered
         await removeStaging();
-        await db.update(assets)
-          .set({ status: ASSET_STATUS.CREATED, sourceKey: null })
-          .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.UPLOADED)))
-          .catch(() => {});
-        throw err;
       }
 
+      if (!claimed) return reply.code(409).send({ error: 'Asset was modified concurrently' });
       return { data: { id: asset.id, sourceKey, status: ASSET_STATUS.UPLOADED } };
     });
   });
@@ -740,4 +747,35 @@ export async function assetRoutes(app: FastifyInstance) {
 
     return { data: { id: asset.id, updated: ['chapters'] } };
   });
+}
+
+/* ─── Direct upload publication ──────────────────────────── */
+
+/** Lock wait timeout or deadlock: another request holds the asset row. */
+function isLockContention(err: unknown): boolean {
+  const errno = (err as { errno?: unknown })?.errno;
+  return errno === 1205 || errno === 1213;
+}
+
+/**
+ * After a failed or unacknowledged commit, `input.mp4` may belong to no claim.
+ * Read the status under the row lock, which any other claim holds from its
+ * update until its own commit: still `created` means no committed claim owns the
+ * file, so it is removed; any other status means a claim committed and the file
+ * stays. A later winner is therefore never touched. If the database cannot be
+ * reached the file is left for the next upload of this asset to replace.
+ */
+async function discardUnclaimedSource(assetId: string, filePath: string, log: FastifyBaseLogger): Promise<void> {
+  try {
+    await db.transaction(async (tx) => {
+      const [row] = await tx.select({ status: assets.status })
+        .from(assets)
+        .where(eq(assets.id, assetId))
+        .for('update');
+      if (row && row.status !== ASSET_STATUS.CREATED) return;
+      await rm(filePath, { force: true });
+    });
+  } catch (err) {
+    log.warn({ err, assetId }, 'could not settle an unacknowledged upload; the next upload of this asset replaces the file');
+  }
 }

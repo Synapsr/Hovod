@@ -11,13 +11,13 @@
  *   HOVOD_TEST_MYSQL_ROOT_URL  (default mysql://root:root@127.0.0.1:33307/mysql — must allow CREATE DATABASE)
  *   HOVOD_TEST_REDIS_URL       (default redis://127.0.0.1:63790)
  *   HOVOD_TEST_S3_ENDPOINT / HOVOD_TEST_S3_KEY / HOVOD_TEST_S3_SECRET / HOVOD_TEST_S3_BUCKET
- *   HOVOD_TEST_PORT            (default 3456; the cloud boot uses PORT + 1)
+ *   HOVOD_TEST_PORT            (default 3456; the cloud boot uses PORT + 1, the fault-injection boot PORT + 2)
  *
  * Stripe is contacted with the fake key (expected: 502 from signup / checkout, 500 from
  * subscription webhooks) — no real Stripe account is touched.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
 import { HeadObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import { Redis } from 'ioredis';
 
 if (!process.env.HOVOD_TEST_STACK) {
   console.log('HOVOD_TEST_STACK not set — skipping cloud integration tests');
@@ -67,8 +68,8 @@ async function resetDb(name) {
   await c.end();
 }
 
-function boot(env, port) {
-  const child = spawn('node', ['apps/api/dist/index.js'], {
+function boot(env, port, nodeArgs = []) {
+  const child = spawn('node', [...nodeArgs, 'apps/api/dist/index.js'], {
     cwd: WT, env: { ...BASE_ENV, ...env, PORT: String(port), DATABASE_URL: dbUrl(env.DB) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -162,6 +163,11 @@ function abortedUpload(port, assetPath, headers, bytes, delayMs) {
 async function mysqlExec(url, sql, params) {
   const c = await mysql.createConnection(url);
   try { await c.execute(sql, params); } finally { await c.end(); }
+}
+/** Text protocol (CREATE TRIGGER cannot be prepared). */
+async function mysqlQuery(url, sql, params) {
+  const c = await mysql.createConnection(url);
+  try { const [rows] = await c.query(sql, params); return rows; } finally { await c.end(); }
 }
 const uploadFiles = (assetId) => { try { return readdirSync(path.join(UPLOAD_DIR, assetId)).sort(); } catch { return []; } };
 async function waitUntil(cond, label, timeout = 5000) {
@@ -369,6 +375,217 @@ await resetDb('hovod_it_selfhost');
   } finally {
     p.child.kill('SIGTERM');
     await p.exited;
+  }
+}
+
+/* ═══ 1b. Self-host: publication failure paths ═══════════════ */
+console.log('\n[1b] publication failure paths (temporary triggers, injected storage and connection faults)');
+await resetDb('hovod_it_faults');
+{
+  const port = BASE_PORT + 2;
+  const db = dbUrl('hovod_it_faults');
+  const faultDir = mkdtempSync(path.join(os.tmpdir(), 'hovod-it-faults-'));
+  const faultFile = path.join(faultDir, 'faults.json');
+  const setFaults = (faults) => writeFileSync(faultFile, JSON.stringify(faults));
+  setFaults({});
+  const preload = path.join(WT, 'apps/api/scripts/fault-injection.mjs');
+  const start = async () => {
+    const proc = boot({ DB: 'hovod_it_faults', HOVOD_TEST_FAULTS_FILE: faultFile }, port, ['--import', preload]);
+    await waitReady(port, proc.exited);
+    return proc;
+  };
+  const stop = async (proc) => { proc.child.kill('SIGTERM'); await proc.exited; };
+  const redis = new Redis(BASE_ENV.REDIS_URL, { maxRetriesPerRequest: 3 });
+  const CLEANUP_KEY = 'hovod:settings:logo-cleanup';
+  let p = await start();
+  try {
+    let r = await api(port, 'POST', '/v1/auth/signup', { email: 'faults@example.test', password: 'password123', name: 'Faults' });
+    assert.equal(r.status, 201);
+    const token = r.json.data.token;
+    const auth = { authorization: `Bearer ${token}` };
+    const videoHeaders = { ...auth, 'content-type': 'video/mp4' };
+    const newAsset = async (title) => (await api(port, 'POST', '/v1/assets', { title }, token)).json.data.id;
+    const statusOf = async (id) => (await api(port, 'GET', `/v1/assets/${id}`, undefined, token)).json.data.status;
+    const upload = (id, body) => rawSend(port, 'PUT', `/v1/assets/${id}/upload`, [body], { ...videoHeaders, 'content-length': String(body.length) });
+    const source = Buffer.alloc(4096, 7);
+
+    // A rejected claim removes the request's staging file; a retry then publishes cleanly
+    const rejected = await newAsset('Rejected claim');
+    await mysqlQuery(db, `CREATE TRIGGER hovod_it_reject_claim BEFORE UPDATE ON assets FOR EACH ROW
+      BEGIN IF NEW.id = '${rejected}' AND NEW.status = 'uploaded' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected claim failure'; END IF; END`);
+    try {
+      r = await upload(rejected, source);
+      assert.equal(r.status, 500, JSON.stringify(r.json));
+      assert.deepEqual(uploadFiles(rejected), [], 'no staging file left after a rejected claim');
+      assert.equal(await statusOf(rejected), 'created');
+    } finally {
+      await mysqlQuery(db, 'DROP TRIGGER IF EXISTS hovod_it_reject_claim');
+    }
+    r = await upload(rejected, source);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(uploadFiles(rejected), ['input.mp4']);
+    ok('rejected claim → 500, staging file removed, asset `created`; retry → 200 with only input.mp4');
+
+    // While the file is being published the asset is not `uploaded`, so it cannot be queued
+    const held = await newAsset('Held rename');
+    const marker = path.join(faultDir, 'rename-held');
+    setFaults({ holdRename: { marker } });
+    const pending = upload(held, source);
+    await waitUntil(() => existsSync(marker), 'the upload reaches the rename');
+    assert.equal(await statusOf(held), 'created', 'not exposed as uploaded before the file exists');
+    r = await api(port, 'POST', `/v1/assets/${held}/process`, {}, token);
+    assert.equal(r.status, 409, JSON.stringify(r.json));
+    const rival = upload(held, Buffer.alloc(2048, 3));
+    setFaults({ failRename: true });
+    const [first, second] = await Promise.all([pending, rival]);
+    assert.equal(first.status, 500, JSON.stringify(first.json));
+    setFaults({});
+    assert.ok([200, 409, 500].includes(second.status), JSON.stringify(second.json));
+    if (second.status === 200) {
+      assert.equal(await statusOf(held), 'uploaded');
+      assert.deepEqual(uploadFiles(held), ['input.mp4']);
+      assert.ok(readFileSync(path.join(UPLOAD_DIR, held, 'input.mp4')).equals(Buffer.alloc(2048, 3)));
+    } else {
+      assert.equal(await statusOf(held), 'created');
+      assert.deepEqual(uploadFiles(held), []);
+      r = await upload(held, source);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.deepEqual(uploadFiles(held), ['input.mp4']);
+    }
+    r = await api(port, 'GET', `/v1/assets/${held}`, undefined, token);
+    assert.equal(r.json.data.status, 'uploaded');
+    ok(`held rename → asset stays \`created\`, process → 409; failed rename → 500 and rolled back (rival ${second.status}), the published file matches the status`);
+
+    const waited = await newAsset('Held then published');
+    rmSync(marker, { force: true });
+    setFaults({ holdRename: { marker } });
+    const winner = upload(waited, source);
+    await waitUntil(() => existsSync(marker), 'the upload reaches the rename');
+    const loser = upload(waited, Buffer.alloc(2048, 4));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    setFaults({});
+    const [won, lostRace] = await Promise.all([winner, loser]);
+    assert.equal(won.status, 200, JSON.stringify(won.json));
+    assert.equal(lostRace.status, 409, JSON.stringify(lostRace.json));
+    assert.equal(await statusOf(waited), 'uploaded');
+    assert.deepEqual(uploadFiles(waited), ['input.mp4']);
+    assert.ok(readFileSync(path.join(UPLOAD_DIR, waited, 'input.mp4')).equals(source));
+    ok('upload waiting on a held publication → 409 once it commits, only the winner\'s bytes in place');
+
+    const crashed = await newAsset('Crash while publishing');
+    rmSync(marker, { force: true });
+    setFaults({ holdRename: { marker } });
+    upload(crashed, source).catch(() => {});
+    await waitUntil(() => existsSync(marker), 'the upload reaches the rename');
+    p.child.kill('SIGKILL');
+    await p.exited;
+    setFaults({});
+    p = await start();
+    assert.equal(await statusOf(crashed), 'created', 'the server rolled the claim back');
+    r = await upload(crashed, source);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.ok(uploadFiles(crashed).includes('input.mp4'));
+    ok('API killed while publishing → claim rolled back by the database, retry → 200');
+
+    // Commit outcome: applied but unacknowledged keeps the file, failed removes it
+    const lost = await newAsset('Lost commit');
+    setFaults({ commit: 'lost' });
+    r = await upload(lost, source);
+    setFaults({});
+    assert.equal(r.status, 500, JSON.stringify(r.json));
+    assert.equal(await statusOf(lost), 'uploaded');
+    assert.deepEqual(uploadFiles(lost), ['input.mp4']);
+    ok('commit applied but unacknowledged → 500, asset `uploaded` with its file kept');
+    const failed = await newAsset('Failed commit');
+    setFaults({ commit: 'fail' });
+    r = await upload(failed, source);
+    setFaults({});
+    assert.equal(r.status, 500, JSON.stringify(r.json));
+    assert.equal(await statusOf(failed), 'created');
+    assert.deepEqual(uploadFiles(failed), [], 'an unclaimed source is not left behind');
+    r = await upload(failed, source);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(uploadFiles(failed), ['input.mp4']);
+    ok('commit failed → 500, asset `created`, no file left; retry → 200');
+
+    // Logo: a rejected settings write deletes the new object and keeps the current logo
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/png' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const pngKey = keyOf(r.json.data.logoUrl);
+    const prefix = `${path.posix.dirname(pngKey)}/`;
+    const currentLogo = async () => {
+      const s = await api(port, 'GET', '/v1/settings', undefined, token);
+      return s.json.data.logoUrl ? keyOf(s.json.data.logoUrl) : null;
+    };
+    const pendingCleanup = async () => (await redis.zrange(CLEANUP_KEY, 0, -1)).filter((k) => k.startsWith(prefix)).sort();
+    await mysqlQuery(db, `CREATE TRIGGER hovod_it_reject_logo BEFORE UPDATE ON settings FOR EACH ROW
+      BEGIN IF NEW.logo_key LIKE '%.jpg' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected settings failure'; END IF; END`);
+    try {
+      r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyJpeg(120, 40)], { ...auth, 'content-type': 'image/jpeg' });
+      assert.equal(r.status, 500, JSON.stringify(r.json));
+    } finally {
+      await mysqlQuery(db, 'DROP TRIGGER IF EXISTS hovod_it_reject_logo');
+    }
+    assert.equal(await currentLogo(), pngKey);
+    assert.deepEqual(await listKeys(prefix), [pngKey], 'the rejected upload is deleted');
+    ok('rejected logo write → 500, current logo kept, rejected object deleted');
+
+    // Lost response, confirmed by a re-read: the swap is treated as done
+    setFaults({ logoUpdate: 'lost' });
+    r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyJpeg(120, 40)], { ...auth, 'content-type': 'image/jpeg' });
+    setFaults({});
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const jpgKey = keyOf(r.json.data.logoUrl);
+    assert.equal(await currentLogo(), jpgKey);
+    assert.deepEqual(await listKeys(prefix), [jpgKey]);
+    ok('logo write applied but unacknowledged, confirmed by a re-read → 200, displaced object deleted');
+
+    // Lost response and an unreachable database: both candidates wait for reconciliation
+    const fastForward = async () => {
+      for (const k of await pendingCleanup()) await redis.zadd(CLEANUP_KEY, 'XX', 0, k);
+    };
+    for (const mode of ['lost', 'dropped']) {
+      const before = await currentLogo();
+      setFaults({ logoUpdate: mode, logoRead: 'fail' });
+      r = await rawSend(port, 'PUT', '/v1/settings/logo', [tinyPng(200, 50)], { ...auth, 'content-type': 'image/png' });
+      setFaults({});
+      assert.equal(r.status, 500, JSON.stringify(r.json));
+      const keys = await listKeys(prefix);
+      assert.equal(keys.length, 2, JSON.stringify(keys));
+      assert.deepEqual(await pendingCleanup(), keys, 'both objects are queued for reconciliation');
+      const after = await currentLogo();
+      const expected = mode === 'lost' ? keys.find((k) => k !== before) : before;
+      assert.equal(after, expected);
+      await fastForward();
+      await stop(p);
+      p = await start();
+      await waitUntil(async () => (await pendingCleanup()).length === 0, 'reconciliation drains the queue');
+      assert.deepEqual(await listKeys(prefix), [expected], 'only the referenced logo remains');
+      assert.equal(await currentLogo(), expected);
+    }
+    ok('logo write outcome unknown and database unreachable → 500, reconciliation keeps the referenced logo and deletes the other (applied and not applied)');
+
+    // DELETE whose storage deletion fails keeps the key for a retry and says so
+    const lastLogo = await currentLogo();
+    setFaults({ s3Delete: 'fail' });
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(r.json.data, { deleted: true, cleanupPending: true });
+    assert.equal(await currentLogo(), null);
+    assert.deepEqual(await listKeys(prefix), [lastLogo]);
+    assert.deepEqual(await pendingCleanup(), [lastLogo]);
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.deepEqual(r.json.data, { deleted: false, cleanupPending: true });
+    setFaults({});
+    r = await rawSend(port, 'DELETE', '/v1/settings/logo', [], auth);
+    assert.deepEqual(r.json.data, { deleted: false, cleanupPending: false });
+    assert.deepEqual(await listKeys(prefix), []);
+    assert.deepEqual(await pendingCleanup(), []);
+    ok('DELETE logo with a failed storage deletion → { deleted:true, cleanupPending:true }, a repeated DELETE retries and clears it');
+  } finally {
+    await stop(p);
+    redis.disconnect();
+    rmSync(faultDir, { recursive: true, force: true });
   }
 }
 

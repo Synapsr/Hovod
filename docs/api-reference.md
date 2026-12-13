@@ -472,7 +472,7 @@ The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 pa
 PUT /v1/assets/:id/upload      (raw file body, up to 5 GB)
 ```
 
-Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint. A body above 5 GB is refused with `413 payload_too_large` — up front when `Content-Length` says so, otherwise as soon as the 5 GB mark is crossed — with the same cleanup, so the asset can be retried (use the multipart upload for larger files).
+Writes to `UPLOAD_DIR` — which the worker must be able to read, so in a split deployment that path has to be shared storage. Only accepted while the asset is `created` (`409` otherwise). The body is staged in a private file and the asset becomes `uploaded` only once the complete file is in place: until then it reads as `created` and cannot be processed, a concurrent upload of the same asset answers `409`, and any failure leaves the asset `created` with no file of this request left behind. If the client disconnects mid-stream the partial file is deleted and the asset returns to `created` with a retry hint. A body above 5 GB is refused with `413 payload_too_large` — up front when `Content-Length` says so, otherwise as soon as the 5 GB mark is crossed — with the same cleanup, so the asset can be retried (use the multipart upload for larger files).
 
 ### 4. Import from a URL
 
@@ -760,7 +760,7 @@ Branding and AI defaults, per organization.
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
 | `/v1/settings` | `PATCH` | member | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
 | `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
-| `/v1/settings/logo` | `DELETE` | member | → `{ deleted: true \| false }` |
+| `/v1/settings/logo` | `DELETE` | member | → `{ deleted, cleanupPending }`. `deleted`: this request removed the logo from the settings. `cleanupPending`: an earlier logo file could not be deleted from storage yet; it is retried automatically and by every `DELETE` |
 
 ---
 
