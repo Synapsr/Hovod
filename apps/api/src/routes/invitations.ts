@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { eq, and, gt, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { users, organizations, orgMembers, orgInvitations, apiKeys, ID_LENGTH, withDeadlockRetry } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';

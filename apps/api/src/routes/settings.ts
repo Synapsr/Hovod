@@ -2,7 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify
 import { DrizzleQueryError, and, eq, isNull, type SQL } from 'drizzle-orm';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { nanoid } from 'nanoid';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { settings, ID_LENGTH, DEFAULT_SETTINGS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';

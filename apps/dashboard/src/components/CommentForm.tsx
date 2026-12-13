@@ -1,177 +1,157 @@
-import { useCallback, useRef, useState } from 'react';
+import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { formatTime } from '../lib/helpers.js';
 import { useT } from '../lib/i18n/index.js';
+import { Spinner, cn } from './ui/index.js';
 import type { UserIdentity } from './IdentityModal.js';
+import { fill } from './watch/player-strings.js';
+import { useVideoTime } from './watch/useVideoTime.js';
+import { composerReducer, initialComposer } from './watch/composer-state.js';
+import { IconArrowUp, IconClock3 } from './watch/icons.js';
 
 interface CommentFormProps {
   /** Must reject when the comment was not stored — the draft is kept in that case. */
-  onSubmit: (body: string, timestampSec?: number) => Promise<void>;
+  onSubmit: (body: string, timestampSec: number | undefined, identity: UserIdentity) => Promise<void>;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   isSubmitting: boolean;
   identity: UserIdentity | null;
-  onRequestIdentity: () => void;
-  onClearIdentity: () => void;
-  labels: {
-    addComment: string;
-    send: string;
-    commentingAt: string;
-  };
+  /** Ask for a name and email, then continue with `then`. */
+  onRequireIdentity: (then: (identity: UserIdentity) => void) => void;
+  onChangeIdentity: () => void;
 }
 
-export function CommentForm({ onSubmit, videoRef, isSubmitting, identity, onRequestIdentity, onClearIdentity, labels }: CommentFormProps) {
+/**
+ * The composer pinned under the comments. Its time chip follows the video
+ * until the viewer starts typing, then keeps that moment; pressing the chip
+ * removes (or re-attaches) the time. Ctrl/Cmd + Enter sends. A first comment
+ * asks for a name and email, then sends.
+ */
+export function CommentForm({ onSubmit, videoRef, isSubmitting, identity, onRequireIdentity, onChangeIdentity }: CommentFormProps) {
   const { t } = useT();
-  const [body, setBody] = useState('');
-  const [timestampMode, setTimestampMode] = useState(false);
-  const [capturedTime, setCapturedTime] = useState(0);
+  const hintId = useId();
+  const errorId = useId();
+  const now = useVideoTime(videoRef);
+  const [draft, dispatch] = useReducer(composerReducer, initialComposer);
+  const { body, attachTime, frozenAt } = draft;
   const [error, setError] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const toggleTimestamp = useCallback(() => {
-    if (!timestampMode && videoRef.current) {
-      setCapturedTime(Math.floor(videoRef.current.currentTime));
-    }
-    setTimestampMode((v) => !v);
-  }, [timestampMode, videoRef]);
+  const chipTime = frozenAt ?? now;
 
-  const handleSubmit = useCallback(async () => {
-    const text = body.trim();
-    if (!text || isSubmitting) return;
-    if (!identity) {
-      onRequestIdentity();
-      return;
-    }
+  /* Grow with the text up to six lines. */
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 6 * 21 + 12)}px`;
+  }, [body]);
+
+  const onChange = (value: string) => dispatch({ type: 'edit', value, now });
+  const toggleTime = () => dispatch({ type: 'toggleTime', now });
+
+  /* The draft as it is when sending: the identity dialog may come first. */
+  const latest = useRef(draft);
+  latest.current = draft;
+  const chipTimeRef = useRef(chipTime);
+  chipTimeRef.current = chipTime;
+
+  const send = async (who: UserIdentity) => {
+    const sent = latest.current;
+    const text = sent.body.trim();
+    if (!text) return;
     setError('');
     try {
-      await onSubmit(text, timestampMode ? capturedTime : undefined);
-      // Only clear once the comment is actually stored.
-      setBody('');
-      setTimestampMode(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.watch.commentFailed);
+      await onSubmit(text, sent.attachTime ? chipTimeRef.current : undefined, who);
+      // Clear only once stored, and only if the viewer has not started another draft meanwhile.
+      dispatch({ type: 'sent', revision: sent.revision });
+    } catch {
+      setError(t.comments.sendFailed);
     }
-  }, [body, isSubmitting, identity, timestampMode, capturedTime, onSubmit, onRequestIdentity, t]);
+  };
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!body.trim() || isSubmitting) return;
+    if (identity) void send(identity);
+    else onRequireIdentity((who) => void send(who));
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      handleSubmit();
+      submit();
     }
-  }, [handleSubmit]);
+  };
 
-  const handleFocus = useCallback(() => {
-    if (!identity) {
-      textareaRef.current?.blur();
-      onRequestIdentity();
-    }
-  }, [identity, onRequestIdentity]);
+  const timeLabel = formatTime(chipTime);
 
   return (
-    <div className="rounded-lg overflow-hidden transition-all bg-background border border-border-strong focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring">
-      {/* Input area */}
-      <div className="flex items-start gap-3 p-3">
-        {/* Avatar */}
-        {identity ? (
-          <div
-            className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-[11px] font-semibold bg-accent-subtle text-accent-text mt-0.5"
-          >
-            {identity.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}
-          </div>
-        ) : (
-          <div className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center mt-0.5 bg-surface-raised">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-fg-faint">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" strokeLinecap="round" />
-              <circle cx="12" cy="7" r="4" />
-            </svg>
-          </div>
-        )}
+    <form
+      onSubmit={submit}
+      className="rounded-lg border border-border-strong bg-background p-3 transition-colors focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring"
+    >
+      <textarea
+        ref={textareaRef}
+        value={body}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+        aria-label={t.comments.placeholder}
+        aria-describedby={[hintId, error ? errorId : ''].filter(Boolean).join(' ')}
+        placeholder={t.comments.placeholder}
+        rows={2}
+        maxLength={2000}
+        data-focus-ring="parent"
+        className="block w-full resize-none bg-transparent text-sm leading-[21px] text-fg outline-none placeholder:text-fg-subtle"
+      />
 
-        {/* Textarea */}
-        <textarea
-          ref={textareaRef}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onFocus={handleFocus}
-          aria-label={labels.addComment}
-          placeholder={labels.addComment}
-          rows={2}
-          maxLength={2000}
-          disabled={isSubmitting}
-          data-focus-ring="parent"
-          className="flex-1 min-h-[40px] pt-1.5 text-sm resize-none outline-none bg-transparent text-fg placeholder-fg-faint"
-        />
-      </div>
-
-      {/* Failure — the draft is still in the textarea, so retrying is one click */}
       {error && (
-        <div className="flex items-center justify-between gap-3 px-3 pb-2" role="alert">
-          <p className="text-[11px] text-danger">{error}</p>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={isSubmitting}
-            className="text-[11px] font-medium underline underline-offset-2 transition-colors disabled:opacity-50 text-fg-muted hover:text-fg"
-          >
-            {t.common.retry}
-          </button>
-        </div>
+        <p id={errorId} role="alert" className="mt-1 text-xs font-semibold text-danger">{error}</p>
       )}
 
-      {/* Bottom bar */}
-      <div className={`flex items-center justify-between gap-2 px-3 pb-2.5 pt-0`}>
-        <div className="flex items-center gap-1.5">
-          {/* Timestamp toggle */}
-          <button
-            type="button"
-            onClick={toggleTimestamp}
-            aria-pressed={timestampMode}
-            className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-sm font-mono text-[11px] font-medium transition-all ${
-              timestampMode
-                ? 'bg-accent-subtle text-accent-text'
-                : 'text-fg-subtle hover:text-fg-secondary hover:bg-surface-raised'
-            }`}
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <polyline points="12 6 12 12 16 14" />
-            </svg>
-            {timestampMode ? `${labels.commentingAt} ${formatTime(capturedTime)}` : formatTime(videoRef.current?.currentTime ?? 0)}
-          </button>
-
-          {/* Identity badge */}
-          {identity && (
-            <button
-              type="button"
-              onClick={onClearIdentity}
-              className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] transition-colors text-fg-faint hover:text-fg-muted hover:bg-surface-raised"
-            >
-              {identity.name}
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="opacity-50">
-                <path d="M18 6L6 18M6 6l12 12" />
-              </svg>
-            </button>
-          )}
-        </div>
-
-        {/* Send */}
+      <div className="mt-3 flex items-center gap-2">
         <button
           type="button"
-          onClick={handleSubmit}
-          disabled={isSubmitting || !body.trim()}
-          className="inline-flex items-center gap-1.5 h-8 px-4 rounded-md text-xs font-semibold bg-accent text-accent-foreground hover:bg-accent-hover transition-all disabled:opacity-30 active:scale-95"
-        >
-          {isSubmitting ? (
-            <div className="w-3.5 h-3.5 rounded-full border-2 border-accent-foreground/30 border-t-accent-foreground animate-spin" />
-          ) : (
-            <>
-              {labels.send}
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M22 2L11 13" /><path d="M22 2l-7 20-4-9-9-4 20-7z" />
-              </svg>
-            </>
+          onClick={toggleTime}
+          aria-pressed={attachTime}
+          aria-label={fill(attachTime ? t.comments.detachTime : t.comments.attachTime, { time: timeLabel })}
+          className={cn(
+            'inline-flex h-7 items-center gap-1.5 rounded-sm px-2 font-mono text-xs font-semibold tabular-nums transition-colors',
+            attachTime
+              ? 'bg-accent-subtle text-accent-text hover:bg-accent/25'
+              : 'text-fg-subtle line-through decoration-1 hover:bg-surface-raised hover:text-fg-muted',
           )}
+        >
+          <IconClock3 size={14} />
+          {timeLabel}
+        </button>
+
+        <p id={hintId} className="flex min-w-0 flex-1 items-center gap-1 text-xs text-fg-subtle">
+          {identity ? (
+            <>
+              <span className="truncate" title={fill(t.comments.commentingAs, { name: identity.name })}>
+                <span className="sr-only">{fill(t.comments.commentingAs, { name: identity.name })}</span>
+                <span aria-hidden="true">{identity.name}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <button type="button" onClick={onChangeIdentity} className="shrink-0 font-semibold text-fg-muted underline-offset-2 hover:text-fg hover:underline">
+                {t.comments.changeIdentity}
+              </button>
+            </>
+          ) : (
+            <span className="hidden truncate sm:inline">{t.comments.shortcutHint}</span>
+          )}
+        </p>
+
+        <button
+          type="submit"
+          aria-label={t.comments.send}
+          title={t.comments.send}
+          disabled={!body.trim()}
+          aria-busy={isSubmitting || undefined}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-40 pointer-coarse:h-11 pointer-coarse:w-11"
+        >
+          {isSubmitting ? <Spinner size={16} /> : <IconArrowUp size={17} />}
         </button>
       </div>
-    </div>
+    </form>
   );
 }

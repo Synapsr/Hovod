@@ -129,6 +129,7 @@ Endpoints reserved to owners and admins that accept API keys (the settings write
 | `POST /v1/auth/{signup,login,change-password}`, `POST /v1/invitations/:token/accept` | 10 / minute / IP |
 | `POST /v1/auth/{forgot-password,reset-password}` | 5 / minute / IP |
 | `POST /v1/analytics/events` | 300 / minute / IP (its own bucket) |
+| `POST /v1/playback/:playbackId/reactions` | 60 / minute per IP and video (its own bucket) |
 
 Exceeding a limit returns `429` with a `Retry-After` header.
 
@@ -157,12 +158,13 @@ Public. What this deployment can do — used by the dashboard to decide which UI
     "plans": [],
     "emailEnabled": false,
     "registrationEnabled": true,
-    "trial": null
+    "trial": null,
+    "mcp": { "enabled": true, "url": "https://app.hovod.dev/mcp", "privateStorage": false }
   }
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
 
 ---
 
@@ -649,6 +651,8 @@ Authenticated and **org-scoped**: an asset id belonging to another organization 
     "title": "My Video",
     "description": null,
     "durationSec": 128,
+    "createdAt": "2026-09-04T12:00:00.000Z",
+    "organization": { "name": "Acme Studio" },
     "canEdit": false,
     "publicSettings": { "allowDownload": false, "showTranscript": true, "showChapters": true, "showComments": true },
     "settings": { "primaryColor": "#4f46e5", "theme": "dark", "logoUrl": null },
@@ -659,6 +663,8 @@ Authenticated and **org-scoped**: an asset id belonging to another organization 
   }
 }
 ```
+
+`createdAt` is when the asset was created (shown as the video's date on the watch page). `organization` carries only the publishing organization's display name (`null` for an asset without an organization); no other organization data is public.
 
 `canEdit` is `true` when the request carries a valid bearer token for the owning organization (current `token_version`, user still a member) — the dashboard preview uses it, and the player then suppresses its own analytics so owner previews are never counted as views. `ai` is `null` when there is no AI output.
 
@@ -684,7 +690,7 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ## Comments & reactions
 
-The four playback endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. When it is `false`, both comment endpoints answer `403` with code `interactions_disabled`: no comment can be posted, and comments already stored are not served to viewers until the owner turns comments back on. The video's organization can still list them to moderate, and removing a comment is authenticated (see below).
+The four playback endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. When it is `false`, both comment endpoints answer `403` with code `interactions_disabled`: no comment can be posted, and comments already stored are not served to viewers until the owner turns comments back on. The video's organization can still list them to moderate, and removing a comment is authenticated (see below). The watch page then hides both comments and reactions, and the reaction endpoints answer `403` with code `interactions_disabled`.
 
 ### `POST /v1/playback/:playbackId/comments`
 
@@ -709,9 +715,11 @@ The four playback endpoints are public and resolve the asset from the playback i
 
 ### `POST /v1/playback/:playbackId/reactions`
 
-`{ emoji, sessionId }` — toggles the reaction for that session. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`.
+`{ emoji, sessionId, active? }` — sets that session's reaction: `active: true` adds it, `active: false` removes it, and without `active` it is toggled. Adding and removing are single idempotent statements; a toggle reads and changes the reaction under a lock held for that session and emoji, so concurrent toggles apply one after the other (two cancel out). A session holds at most one reaction per emoji, so repeated or concurrent requests never inflate the counts. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`; `sessionId` is an opaque id chosen by the client: 1–64 characters from `[A-Za-z0-9_-]` (anything else answers `400`), compared without regard to case. The built-in pages use a random per-browser id, separate from the analytics viewer id. Answers with the same body as the `GET` below. Rate limited per IP and video (see [Rate limits](#rate-limits)).
 
 ### `GET /v1/playback/:playbackId/reactions?sessionId=…`
+
+`sessionId` is optional and follows the same format as above.
 
 → `{ data: { counts: { fire: 12, heart: 3 }, userReactions: ["fire"] } }`
 
@@ -766,7 +774,7 @@ Semantics:
 
 - 1 to 50 events per request. Each is validated on its own: malformed events and unknown or not-`ready` playback ids are counted in `rejected`, the rest of the batch still applies.
 - Non-finite numbers (`NaN`, `Infinity`) are ignored field by field and never fail a batch.
-- The built-in player sends `view_start` on the first `timeupdate` past 1 s, then a `heartbeat` every 10 s; other events are batched every 15 s and flushed with `navigator.sendBeacon` when the tab is hidden or unloaded.
+- The built-in player sends `view_start` once one second of media has actually been played, whatever the start position (a `t` link opened without playing sends nothing), then a `heartbeat` every 10 s; other events are batched every 15 s and flushed with `navigator.sendBeacon` when the tab is hidden or unloaded.
 - Device type is derived from `User-Agent`, the country hint from `Accept-Language`.
 
 **Response** `202`
@@ -779,7 +787,7 @@ Semantics:
 
 | Metric | Definition |
 |--------|------------|
-| **Views** | Playback sessions that actually started: `watched_sec >= 1 OR max_position_sec >= 1` |
+| **Views** | Playback sessions that actually started, i.e. at least one second of media played (the built-in player only opens a session then). Server-side: `watched_sec >= 1 OR max_position_sec >= 1` |
 | **Unique viewers** | `COUNT(DISTINCT viewer_id)` — sessions without a viewer id count individually |
 | **Watch time** | `SUM(watched_sec)` — seconds actually played |
 | **Avg. watched** | `AVG(LEAST(1, max_position_sec / duration_sec)) × 100` over views with a known duration |
@@ -898,13 +906,53 @@ Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscr
 
 ---
 
+## AI assistants (OAuth)
+
+Hovod is an OAuth 2.1 authorization server for MCP clients (Claude, ChatGPT, code editors). Issuer: `APP_URL`; protected resource: `APP_URL/mcp`. Mounted in self-host and Cloud. Hovod must sit at the root of its host so the `/.well-known/` paths resolve.
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/.well-known/oauth-protected-resource/mcp` (also without `/mcp`) | `GET` | RFC 9728 metadata: `resource`, `authorization_servers`, `scopes_supported` (`read write admin offline_access`) |
+| `/.well-known/oauth-authorization-server` | `GET` | RFC 8414 metadata: S256 only, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported`, `authorization_response_iss_parameter_supported` |
+| `/oauth/authorize` | `GET` | Code flow with PKCE S256 and RFC 8707 `resource` (defaults to `APP_URL/mcp`). `redirect_uri` is required. An unknown client or unregistered `redirect_uri` gets an error page, never a redirect; later errors redirect with `error`, `state` (left out when `state` itself was refused) and `iss`. Success redirects to the dashboard consent screen `/oauth/consent?request=…` (signed, valid 10 minutes) |
+| `/oauth/token` | `POST` | Form-encoded. `authorization_code` (code valid 60 s, single use) and `refresh_token` (rotated on every use, 90 days idle; a spent token presented again within 30 s is only refused). A code presented again while its tokens live, or a spent refresh token presented again after 30 s, ends the whole connection (every sign-in of that user with that app). A connection left without any organization is ended too. `resource`, when sent, must be the MCP URL (an empty value is refused). Answers `{ access_token, token_type, expires_in: 3600, refresh_token, scope }`; errors use RFC 6749 `{ error, error_description }` |
+| `/oauth/register` | `POST` | RFC 7591 dynamic registration (`MCP_OAUTH_DCR`, on by default). JSON ≤ 8 KB, at most 5 redirect URIs, `client_name` ≤ 100 characters, always a public client (`hvd_dcr_…`, no secret). 10 per IP per hour and 500 per day (`429`); registrations without a connection are purged after 24 h |
+| `/oauth/revoke` | `POST` | RFC 7009. An access token, or a refresh token's whole family. Always `200` |
+
+A `client_id` that is an https URL with a path is a Client ID Metadata Document: Hovod fetches it (public addresses only, no redirects, 5 s, 16 KB), checks that its `client_id` matches and its auth method is `none`, and caches it for its `Cache-Control` max-age (5 minutes to 24 hours; a failing refresh keeps the copy for 7 days). A document no connection uses is dropped a day after its last use. Its `client_uri`, `logo_uri`, `policy_uri` and `tos_uri` are kept only when they are https URLs.
+
+Redirect URIs match exactly, except the port of loopback URIs (`http://127.0.0.1`, `http://localhost`, `http://[::1]`). Other http URIs, fragments, wildcards, backslashes and user info (even empty, as in `https://@host/`) are refused.
+
+Every response of these endpoints and of the dashboard API below carries `Cache-Control: no-store` and `Pragma: no-cache`, except the discovery documents (`public, max-age=300`); so does the consent page. When a route is off (registration with `MCP_OAUTH_DCR=false`, or every assistant route when the MCP server is switched off), its path answers a JSON `404 { "error": "Not found" }`, never the dashboard.
+
+Access tokens (`hvd_at_…`) and refresh tokens (`hvd_rt_…`) are opaque and stored as HMACs with `API_KEY_SECRET` (else `JWT_SECRET`). They are accepted on `/mcp` only, never on `/v1`. A connection ends when its user signs out everywhere, changes or resets their password, or disconnects it; removing a member stops it at once for that organization, and a connection left without any organization is over. Connecting the same app again after a connection ended starts a new one: none of the earlier tokens come back.
+
+**Levels.** `read` (View only), `write` (View and edit), `admin` (Full control: members, invitations, API keys). The effective level is the lower of the chosen level and the user's current role (owners and admins: `admin`; members: `write`).
+
+### Dashboard API
+
+These routes accept a dashboard session only (no API key, no assistant token) and need no active subscription, so a pending or read-only organization can still connect and disconnect. Malformed input answers `400 { error, code: "oauth_invalid_input" }`.
+
+| Endpoint | Method | Who | Description |
+|----------|--------|-----|-------------|
+| `/v1/oauth/consent/preview` | `POST` | signed-in user | `{ request }` → `{ client: { id, name, kind: "cimd"\|"dcr", verified, domain, claimsToBe }, redirect: { uri, host, kind: "https"\|"loopback"\|"private_use" }, requestedAccess, defaultAccess, expiresAt, user: { id, name, email }, currentOrgId, organizations: [{ id, name, role, entitlement, maxAccess }], existingGrant: { id, access, orgIds, activeOrgId, createdAt } \| null }`. `verified` is true only for a metadata-document client whose code goes back to an https or loopback address listed in that document (a loopback redirect, `kind: "loopback"`, is a CLI on the user's computer such as Claude Code or Codex: the consent screen calls it "this computer"); `domain` is then the document's host, otherwise where the user is sent back. A private-use redirect is never verified: `host` and `domain` show only its scheme (`cursor://`), never the host written after it. `400` `oauth_request_invalid`, `oauth_request_expired` or `oauth_client_unknown` |
+| `/v1/oauth/consent/decision` | `POST` | signed-in user | `{ request, allow, orgIds?, activeOrgId?, access? }` → `{ redirectTo }` (the app's redirect URI with `code`, `state` and `iss`, or `error=access_denied`). A refusal (`allow: false`) needs only `request`; the other fields are ignored. Allowing needs at least one organization (`400` `oauth_orgs_required`) and a level (`400` `oauth_access_required`). Every selected organization needs a membership (`403` `oauth_org_forbidden`); `admin` needs owner or admin in each (`403` `oauth_access_exceeds_role`). The level is also capped by the scope the app asked for. One connection per user and app; at most 50 (`409` `oauth_grant_limit`) |
+| `/v1/oauth/grants` | `GET` | signed-in user | My connections: `[{ id, client, access, activeOrgId, organizations: [{ id, name, role, active }], createdAt, firstUsedAt, lastUsedAt }]`. `firstUsedAt` is set by the assistant's first request ("connected") |
+| `/v1/oauth/grants?org=current` | `GET` | owner, admin | Every connection covering the current organization, with `user: { id, name, email }`; `organizations` lists only the current organization, and `activeOrgId` is `null` while another organization is active |
+| `/v1/oauth/grants/:id` | `DELETE` | owner of the connection, or owner/admin of the current organization | → `{ id, revoked, removedOrgId }`. The owner ends the whole connection; an org admin removes only the current organization (the connection ends when none is left) |
+| `/v1/oauth/grants/:id/activity?limit=20&cursor=` | `GET` | owner of the connection, or owner/admin of the current organization | Write actions recorded by the MCP server, newest first, kept 30 days: `[{ id, tool, targetId, targetTitle, outcome: "success"\|"error"\|"declined", errorCode, organization: { id, name }, createdAt }]` with `pagination: { limit, hasMore, nextCursor }`. An org admin sees the actions made in their organization, for a connection that covers it or acted in it; anyone else gets the same `404` as for an unknown id |
+
+---
+
 ## Embeddable player
 
 ```
 https://<APP_URL>/embed/:playbackId
 ```
 
-`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. A ready-made public page is also available at `/watch/:playbackId`.
+`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. It starts at the quality its bandwidth estimate allows (the browser's last measurement, else its network hint; a connection the browser currently reports as slow caps both), never above what the player's size can show, then adapts. A ready-made public page is also available at `/watch/:playbackId`; it accepts the same `t` parameter (e.g. `/watch/p1b2c3d4e5f6g7h8?t=90`, what its **Share** dialog's "Start at" option produces).
+
+A playback is counted as a view only once one second has actually been played; opening a link with `t` and leaving without playing records nothing.
 
 Size the iframe with the video's aspect ratio (the dashboard's **Share** dialog generates this snippet with the real ratio); the player fills the iframe and letterboxes anything of a different ratio, so the frame never scrolls:
 
@@ -933,6 +981,8 @@ All optional query-string parameters, e.g. `/embed/p1b2c3d4e5f6g7h8?autoplay=1&m
 | `title` | text | Title overlay shown while the controls are visible (≤ 200 characters, URL-encoded) |
 
 Unknown values are ignored; `1` and `true` are both accepted for flags.
+
+**Controls**: play/pause, seek bar (segmented by chapters when the asset has some), volume, captions, playback speed (0.5×–2×), quality (Auto or a fixed rendition), picture-in-picture where the browser supports it, and fullscreen. On narrow players speed, quality and picture-in-picture move into the Settings menu.
 
 **Keyboard shortcuts** (when the player is focused): `Space`/`K` play-pause, `←`/`→` ±5 s, `J`/`L` ±10 s, `↑`/`↓` volume, `M` mute, `F` fullscreen, `C` captions, `0`–`9` seek to 0–90 %. On touch devices the first tap reveals the controls and the second toggles playback.
 
@@ -1004,3 +1054,128 @@ created ──> uploaded ──> queued ──> processing ──> ready
 | `error` | Transcoding failed — `errorMessage` carries the real FFmpeg reason and the asset can be reprocessed |
 
 `DELETE /v1/assets/:id` removes the asset outright: there is no `deleted` state and deleted assets never appear in `GET /v1/assets`.
+
+---
+
+## OAuth and MCP
+
+Hovod can connect AI assistants through the [Model Context Protocol](https://modelcontextprotocol.io). The endpoint and the OAuth server that guards it live **outside** `/v1`, on the root of the host. This section is the protocol-level reference; for users and administrators, see [Hovod and AI assistants](mcp.md).
+
+Everything below is served when `MCP_ENABLED` is `true` (the default). Issuer and resource come from `APP_URL`: the issuer is `APP_URL`, the MCP resource is `APP_URL` followed by `/mcp`.
+
+OAuth access tokens are **only** accepted on `/mcp`, never on `/v1`. A Hovod API key is also accepted on `/mcp` (see [MCP endpoint](#mcp-endpoint)).
+
+### Discovery
+
+#### `GET /.well-known/oauth-protected-resource/mcp`
+
+Public. Protected-resource metadata (RFC 9728), also served at `/.well-known/oauth-protected-resource`.
+
+```json
+{
+  "resource": "https://app.hovod.dev/mcp",
+  "authorization_servers": ["https://app.hovod.dev"],
+  "scopes_supported": ["read", "write", "admin", "offline_access"],
+  "bearer_methods_supported": ["header"],
+  "resource_name": "Hovod",
+  "resource_documentation": "https://hovod.dev/docs/mcp"
+}
+```
+
+#### `GET /.well-known/oauth-authorization-server`
+
+Public. Authorization-server metadata (RFC 8414): `issuer`, `authorization_endpoint`, `token_endpoint`, `revocation_endpoint`, `registration_endpoint` (omitted when `MCP_OAUTH_DCR` is `false`), `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `scopes_supported` and `service_documentation`. Hovod is not an OpenID provider and serves no OpenID configuration document.
+
+These documents and the token, registration and revocation endpoints answer cross-origin requests with `Access-Control-Allow-Origin: *`, without credentials.
+
+### Authorization endpoints
+
+Errors from these endpoints follow RFC 6749, `{ "error": "…", "error_description": "…" }`, not the `{ "error": "…", "code": "…" }` shape of `/v1`.
+
+#### `GET /oauth/authorize`
+
+The browser entry point of the authorization code flow. Query: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`, `scope`, `state`, and `resource` (RFC 8707; defaults to the canonical MCP address and must equal it).
+
+- An unknown `client_id` or a `redirect_uri` that does not match exactly shows an error page and **never redirects**. Only the port of a loopback redirect (`127.0.0.1`, `localhost`, `[::1]`) may differ.
+- Other errors redirect to the client with `error`, `state` and `iss` (RFC 9207).
+- On success it redirects to the dashboard consent page, `/oauth/consent?request=<signed request>`. The signed request carries the client, redirect URI, PKCE challenge, scope, resource and state, is HMAC-signed with a key derived from `JWT_SECRET`, and is valid for 10 minutes.
+
+`client_id` is either an `https` URL of a client ID metadata document (verified by Hovod, fetched with the same SSRF guard as imports) or an identifier returned by dynamic registration.
+
+#### `POST /oauth/token`
+
+`application/x-www-form-urlencoded`. Public client: no secret.
+
+| `grant_type` | Parameters | Notes |
+|--------------|------------|-------|
+| `authorization_code` | `code`, `redirect_uri`, `client_id`, `code_verifier`, `resource` | A code is valid for 60 seconds and works once. Reusing a code ends the whole connection |
+| `refresh_token` | `refresh_token`, `client_id`, `resource` | Refresh tokens rotate on every use. An old token used again within 30 seconds of rotation answers `invalid_grant`; later reuse revokes the connection |
+
+Response: `{ "access_token": "hvd_at_…", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "hvd_rt_…", "scope": "…" }`. Access tokens last one hour; refresh tokens expire after 90 days without use. Tokens are opaque and stored hashed.
+
+#### `POST /oauth/register`
+
+Dynamic client registration (RFC 7591). Absent when `MCP_OAUTH_DCR` is `false`. JSON body up to 8 KB: `redirect_uris` (at most 5), `client_name` (at most 100 characters), optional `grant_types` (must include `authorization_code`, may add `refresh_token`), `response_types` (`["code"]`), `client_uri`, `software_id` and `software_version`. Hovod forces `token_endpoint_auth_method` to `none` and returns `client_id` (`hvd_dcr_…`) without a secret. Limits: 10 registrations per hour per IP (counted per API replica) and 500 per day overall. A registration with no connection after 24 hours is deleted. Clients registered this way are labelled "Unverified app" on the consent screen.
+
+#### `POST /oauth/revoke`
+
+RFC 7009. Form body: `token` (an access or refresh token), `client_id`. Revokes the access token or the whole refresh family and always answers `200`.
+
+### MCP endpoint
+
+#### `POST /mcp`
+
+The MCP endpoint, stateless, Streamable HTTP with plain JSON responses (no event stream). It serves the 2026-07-28 revision and 2025-era clients from the same handler. `GET`, `PUT`, `PATCH` and `DELETE` answer `405` (`Allow: POST`); a preflight from an origin that is not allowed answers `403`. Limits: 240 requests per minute per connection (then `429` with `Retry-After`), 10 rejected credentials per minute per IP (then `429` instead of `401`), 300 requests without a credential per minute per IP, and bodies up to 1 MiB (`413`).
+
+Credential, one of:
+
+| Header | Credential |
+|--------|------------|
+| `Authorization: Bearer hvd_at_…` | OAuth access token |
+| `Authorization: Bearer mk_live_…` or `X-Api-Key: mk_live_…` | Organization API key. The connection is organization-level, with the key's `read` or `read+write` access; tools that need a person are hidden |
+
+A request without a valid credential answers `401` with:
+
+```http
+WWW-Authenticate: Bearer resource_metadata="https://app.hovod.dev/.well-known/oauth-protected-resource/mcp", scope="read write admin offline_access"
+```
+
+(plus `error="invalid_token"` when a token was sent). A request whose `Origin` header is neither `APP_URL`'s origin nor listed in `MCP_ALLOWED_ORIGINS` answers `403`; clients that send no `Origin` are unaffected.
+
+Tool calls reach the same routes as the dashboard, in process, with the connection's rights, so every role check, plan limit and `402` answer of the REST API applies. The effective right is the lower of the access level granted at consent (`read`, `write` or `admin`) and the member's current role. Tools and their access levels are listed in [Hovod and AI assistants](mcp.md#tools).
+
+The MCP address is also published in [`GET /v1/config`](#get-v1config) as `mcp: { enabled, url }`.
+
+### Connected assistants (dashboard)
+
+These endpoints serve the dashboard's **AI assistants** and consent pages. They require a dashboard session token (`Authorization: Bearer <jwt>` from `POST /v1/auth/login`): API keys, OAuth tokens and internal tokens are refused.
+
+#### `POST /v1/oauth/consent/preview`
+
+`{ request }` where `request` is the signed value from `/oauth/consent?request=…`. Returns what the consent screen shows: the client name, its verified domain (or "unverified"), the redirect host, the requested level, your organizations with your role and subscription state, and any existing connection for this client. `400` when the request is expired or altered.
+
+#### `POST /v1/oauth/consent/decision`
+
+`{ request, allow, orgIds, activeOrgId, access }`. Re-checks membership and caps `access` (`read`, `write` or `admin`) by role: `admin` needs owner or admin in every selected organization. Creates or updates the connection (one per user and client) and returns `{ data: { redirectTo } }`: the client's redirect URI with `code`, `state` and `iss`, or `error=access_denied` when `allow` is `false`.
+
+#### `GET /v1/oauth/grants`
+
+The connections of the signed-in user: client name and verified domain, access level, organizations, creation, first-use and last-use times.
+
+#### `GET /v1/oauth/grants?org=current`
+
+Owners and admins: every connection that includes the current organization, with the member's name.
+
+#### `DELETE /v1/oauth/grants/:id`
+
+Disconnects an assistant. The connection's owner revokes it entirely; an organization admin removes only the current organization from it, and a connection left with no organization is revoked. The connection's tokens stop working at once.
+
+#### `GET /v1/oauth/grants/:id/activity`
+
+The latest changes the assistant made through this connection, newest first: tool, target id and title, outcome (`success`, `error` or `declined`, shown as Succeeded, Failed and Declined) and time. Reads are not recorded. Entries are kept for 30 days.
+
+### Related behaviour
+
+- `POST /v1/auth/change-password`, a password reset and `POST /v1/auth/logout-all` revoke every assistant connection of the user, because they bump `token_version`.
+- Removing a member from an organization removes that organization from their connections.
+- Revoking a connection revokes its access and refresh tokens at once.

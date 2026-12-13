@@ -9,15 +9,12 @@ interface CommentListProps {
 
 export function CommentList({ comments, onSeek, newCommentId }: CommentListProps) {
   return (
-    <div className="max-h-[520px] overflow-y-auto -mx-1 px-1">
+    <ol className="flex flex-col gap-1">
       {comments.map((comment) => (
-        <CommentItem
-          key={comment.id}
-          comment={comment}
-          onSeek={onSeek}
-          isNew={comment.id === newCommentId}
-        />
+        <li key={comment.id} data-comment-id={comment.id} className="scroll-mt-2">
+          <CommentItem comment={comment} onSeek={onSeek} isNew={comment.id === newCommentId} />
+        </li>
       ))}
-    </div>
+    </ol>
   );
 }

@@ -9,7 +9,7 @@
     "hovod-cli": "node dist/cli.js",
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test scripts/test-request-logging.mjs scripts/test-asset-delete.mjs scripts/test-delete-objects.mjs scripts/test-pagination.mjs scripts/test-asset-filters.mjs scripts/test-entitlements.mjs scripts/test-db-errors.mjs scripts/test-env.mjs scripts/test-robots.mjs ../../scripts/test-export.mjs scripts/test-user-locale.mjs scripts/test-settings-access.mjs scripts/test-comment-moderation.mjs scripts/test-text-tracks.mjs && tsx scripts/test-analytics.mts && tsx scripts/test-billing.mts && tsx scripts/test-ai-job-selection.mts && tsx scripts/test-json-columns.mts && tsx scripts/test-org-access.mts && tsx scripts/test-jwt.mts && tsx scripts/test-body-limit.mts && tsx scripts/test-logo-reconcile.mts && node scripts/test-cloud-integration.mjs && node scripts/test-cloud-worker.mjs",
+    "test": "npm run build && node --test scripts/test-request-logging.mjs scripts/test-asset-delete.mjs scripts/test-delete-objects.mjs scripts/test-pagination.mjs scripts/test-asset-filters.mjs scripts/test-entitlements.mjs scripts/test-db-errors.mjs scripts/test-env.mjs scripts/test-robots.mjs scripts/test-dashboard.mjs ../../scripts/test-export.mjs scripts/test-user-locale.mjs scripts/test-validation-parity.mjs scripts/test-settings-access.mjs scripts/test-comment-moderation.mjs scripts/test-text-tracks.mjs && tsx scripts/test-analytics.mts && tsx scripts/test-billing.mts && tsx scripts/test-ai-job-selection.mts && tsx scripts/test-json-columns.mts && tsx scripts/test-reactions.mts && tsx scripts/test-org-access.mts && tsx scripts/test-jwt.mts && tsx scripts/test-body-limit.mts && tsx scripts/test-logo-reconcile.mts && tsx scripts/test-oauth.mts && tsx scripts/test-mcp-unit.mts && node scripts/test-cloud-integration.mjs && node scripts/test-cloud-worker.mjs && node scripts/test-mcp.mjs",
     "lint": "echo 'No lint configured for @hovod/api'"
   },
   "dependencies": {
@@ -18,8 +18,10 @@
     "@fastify/cors": "^11.2.0",
     "@fastify/helmet": "^13.0.0",
     "@fastify/rate-limit": "^10.2.0",
-    "@fastify/static": "^9.0.0",
+    "@fastify/static": "^10.1.12",
     "@hovod/db": "1.0.4",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.5.0",
     "bullmq": "^5.21.2",
     "dotenv": "^16.4.5",
     "drizzle-orm": "^0.45.4",
@@ -27,9 +29,10 @@
     "ioredis": "^5.9.3",
     "nanoid": "^5.0.8",
     "stripe": "^20.3.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "^22.19.11",
     "tsx": "^4.19.1",
     "typescript": "^5.6.3"

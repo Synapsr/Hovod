@@ -204,6 +204,8 @@ export const reactions = mysqlTable('reactions', {
 }, (table) => ({
   playbackEmojiIdx: index('idx_reactions_playback_emoji').on(table.playbackId, table.emoji),
   assetIdIdx: index('idx_reactions_asset_id').on(table.assetId),
+  /** One reaction per viewer and emoji (migration 0011). */
+  viewerEmojiUnique: uniqueIndex('uq_reactions_playback_session_emoji').on(table.playbackId, table.sessionId, table.emoji),
 }));
 
 /* ─── Auth & Organization tables ─────────────────────────── */
@@ -284,6 +286,19 @@ export const stripeEvents = mysqlTable('stripe_events', {
   type: varchar('type', { length: 64 }).notNull(),
   processedAt: timestamp('processed_at').notNull().defaultNow(),
 });
+
+/**
+ * Confirmations of high-impact assistant actions already redeemed (MCP), kept
+ * until they expire: inserting the nonce is what makes each one work once.
+ * `id` is ASCII with a binary collation (case-sensitive base64url).
+ */
+export const mcpConfirmations = mysqlTable('mcp_confirmations', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at').notNull().defaultNow(),
+}, (table) => ({
+  expiresAtIdx: index('idx_mcp_confirmations_expires_at').on(table.expiresAt),
+}));
 
 /**
  * Per-organization monthly counters (UTC `YYYY-MM`), written by the worker with
@@ -376,4 +391,128 @@ export const usageReservations = mysqlTable('usage_reservations', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (table) => ({
   orgKindIdx: index('idx_usage_reservations_org_kind').on(table.orgId, table.kind),
+}));
+
+/* ─── OAuth for AI assistants (MCP clients) ──────────────── */
+
+const stringList = customType<{ data: string[] }>({
+  dataType: () => 'json',
+  toDriver: (value) => JSON.stringify(value),
+  fromDriver: (value) => {
+    const parsed = decodeJsonArray(value);
+    return parsed ? parsed.filter((entry): entry is string => typeof entry === 'string') : [];
+  },
+});
+
+/** Client applications: cached Client ID Metadata Documents (`cimd`) and dynamic registrations (`dcr`). */
+export const oauthClients = mysqlTable('oauth_clients', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  /** The OAuth `client_id`: an https URL (CIMD) or `hvd_dcr_…` (DCR). */
+  clientId: varchar('client_id', { length: 2048 }).notNull(),
+  /** sha256 hex of `client_id` — the unique lookup key (the id itself is too long to index). */
+  clientIdHash: varchar('client_id_hash', { length: 64 }).notNull(),
+  kind: varchar('kind', { length: 16 }).notNull(),
+  name: varchar('name', { length: 255 }),
+  redirectUris: stringList('redirect_uris').notNull(),
+  metadata: jsonObject('metadata'),
+  /** CIMD: last successful fetch of the document. */
+  fetchedAt: timestamp('fetched_at'),
+  /** CIMD: the cached document is used without refetching until then. */
+  cacheUntil: timestamp('cache_until'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  lastUsedAt: timestamp('last_used_at'),
+}, (table) => ({
+  clientIdHashIdx: uniqueIndex('uq_oauth_clients_client_id_hash').on(table.clientIdHash),
+  kindCreatedIdx: index('idx_oauth_clients_kind_created').on(table.kind, table.createdAt),
+}));
+
+/** One assistant connection per user and client. */
+export const oauthGrants = mysqlTable('oauth_grants', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  userId: varchar('user_id', { length: 36 }).notNull().references(() => users.id, { onDelete: 'cascade' }),
+  clientPk: varchar('client_pk', { length: 36 }).notNull().references(() => oauthClients.id, { onDelete: 'cascade' }),
+  /** `read` | `write` | `admin` (OAUTH_ACCESS). */
+  access: varchar('access', { length: 16 }).notNull(),
+  /** Organization every tool acts on; one of the grant's organizations. */
+  activeOrgId: varchar('active_org_id', { length: 36 }).notNull(),
+  /** `users.token_version` at consent: a bump (sign out everywhere, password change) ends the connection. */
+  tokenVersion: int('token_version').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  firstUsedAt: timestamp('first_used_at'),
+  lastUsedAt: timestamp('last_used_at'),
+  revokedAt: timestamp('revoked_at'),
+}, (table) => ({
+  userClientIdx: uniqueIndex('uq_oauth_grants_user_client').on(table.userId, table.clientPk),
+  clientIdx: index('idx_oauth_grants_client').on(table.clientPk),
+}));
+
+/** Organizations a connection may act on, each through the membership it was granted with. */
+export const oauthGrantOrgs = mysqlTable('oauth_grant_orgs', {
+  grantId: varchar('grant_id', { length: 36 }).notNull().references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  orgId: varchar('org_id', { length: 36 }).notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  /** Removing the member deletes the row, so a later membership never revives it. */
+  memberId: varchar('member_id', { length: 36 }).notNull().references(() => orgMembers.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.grantId, table.orgId] }),
+  orgIdx: index('idx_oauth_grant_orgs_org').on(table.orgId),
+  memberIdx: index('idx_oauth_grant_orgs_member').on(table.memberId),
+}));
+
+/** Single-use authorization codes (hash only). */
+export const oauthCodes = mysqlTable('oauth_codes', {
+  codeHash: varchar('code_hash', { length: 64 }).primaryKey(),
+  grantId: varchar('grant_id', { length: 36 }).notNull().references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  clientPk: varchar('client_pk', { length: 36 }).notNull().references(() => oauthClients.id, { onDelete: 'cascade' }),
+  redirectUri: varchar('redirect_uri', { length: 2048 }).notNull(),
+  /** PKCE S256 challenge. */
+  codeChallenge: varchar('code_challenge', { length: 128 }).notNull(),
+  resource: varchar('resource', { length: 2048 }).notNull(),
+  scope: varchar('scope', { length: 255 }).notNull(),
+  /** Token family issued from this code, revoked if the code is presented again. */
+  familyId: varchar('family_id', { length: 36 }),
+  expiresAt: timestamp('expires_at').notNull(),
+  consumedAt: timestamp('consumed_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  grantIdx: index('idx_oauth_codes_grant').on(table.grantId),
+  expiresIdx: index('idx_oauth_codes_expires').on(table.expiresAt),
+}));
+
+/** Opaque access and refresh tokens (HMAC only). Refresh tokens rotate inside a family. */
+export const oauthTokens = mysqlTable('oauth_tokens', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  grantId: varchar('grant_id', { length: 36 }).notNull().references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  /** `access` | `refresh` (OAUTH_TOKEN_KIND). */
+  kind: varchar('kind', { length: 16 }).notNull(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+  familyId: varchar('family_id', { length: 36 }).notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  /** Refresh tokens: set when exchanged for a new pair. */
+  rotatedAt: timestamp('rotated_at'),
+  revokedAt: timestamp('revoked_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  tokenHashIdx: uniqueIndex('uq_oauth_tokens_hash').on(table.tokenHash),
+  grantIdx: index('idx_oauth_tokens_grant').on(table.grantId),
+  familyIdx: index('idx_oauth_tokens_family').on(table.familyId),
+  expiresIdx: index('idx_oauth_tokens_expires').on(table.expiresAt),
+}));
+
+/** What assistants changed, per connection (kept MCP_ACTIVITY_RETENTION_DAYS). */
+export const mcpActivity = mysqlTable('mcp_activity', {
+  id: bigint('id', { mode: 'number' }).autoincrement().primaryKey(),
+  grantId: varchar('grant_id', { length: 36 }).notNull().references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  orgId: varchar('org_id', { length: 36 }).notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  tool: varchar('tool', { length: 64 }).notNull(),
+  targetId: varchar('target_id', { length: 64 }),
+  targetTitle: varchar('target_title', { length: 255 }),
+  /** MCP_ACTIVITY_OUTCOME. */
+  outcome: varchar('outcome', { length: 16 }).notNull(),
+  errorCode: varchar('error_code', { length: 64 }),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  grantIdx: index('idx_mcp_activity_grant').on(table.grantId, table.id),
+  orgIdx: index('idx_mcp_activity_org').on(table.orgId, table.id),
+  createdIdx: index('idx_mcp_activity_created').on(table.createdAt),
 }));

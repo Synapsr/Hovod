@@ -1,7 +1,7 @@
 import { currentIdentity, getToken, handleUnauthorized, sameIdentity, type SessionIdentity } from './auth.js';
+import { API_BASE } from './api-base.js';
 
-// `?.` lets the node tests import this module (Vite always provides import.meta.env).
-export const API_BASE = (import.meta.env?.VITE_API_BASE_URL as string | undefined) || '';
+export { API_BASE };
 const API = API_BASE;
 
 const DEFAULT_TIMEOUT_MS = 30_000;

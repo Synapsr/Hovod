@@ -114,6 +114,10 @@ export interface PlaybackData {
   publicSettings?: AssetPublicSettings;
   settings?: PlaybackSettings | null;
   ai?: AiData | null;
+  /** Publishing organization, shown on the watch page when the API includes it. */
+  organization?: { name: string } | null;
+  /** Upload date (ISO 8601), shown on the watch page when the API includes it. */
+  createdAt?: string | null;
 }
 
 /* ─── Server Config / AI Options ───────────────────────── */
@@ -148,6 +152,8 @@ export interface PlanInfo {
 }
 
 export interface ServerConfig {
+  /** AI assistants: `url` is null when MCP_ENABLED is false; `privateStorage` when signed upload URLs point at a private host. */
+  mcp?: { enabled: boolean; url: string | null; privateStorage?: boolean };
   aiAvailable: boolean;
   chaptersAvailable: boolean;
   /** `true` on Hovod Cloud, `false`/absent on every self-hosted install. */

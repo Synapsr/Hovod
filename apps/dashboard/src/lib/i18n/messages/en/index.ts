@@ -1,3 +1,5 @@
+import assistants from './assistants.js';
+import oauth from './oauth.js';
 import common from './common.js';
 import nav from './nav.js';
 import auth from './auth.js';
@@ -9,6 +11,7 @@ import apiKeys from './apiKeys.js';
 import members from './members.js';
 import player from './player.js';
 import watch from './watch.js';
+import comments from './comments.js';
 import share from './share.js';
 import thumbnailModal from './thumbnailModal.js';
 import videoSettings from './videoSettings.js';
@@ -32,6 +35,8 @@ import upload from './upload.js';
 /** English is the source of truth: its shape types every other locale. */
 export const en = {
   common,
+  assistants,
+  oauth,
   nav,
   auth,
   videos,
@@ -42,6 +47,7 @@ export const en = {
   members,
   player,
   watch,
+  comments,
   share,
   thumbnailModal,
   videoSettings,

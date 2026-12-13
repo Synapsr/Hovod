@@ -1,6 +1,65 @@
-/* Lightweight stylesheet for the embed entry (embed.html → src/embed-main.tsx).
-   Only the utilities used by the player and the embed shell are generated. */
-@import "tailwindcss" source(none);
+/* Stylesheet of the embed entry (embed.html → src/embed-main.tsx). No
+   Tailwind here: the player chrome is plain CSS (player.css) and the embed
+   shell needs only its loading and error states, so a third-party page
+   downloads no utility framework. */
 @import "./player.css";
-@source "./components/Player.tsx";
-@source "./components/EmbedPlayer.tsx";
+
+html.hovod-embed *,
+html.hovod-embed *::before,
+html.hovod-embed *::after {
+  box-sizing: border-box;
+}
+
+.he-frame {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.he-state {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  font-size: 14px;
+  text-align: center;
+}
+
+.he-state[data-tone="dark"] {
+  color: #a1a1aa;
+}
+
+.he-state[data-tone="light"] {
+  color: #52525b;
+}
+
+.he-state p {
+  margin: 0;
+}
+
+.he-error-icon {
+  display: block;
+  margin: 0 auto 12px;
+  color: #ef4444;
+}
+
+.he-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 999px;
+  opacity: 0.7;
+  animation: hp-spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .he-spinner {
+    animation: none;
+    border-top-color: currentColor;
+    opacity: 0.4;
+  }
+}

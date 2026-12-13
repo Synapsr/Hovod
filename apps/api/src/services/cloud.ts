@@ -83,10 +83,10 @@ const JWT_HEADER = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
 /** Access token lifetime. Short enough that a stolen token expires quickly. */
 export const JWT_EXPIRY_SECONDS = 24 * 60 * 60; // 24 hours
 
-/** Sign a JWT with HS256. */
-export function signJwt(payload: JwtClaims, secret: string): string {
+/** Sign a JWT with HS256, valid `ttlSeconds` (a dashboard session by default). */
+export function signJwt(payload: JwtClaims, secret: string, ttlSeconds: number = JWT_EXPIRY_SECONDS): string {
   const now = Math.floor(Date.now() / 1000);
-  const fullPayload: JwtPayload = { ...payload, iat: now, exp: now + JWT_EXPIRY_SECONDS };
+  const fullPayload: JwtPayload = { ...payload, iat: now, exp: now + ttlSeconds };
   const body = base64url(JSON.stringify(fullPayload));
   const data = `${JWT_HEADER}.${body}`;
   const sig = createHmac('sha256', secret).update(data).digest('base64url');

@@ -5,7 +5,7 @@ import { createServer } from './server.js';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable } from './env.js';
+import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable, mcpEnabled } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
 import { configureBucketCors } from './bucket-cors.js';
@@ -27,10 +27,34 @@ import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
+import { assistantsEnabled, isAssistantProtocolPath, isConsentPagePath, setAssistantsEnabled } from './assistants.js';
+import { oauthRoutes, oauthCorsOptions, resolveOAuthAccessToken, recordActivity, grantOrganizations, switchActiveOrg } from './oauth/index.js';
+import { mcpRoutes, mcpCorsOptions, isInternalRequest, stripInternalMarker, setOAuthBridge, MCP_URL } from './mcp/index.js';
+
+/* ─── AI assistants ──────────────────────────────────────── */
+
+// One switch (MCP_ENABLED) for everything assistants reach: `/mcp`, the OAuth
+// server and its discovery documents, and the consent page. Applied before any
+// route is registered. The nightly OAuth and confirmation cleanups run either way.
+setAssistantsEnabled(mcpEnabled);
+
+// `/mcp` accepts the OAuth server's access tokens and records each write
+// action of a connection in its activity log (shown on the Assistants page).
+setOAuthBridge({
+  resolveAccessToken: (raw) => resolveOAuthAccessToken(raw),
+  recordActivity,
+  organizations: grantOrganizations,
+  switchActiveOrg,
+});
 
 const app = createServer();
 
 /* ─── Security Middleware ────────────────────────────────── */
+
+// First hook of every request: the in-process marker of the MCP tools can never come from outside.
+app.addHook('onRequest', async (request) => {
+  stripInternalMarker(request);
+});
 
 const EMBEDDABLE_PREFIXES = ['/embed/', '/watch/'];
 
@@ -102,10 +126,26 @@ app.register(rateLimit, {
   keyGenerator: (request) => request.ip,
 });
 
-app.register(cors, {
+const defaultCorsOptions = {
   origin: corsReflectsAnyOrigin ? true : corsOrigins,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key'],
+};
+
+/**
+ * OAuth discovery and token endpoints answer any origin without credentials
+ * (browser-based MCP clients); the MCP endpoint follows its own origin
+ * allow-list (MCP_ALLOWED_ORIGINS); everything else keeps CORS_ORIGIN. While
+ * assistants are switched off, their paths are plain JSON 404s without any
+ * CORS header.
+ */
+function corsOptionsFor(url: string) {
+  if (!assistantsEnabled() && (isAssistantProtocolPath(url) || isConsentPagePath(url))) return { origin: false };
+  return oauthCorsOptions(url) ?? mcpCorsOptions(url) ?? defaultCorsOptions;
+}
+
+app.register(cors, {
+  delegator: (request, callback) => callback(null, corsOptionsFor(request.url)),
 });
 
 // Runs once helmet/rate-limit/cors are loaded and before the route plugins are,
@@ -146,6 +186,8 @@ app.after(() => {
   app.addHook('onRequest', async (request, reply) => {
     // Static dashboard assets are not part of the API budget.
     if (!request.url.startsWith('/v1/')) return;
+    // In-process calls of the MCP tools: assistants share a few vendor IPs; the per-org limiter still counts them.
+    if (isInternalRequest(request)) return;
     const result = await ipLimiter(request).catch((): { isAllowed: boolean; ttl?: number } => ({ isAllowed: true }));
     if (result.isAllowed) return;
     reply.header('retry-after', String(Math.max(1, Math.ceil((result.ttl ?? 60_000) / 1000))));
@@ -170,6 +212,8 @@ app.register(authRoutes);
 app.register(orgRoutes);
 app.register(invitationRoutes);
 app.register(commentRoutes);
+app.register(oauthRoutes);
+app.register(mcpRoutes);
 
 /* ─── Billing routes (cloud mode only — no Stripe client is ever created otherwise) ── */
 
@@ -230,6 +274,7 @@ const start = async () => {
     ['S3',        env.S3_ENDPOINT],
     ['Mode',      isCloud ? 'cloud (Stripe, plan limits)' : 'self-host (unlimited)'],
     ['Email',     emailEnabled ? 'Resend' : 'disabled'],
+    ['MCP',       mcpEnabled ? MCP_URL : 'disabled'],
   ];
   const maxVal = Math.max(...lines.map(([, v]) => v.length));
   const w = maxVal + 14; // label(10) + padding

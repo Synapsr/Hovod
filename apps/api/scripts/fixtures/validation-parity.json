@@ -1,0 +1,437 @@
+{
+  "assetListQuery": {
+    "empty": {
+      "ok": {
+        "sort": "-created_at",
+        "metadataFilters": []
+      }
+    },
+    "coerced": {
+      "ok": {
+        "q": "cats",
+        "status": [
+          "ready",
+          "error"
+        ],
+        "limit": 25,
+        "sort": "title",
+        "include": [
+          "counts",
+          "views"
+        ],
+        "metadataFilters": []
+      }
+    },
+    "metadata": {
+      "ok": {
+        "sort": "-created_at",
+        "metadataFilters": [
+          [
+            "team",
+            "blue"
+          ],
+          [
+            "a.b",
+            "c"
+          ]
+        ]
+      }
+    },
+    "badLimit": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "limit": [
+          "Expected number, received nan"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "invalid_type",
+          "expected": "number",
+          "received": "nan",
+          "path": [
+            "limit"
+          ],
+          "message": "Expected number, received nan"
+        }
+      ]
+    },
+    "limitTooBig": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "limit": [
+          "Number must be less than or equal to 200"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "too_big",
+          "maximum": 200,
+          "type": "number",
+          "inclusive": true,
+          "exact": false,
+          "message": "Number must be less than or equal to 200",
+          "path": [
+            "limit"
+          ]
+        }
+      ]
+    },
+    "fractionalLimit": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "limit": [
+          "Expected integer, received float"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "invalid_type",
+          "expected": "integer",
+          "received": "float",
+          "message": "Expected integer, received float",
+          "path": [
+            "limit"
+          ]
+        }
+      ]
+    },
+    "badStatus": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "status": [
+          "Invalid enum value. Expected 'created' | 'uploaded' | 'queued' | 'processing' | 'ready' | 'error', received 'deleted'"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "received": "deleted",
+          "code": "invalid_enum_value",
+          "options": [
+            "created",
+            "uploaded",
+            "queued",
+            "processing",
+            "ready",
+            "error"
+          ],
+          "path": [
+            "status",
+            1
+          ],
+          "message": "Invalid enum value. Expected 'created' | 'uploaded' | 'queued' | 'processing' | 'ready' | 'error', received 'deleted'"
+        }
+      ]
+    },
+    "emptyStatus": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "status": [
+          "Array must contain at least 1 element(s)"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "too_small",
+          "minimum": 1,
+          "type": "array",
+          "inclusive": true,
+          "exact": false,
+          "message": "Array must contain at least 1 element(s)",
+          "path": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "badSort": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "sort": [
+          "Invalid enum value. Expected 'created_at' | '-created_at' | 'title' | '-title' | 'duration' | '-duration', received 'views'"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "received": "views",
+          "code": "invalid_enum_value",
+          "options": [
+            "created_at",
+            "-created_at",
+            "title",
+            "-title",
+            "duration",
+            "-duration"
+          ],
+          "path": [
+            "sort"
+          ],
+          "message": "Invalid enum value. Expected 'created_at' | '-created_at' | 'title' | '-title' | 'duration' | '-duration', received 'views'"
+        }
+      ]
+    },
+    "badInclude": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "include": [
+          "Invalid enum value. Expected 'counts' | 'views', received 'secrets'"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "received": "secrets",
+          "code": "invalid_enum_value",
+          "options": [
+            "counts",
+            "views"
+          ],
+          "path": [
+            "include",
+            1
+          ],
+          "message": "Invalid enum value. Expected 'counts' | 'views', received 'secrets'"
+        }
+      ]
+    },
+    "badCursor": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "cursor": [
+          "Invalid"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "validation": "regex",
+          "code": "invalid_string",
+          "message": "Invalid",
+          "path": [
+            "cursor"
+          ]
+        }
+      ]
+    },
+    "longCursor": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "cursor": [
+          "Cursor is too long"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "custom",
+          "path": [
+            "cursor"
+          ],
+          "message": "Cursor is too long"
+        }
+      ]
+    },
+    "badMetadataKey": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "0": [
+          "String must contain at least 1 character(s)"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "too_small",
+          "minimum": 1,
+          "type": "string",
+          "inclusive": true,
+          "exact": false,
+          "message": "String must contain at least 1 character(s)",
+          "path": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "wrongTypes": {
+      "name": "ZodError",
+      "fieldErrors": {
+        "q": [
+          "Expected string, received number"
+        ],
+        "sourceType": [
+          "Invalid enum value. Expected 'upload' | 'url', received 'ftp'"
+        ],
+        "fields": [
+          "Expected 'default' | 'full', received array"
+        ]
+      },
+      "formErrors": [],
+      "issues": [
+        {
+          "code": "invalid_type",
+          "expected": "string",
+          "received": "number",
+          "path": [
+            "q"
+          ],
+          "message": "Expected string, received number"
+        },
+        {
+          "received": "ftp",
+          "code": "invalid_enum_value",
+          "options": [
+            "upload",
+            "url"
+          ],
+          "path": [
+            "sourceType"
+          ],
+          "message": "Invalid enum value. Expected 'upload' | 'url', received 'ftp'"
+        },
+        {
+          "expected": "'default' | 'full'",
+          "received": "array",
+          "code": "invalid_type",
+          "path": [
+            "fields"
+          ],
+          "message": "Expected 'default' | 'full', received array"
+        }
+      ]
+    }
+  },
+  "apiEnv": {
+    "missing": {
+      "status": 1,
+      "error": "ZodError: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"DATABASE_URL\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_ENDPOINT\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_REGION\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_BUCKET\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_ACCESS_KEY_ID\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_SECRET_ACCESS_KEY\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_PUBLIC_BASE_URL\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"JWT_SECRET\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    },
+    "invalid": {
+      "status": 1,
+      "error": "ZodError: [\n  {\n    \"received\": \"staging\",\n    \"code\": \"invalid_enum_value\",\n    \"options\": [\n      \"development\",\n      \"test\",\n      \"production\"\n    ],\n    \"path\": [\n      \"NODE_ENV\"\n    ],\n    \"message\": \"Invalid enum value. Expected 'development' | 'test' | 'production', received 'staging'\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"number\",\n    \"received\": \"nan\",\n    \"path\": [\n      \"PORT\"\n    ],\n    \"message\": \"Expected number, received nan\"\n  },\n  {\n    \"validation\": \"url\",\n    \"code\": \"invalid_string\",\n    \"message\": \"Invalid url\",\n    \"path\": [\n      \"S3_PUBLIC_BASE_URL\"\n    ]\n  }\n]"
+    },
+    "cloudGroup": {
+      "status": 1,
+      "error": "ZodError: [\n  {\n    \"code\": \"custom\",\n    \"path\": [\n      \"STRIPE_SECRET_KEY\"\n    ],\n    \"message\": \"HOVOD_CLOUD=true requires STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO, STRIPE_PRICE_BUSINESS, RESEND_API_KEY, EMAIL_FROM to be set\"\n  }\n]"
+    }
+  },
+  "workerEnv": {
+    "missing": {
+      "status": 1,
+      "error": "ZodError: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"DATABASE_URL\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_ENDPOINT\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_REGION\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_BUCKET\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_ACCESS_KEY_ID\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"S3_SECRET_ACCESS_KEY\"\n    ],\n    \"message\": \"Required\"\n  }\n]"
+    },
+    "invalid": {
+      "status": 1,
+      "error": "ZodError: [\n  {\n    \"validation\": \"url\",\n    \"code\": \"invalid_string\",\n    \"message\": \"Invalid url\",\n    \"path\": [\n      \"WEBHOOK_URL\"\n    ]\n  },\n  {\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"type\": \"number\",\n    \"inclusive\": true,\n    \"exact\": false,\n    \"message\": \"Number must be greater than or equal to 1\",\n    \"path\": [\n      \"WORKER_CONCURRENCY\"\n    ]\n  },\n  {\n    \"received\": \"other\",\n    \"code\": \"invalid_enum_value\",\n    \"options\": [\n      \"openai\",\n      \"anthropic\",\n      \"groq\",\n      \"custom\"\n    ],\n    \"path\": [\n      \"LLM_PROVIDER\"\n    ],\n    \"message\": \"Invalid enum value. Expected 'openai' | 'anthropic' | 'groq' | 'custom', received 'other'\"\n  }\n]"
+    }
+  },
+  "http": {
+    "signup: empty body": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"email\":[\"Required\"],\"password\":[\"Required\"],\"name\":[\"Required\"]}}"
+    },
+    "signup: wrong formats": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"email\":[\"Invalid email\"],\"password\":[\"String must contain at least 8 character(s)\"],\"name\":[\"String must contain at least 1 character(s)\"],\"locale\":[\"Invalid enum value. Expected 'bg' | 'cs' | 'da' | 'de' | 'el' | 'en' | 'es' | 'et' | 'fi' | 'fr' | 'ga' | 'hr' | 'hu' | 'it' | 'lt' | 'lv' | 'mt' | 'nb' | 'nl' | 'pl' | 'pt' | 'ro' | 'sk' | 'sl' | 'sv', received 'xx'\"]}}"
+    },
+    "signup: wrong types": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"email\":[\"Expected string, received number\"],\"password\":[\"Expected string, received null\"],\"name\":[\"Expected string, received array\"]}}"
+    },
+    "signup: array body": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{}}"
+    },
+    "login: missing password": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"password\":[\"Required\"]}}"
+    },
+    "forgot password: long email": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"email\":[\"String must contain at most 255 character(s)\"]}}"
+    },
+    "analytics: events not an array": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"events\":[\"Expected array, received string\"]}}"
+    },
+    "analytics: empty body": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"events\":[\"Required\"]}}"
+    },
+    "create asset: empty title": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"title\":[\"String must contain at least 1 character(s)\"]}}"
+    },
+    "create asset: bad metadata": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"metadata\":[\"String must contain at least 1 character(s)\",\"Expected string, received number\"]}}"
+    },
+    "import: bad url": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"sourceUrl\":[\"Invalid url\",\"Only http and https URLs are allowed\"]}}"
+    },
+    "import: ftp url": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"sourceUrl\":[\"Only http and https URLs are allowed\"]}}"
+    },
+    "update asset: wrong types": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"title\":[\"Expected string, received number\"],\"description\":[\"String must contain at most 10000 character(s)\"],\"publicSettings\":[\"Expected boolean, received string\",\"Required\",\"Required\",\"Required\"]}}"
+    },
+    "part url: bad part number": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"partNumber\":[\"Number must be greater than or equal to 1\"]}}"
+    },
+    "complete: bad parts": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"parts\":[\"Expected integer, received float\",\"Required\"]}}"
+    },
+    "list assets: bad query": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"status\":[\"Invalid enum value. Expected 'created' | 'uploaded' | 'queued' | 'processing' | 'ready' | 'error', received 'deleted'\"],\"limit\":[\"Expected number, received nan\"],\"sort\":[\"Invalid enum value. Expected 'created_at' | '-created_at' | 'title' | '-title' | 'duration' | '-duration', received 'size'\"]}}"
+    },
+    "list assets: coerced limit": {
+      "status": 200,
+      "pagination": {
+        "limit": 5
+      }
+    },
+    "list assets: default limit": {
+      "status": 200,
+      "pagination": {
+        "limit": 50
+      }
+    },
+    "settings: bad color and theme": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"primaryColor\":[\"Must be a valid hex color\"],\"theme\":[\"Invalid enum value. Expected 'light' | 'dark', received 'blue'\"],\"aiAutoTranscribe\":[\"Expected boolean, received string\"]}}"
+    },
+    "api key: bad scopes and expiry": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"name\":[\"String must contain at least 1 character(s)\"],\"scopes\":[\"Invalid enum value. Expected 'read' | 'write', received 'admin'\"],\"expiresAt\":[\"Invalid datetime\"]}}"
+    },
+    "api key: empty scopes": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"scopes\":[\"Array must contain at least 1 element(s)\"]}}"
+    },
+    "org: bad webhook": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"webhookUrl\":[\"Invalid url\"]}}"
+    },
+    "invite: bad email and role": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"email\":[\"Invalid email\"],\"role\":[\"Invalid enum value. Expected 'admin' | 'member', received 'owner'\"]}}"
+    },
+    "change password: short": {
+      "status": 400,
+      "body": "{\"error\":\"Validation failed\",\"details\":{\"currentPassword\":[\"String must contain at least 1 character(s)\"],\"newPassword\":[\"String must contain at least 8 character(s)\"]}}"
+    }
+  }
+}

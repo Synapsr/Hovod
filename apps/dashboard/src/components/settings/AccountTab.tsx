@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api, ApiError, INVALID_PASSWORD_CODE, SESSION_CHANGED_CODE } from '../../lib/api.js';
 import { useLanguageChoice } from '../../lib/account-locale.js';
 import { setToken } from '../../lib/auth.js';
@@ -7,7 +8,7 @@ import { LOCALE_INFO, useT } from '../../lib/i18n/index.js';
 import type { MeData } from '../../lib/types.js';
 import { LanguageDialog } from '../LanguagePicker.js';
 import { ME_QUERY_KEY, useMe } from '../SubscriptionGate.js';
-import { Avatar, Button, ConfirmDialog, EmptyState, IconCircleAlert, IconLanguages, IconLogOut, Input, Skeleton, useToast } from '../ui/index.js';
+import { Avatar, Button, buttonClasses, ConfirmDialog, EmptyState, IconCircleAlert, IconLanguages, IconLogOut, Input, Skeleton, useToast } from '../ui/index.js';
 import { RefreshFailed } from './notices.js';
 import { SettingsCard } from './SettingsCard.js';
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblems } from './rules.js';
@@ -353,6 +354,8 @@ function SessionsCard() {
       <Button icon={<IconLogOut size={16} />} onClick={() => setConfirming(true)}>
         {t.settings.signOutOthers}
       </Button>
+      <p className="mt-3 text-xs text-fg-subtle">{t.assistants.account}</p>
+      <Link to="/assistants" className={buttonClasses({ variant: 'link', className: 'mt-1' })}>{t.assistants.ask} →</Link>
       {confirming && (
         <ConfirmDialog
           title={t.settings.signOutOthersTitle}

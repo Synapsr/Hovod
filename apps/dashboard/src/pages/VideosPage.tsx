@@ -257,6 +257,7 @@ function EmptyLibrary() {
           </div>
         )}
       </DropZone>
+      <p className="text-center"><Link to="/assistants" className={buttonClasses({ variant: 'link' })}>{t.assistants.ask} →</Link></p>
       <GettingStarted total={0} firstReady={null} variant="empty" />
     </div>
   );

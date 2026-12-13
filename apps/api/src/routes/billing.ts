@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import type Stripe from 'stripe';
 import { organizations, orgMembers, ORG_ROLE, PLAN, SUBSCRIPTION_STATUS } from '@hovod/db';
 import { db } from '../db.js';

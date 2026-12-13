@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "id": "eG4llu4uTSmkBJjh",
+      "client": {
+        "id": "https://claude.ai/oauth/claude-code-client-metadata",
+        "name": "Claude Code",
+        "kind": "cimd",
+        "verified": true,
+        "domain": "claude.ai",
+        "claimsToBe": null
+      },
+      "access": "write",
+      "activeOrgId": null,
+      "organizations": [
+        {
+          "id": "wl4SHlga8002",
+          "name": "Acme Studio",
+          "role": "owner",
+          "active": false
+        }
+      ],
+      "user": {
+        "id": "IG5UOTlF2kts",
+        "name": "Alice Martin",
+        "email": "alice@example.test"
+      },
+      "createdAt": "2026-12-13T19:33:25.000Z",
+      "firstUsedAt": "2026-12-13T19:33:25.000Z",
+      "lastUsedAt": "2026-12-13T19:33:25.000Z"
+    }
+  ]
+}

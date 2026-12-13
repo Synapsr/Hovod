@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { ANALYTICS, ANALYTICS_EVENT, ANALYTICS_PERIODS } from '@hovod/db';
 import { findAssetOrFail } from '../services/asset.js';
 import {

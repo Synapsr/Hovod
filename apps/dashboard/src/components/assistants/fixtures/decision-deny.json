@@ -1,0 +1,5 @@
+{
+  "data": {
+    "redirectTo": "evilapp://claude.ai/callback?error=access_denied&error_description=The+user+denied+access&state=s1&iss=http%3A%2F%2Flocalhost%3A34793"
+  }
+}

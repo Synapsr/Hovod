@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "id": "1",
+      "tool": "update_settings",
+      "targetId": "Boz55NiyIIMz",
+      "targetTitle": "Northwind Films",
+      "outcome": "success",
+      "errorCode": null,
+      "organization": {
+        "id": "Boz55NiyIIMz",
+        "name": "Northwind Films"
+      },
+      "createdAt": "2026-12-13T19:33:45.000Z"
+    }
+  ],
+  "pagination": {
+    "limit": 20,
+    "hasMore": false,
+    "nextCursor": null
+  }
+}

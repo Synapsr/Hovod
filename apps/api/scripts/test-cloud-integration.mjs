@@ -18,6 +18,7 @@
  */
 import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -226,6 +227,64 @@ async function waitUntil(cond, label, timeout = 5000) {
   }
 }
 
+/**
+ * An AI assistant connecting through the OAuth server: discovery (any origin),
+ * dynamic registration, authorize, consent with a dashboard session, token.
+ */
+async function connectAssistant(port, issuer, session, orgId) {
+  const base = `http://127.0.0.1:${port}`;
+  const discovery = await fetch(`${base}/.well-known/oauth-authorization-server`, { headers: { origin: 'https://vscode.dev' } });
+  const meta = await discovery.json();
+  assert.equal(discovery.status, 200);
+  assert.equal(discovery.headers.get('access-control-allow-origin'), '*');
+  assert.equal(meta.issuer, issuer);
+  assert.equal(meta.token_endpoint, `${issuer}/oauth/token`);
+  const resource = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+  assert.equal(resource.resource, `${issuer}/mcp`);
+
+  const registered = await fetch(`${base}/oauth/register`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Stack test', redirect_uris: ['http://127.0.0.1/callback'] }),
+  });
+  const client = await registered.json();
+  assert.equal(registered.status, 201);
+
+  const verifier = randomBytes(32).toString('base64url');
+  const redirectUri = 'http://127.0.0.1:8123/callback';
+  const authorize = await fetch(`${base}/oauth/authorize?${new URLSearchParams({
+    response_type: 'code', client_id: client.client_id, redirect_uri: redirectUri, state: 'st',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+  })}`, { redirect: 'manual' });
+  assert.equal(authorize.status, 302);
+  const consent = new URL(authorize.headers.get('location'));
+  assert.equal(`${consent.origin}${consent.pathname}`, `${issuer}/oauth/consent`);
+  const request = consent.searchParams.get('request');
+
+  const preview = await api(port, 'POST', '/v1/oauth/consent/preview', { request }, session);
+  assert.equal(preview.status, 200);
+  const decision = await api(port, 'POST', '/v1/oauth/consent/decision', { request, allow: true, orgIds: [orgId], access: 'write' }, session);
+  assert.equal(decision.status, 200);
+  const back = new URL(decision.json.data.redirectTo);
+  assert.equal(back.searchParams.get('iss'), issuer);
+  assert.equal(back.searchParams.get('state'), 'st');
+
+  const token = await fetch(`${base}/oauth/token`, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), redirect_uri: redirectUri, client_id: client.client_id, code_verifier: verifier }),
+  });
+  const tokens = await token.json();
+  assert.equal(token.status, 200);
+  assert.match(tokens.access_token, /^hvd_at_/);
+  return { clientId: client.client_id, tokens, preview: preview.json.data };
+}
+
+async function oauthForm(port, path, form) {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form),
+  });
+  return { status: res.status, json: await res.json() };
+}
+
 /* ═══ 1. Self-host ═══════════════════════════════════════════ */
 console.log('\n[1] self-host boot (HOVOD_CLOUD unset)');
 await resetDb('hovod_it_selfhost');
@@ -265,6 +324,17 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.user.locale, 'pl'); ok('/v1/auth/me returns the saved locale');
     r = await api(port, 'POST', '/v1/auth/login', { email: 'owner@example.test', password: 'password123' });
     assert.equal(r.json.data.user.locale, 'pl'); ok('login (another device) returns the saved locale');
+
+    {
+      const assistant = await connectAssistant(port, 'http://localhost:3000', token, orgId);
+      assert.equal(assistant.preview.organizations[0].entitlement, 'selfhost');
+      const refreshed = await oauthForm(port, '/oauth/token', { grant_type: 'refresh_token', refresh_token: assistant.tokens.refresh_token, client_id: assistant.clientId });
+      assert.equal(refreshed.status, 200);
+      assert.equal((await api(port, 'GET', '/v1/oauth/grants', undefined, token)).json.data.length, 1);
+      assert.equal((await oauthForm(port, '/oauth/revoke', { token: refreshed.json.refresh_token, client_id: assistant.clientId })).status, 200);
+      assert.deepEqual((await api(port, 'GET', '/v1/oauth/grants', undefined, token)).json.data, []);
+      ok('AI assistant OAuth on self-host: discovery from APP_URL, registration, consent, token, refresh, revoke');
+    }
     for (const body of [{ locale: 'xx' }, { locale: 'en-US' }, { locale: 'fr', email: 'x@example.test' }, {}, { name: '  ' }]) {
       r = await api(port, 'PATCH', '/v1/auth/me', body, token);
       assert.equal(r.status, 400, JSON.stringify(body));
@@ -972,9 +1042,14 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 200); assert.equal(r.json.data.user.locale, 'de'); ok('PATCH /v1/auth/me (language) allowed while pending');
     r = await api(port, 'POST', `/v1/billing/orgs/${orgId}/end-trial`, { plan: 'pro' }, token);
     assert.equal(r.status, 409); assert.equal(r.json.code, 'not_trialing'); ok('end-trial without a trial → 409 not_trialing');
+    const assistant = await connectAssistant(port, 'https://app.example.test', token, orgId);
+    assert.equal(assistant.preview.organizations[0].entitlement, 'pending');
+    ok('AI assistant OAuth on cloud: issuer from APP_URL, a pending organization can still connect');
     r = await api(port, 'POST', '/v1/auth/logout-all', {}, token);
     assert.equal(r.status, 200); ok('auth routes stay exempt from the guard while pending');
     const token2 = r.json.data.token;
+    const afterSignOut = await oauthForm(port, '/oauth/token', { grant_type: 'refresh_token', refresh_token: assistant.tokens.refresh_token, client_id: assistant.clientId });
+    assert.equal(afterSignOut.status, 400); assert.equal(afterSignOut.json.error, 'invalid_grant'); ok('sign out everywhere disconnects the assistant');
 
     // Set status before first login to avoid the 30 s entitlement cache.
     const c = await mysql.createConnection(dbUrl('hovod_it_cloud'));
