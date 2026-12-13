@@ -242,7 +242,7 @@ export function NewVideoPage() {
               icon={<IconCloudUpload size={16} />}
             >
               {source === 'upload'
-                ? files.length > 1
+                ? files.length > 0
                   ? fmt.plural(files.length, t.upload.submitFiles)
                   : t.upload.submitFile
                 : t.upload.submitImport}
