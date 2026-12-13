@@ -92,17 +92,17 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
       className="fixed inset-0 z-50 flex items-start justify-center pt-[8vh]"
       onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
     >
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="fixed inset-0 bg-overlay/60 backdrop-blur-sm" onClick={onClose} />
       <div
-        className="relative z-10 w-full max-w-lg mx-4 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl animate-slideUp max-h-[85vh] overflow-hidden flex flex-col"
+        className="relative z-10 w-full max-w-lg mx-4 bg-surface border border-border rounded-2xl shadow-2xl animate-slideUp max-h-[85vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-0">
-          <h2 className="text-base font-semibold text-zinc-100">{t.share.embedVideo}</h2>
+          <h2 className="text-base font-semibold text-fg-soft">{t.share.embedVideo}</h2>
           <button
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-fg-subtle hover:text-fg-body hover:bg-surface-raised transition-colors"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M18 6L6 18M6 6l12 12" />
@@ -128,14 +128,14 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
 
           {/* Accent color */}
           <div>
-            <label className="text-xs text-zinc-500 mb-2 block">{t.share.accentColor}</label>
+            <label className="text-xs text-fg-subtle mb-2 block">{t.share.accentColor}</label>
             <div className="flex items-center gap-1.5 flex-wrap">
               {PRESET_COLORS.map((preset) => (
                 <button
                   key={preset.value}
                   onClick={() => setColor(preset.value)}
                   className={`w-7 h-7 rounded-full border-2 transition-all hover:scale-110 ${
-                    color === preset.value ? 'border-white scale-110' : 'border-transparent hover:border-zinc-500'
+                    color === preset.value ? 'border-white scale-110' : 'border-transparent hover:border-border-emphasis'
                   }`}
                   style={{ backgroundColor: preset.value }}
                   aria-label={preset.label}
@@ -151,7 +151,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                   aria-label="Custom color"
                 />
                 <span
-                  className="block w-7 h-7 rounded-full border-2 border-dashed border-zinc-600 hover:border-zinc-400 transition-colors"
+                  className="block w-7 h-7 rounded-full border-2 border-dashed border-border-hover hover:border-fg-muted transition-colors"
                   style={{ background: 'conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #3b82f6, #a855f7, #f43f5e)' }}
                 />
               </label>
@@ -161,11 +161,11 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
           {/* Title overlay */}
           <div>
             <div className="flex items-center gap-3 mb-2">
-              <label className="text-xs text-zinc-500">{t.share.titleOverlay}</label>
+              <label className="text-xs text-fg-subtle">{t.share.titleOverlay}</label>
               <button
                 onClick={() => setShowTitle(!showTitle)}
                 className="relative inline-flex items-center w-9 h-5 rounded-full transition-colors shrink-0"
-                style={{ backgroundColor: showTitle ? color : '#3f3f46' }}
+                style={{ backgroundColor: showTitle ? color : 'var(--hv-surface-hover)' }}
                 role="switch"
                 aria-checked={showTitle}
                 aria-label={t.share.showTitleOverlay}
@@ -182,7 +182,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder={asset.title}
-                className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors"
+                className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
                 aria-label="Custom title"
               />
             )}
@@ -190,7 +190,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
 
           {/* Playback options */}
           <div>
-            <label className="text-xs text-zinc-500 mb-2 block">{t.share.options}</label>
+            <label className="text-xs text-fg-subtle mb-2 block">{t.share.options}</label>
             <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
               {([
                 [t.share.autoplay, autoplay, setAutoplay],
@@ -198,12 +198,12 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                 [t.share.loop, loop, setLoop],
                 [t.share.captions, captions, setCaptions],
               ] as Array<[string, boolean, (v: boolean) => void]>).map(([label, value, set]) => (
-                <label key={label} className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+                <label key={label} className="flex items-center gap-2 text-xs text-fg-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={value}
                     onChange={(e) => set(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded border-zinc-600 bg-zinc-800"
+                    className="w-3.5 h-3.5 rounded border-border-hover bg-surface-raised"
                     style={{ accentColor: color }}
                   />
                   {label}
@@ -220,14 +220,14 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
               copied={copiedField === 'iframe'}
               onCopy={() => handleCopy(iframeCode, 'iframe')}
             />
-            <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">{t.share.embedParamsHint}</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-fg-subtle">{t.share.embedParamsHint}</p>
           </div>
 
           {/* Developer section — collapsible */}
           <div>
             <button
               onClick={() => setDevOpen(!devOpen)}
-              className="flex items-center gap-2 text-xs font-medium text-zinc-500 hover:text-zinc-300 transition-colors"
+              className="flex items-center gap-2 text-xs font-medium text-fg-subtle hover:text-fg-secondary transition-colors"
             >
               <svg
                 width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -238,7 +238,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
               {t.share.developer}
             </button>
             {devOpen && (
-              <div className="mt-3 space-y-4 pl-5 border-l border-zinc-800">
+              <div className="mt-3 space-y-4 pl-5 border-l border-border">
                 <CopyField
                   label={t.share.directEmbedUrl}
                   value={embedUrl}

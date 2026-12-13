@@ -216,14 +216,14 @@ export function WatchPage() {
   /* Error state */
   if (error) {
     return (
-      <div className={`min-h-screen flex items-center justify-center ${isDark ? 'bg-zinc-950' : 'bg-zinc-50'}`}>
+      <div className={`min-h-screen flex items-center justify-center ${isDark ? 'bg-background' : 'bg-zinc-50'}`}>
         <div className="text-center">
-          <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 ${isDark ? 'bg-zinc-900' : 'bg-zinc-100'}`}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={isDark ? 'text-zinc-600' : 'text-zinc-400'}>
+          <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 ${isDark ? 'bg-surface' : 'bg-zinc-100'}`}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={isDark ? 'text-fg-faint' : 'text-zinc-400'}>
               <circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" />
             </svg>
           </div>
-          <p className={`text-sm ${isDark ? 'text-zinc-400' : 'text-zinc-500'}`}>{t.watch.videoNotFound}</p>
+          <p className={`text-sm ${isDark ? 'text-fg-muted' : 'text-zinc-500'}`}>{t.watch.videoNotFound}</p>
         </div>
       </div>
     );
@@ -232,9 +232,9 @@ export function WatchPage() {
   /* Loading state */
   if (!data || dark === null) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-950">
-        <div className="flex items-center gap-2.5 text-sm text-zinc-500">
-          <div className="w-4 h-4 rounded-full border-2 animate-spin border-zinc-700 border-t-zinc-400" />
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="flex items-center gap-2.5 text-sm text-fg-subtle">
+          <div className="w-4 h-4 rounded-full border-2 animate-spin border-border-strong border-t-fg-muted" />
           {t.watch.loading}
         </div>
       </div>
@@ -247,7 +247,7 @@ export function WatchPage() {
   const showComments = data.publicSettings?.showComments !== false;
 
   return (
-    <div className={`min-h-screen flex flex-col ${isDark ? 'bg-zinc-950 text-zinc-50' : 'bg-white text-zinc-900'}`}>
+    <div className={`min-h-screen flex flex-col ${isDark ? 'bg-background text-fg' : 'bg-white text-zinc-900'}`}>
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8">
         {/* Logo + Title + Description */}
         <div className="mb-6">
@@ -260,7 +260,7 @@ export function WatchPage() {
               />
             )}
             {data.title && (
-              <h1 className={`text-2xl font-semibold tracking-tight ${isDark ? 'text-zinc-50' : 'text-zinc-900'}`}>
+              <h1 className={`text-2xl font-semibold tracking-tight ${isDark ? 'text-fg' : 'text-zinc-900'}`}>
                 {data.title}
               </h1>
             )}
@@ -269,7 +269,7 @@ export function WatchPage() {
                 onClick={() => setShowSettingsModal(true)}
                 className={`ml-auto flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors shrink-0 ${
                   isDark
-                    ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700'
+                    ? 'bg-surface-raised text-fg-muted hover:text-fg-body hover:bg-surface-hover'
                     : 'bg-zinc-100 text-zinc-500 hover:text-zinc-700 hover:bg-zinc-200'
                 }`}
               >
@@ -287,7 +287,7 @@ export function WatchPage() {
         <div className={hasChapters ? 'flex gap-8' : 'max-w-5xl mx-auto'}>
           {/* Main column */}
           <div className={hasChapters ? 'flex-1 min-w-0' : ''}>
-            <div className="bg-black rounded-xl overflow-hidden shadow-lg shadow-black/5">
+            <div className="bg-black rounded-xl overflow-hidden shadow-lg shadow-overlay/5">
               <Player
                 url={data.manifestUrl}
                 thumbnailVttUrl={data.thumbnailVttUrl}
@@ -318,7 +318,7 @@ export function WatchPage() {
                   }}
                   className={`flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors ${
                     isDark
-                      ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700'
+                      ? 'bg-surface-raised text-fg-muted hover:text-fg-body hover:bg-surface-hover'
                       : 'bg-zinc-100 text-zinc-500 hover:text-zinc-700 hover:bg-zinc-200'
                   }`}
                 >
@@ -339,14 +339,14 @@ export function WatchPage() {
                 onClick={() => setDescExpanded(!descExpanded)}
                 className={`w-full mt-4 rounded-xl p-3 text-left transition-colors ${
                   isDark
-                    ? 'bg-zinc-900 hover:bg-zinc-800/80'
+                    ? 'bg-surface hover:bg-surface-raised/80'
                     : 'bg-zinc-50 hover:bg-zinc-100'
                 }`}
               >
                 <div
                   className={`text-sm prose prose-sm max-w-none ${
                     isDark ? 'prose-invert' : ''
-                  } prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-500 prose-a:no-underline hover:prose-a:underline ${
+                  } prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-emphasis prose-a:no-underline hover:prose-a:underline ${
                     !descExpanded ? 'line-clamp-3' : ''
                   }`}
                   dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(data.description) }}
@@ -354,7 +354,7 @@ export function WatchPage() {
                 {data.description.length > 100 && (
                   <span
                     className={`inline-block mt-1.5 text-xs font-medium transition-colors ${
-                      isDark ? 'text-zinc-500' : 'text-zinc-400'
+                      isDark ? 'text-fg-subtle' : 'text-zinc-400'
                     }`}
                   >
                     {descExpanded ? t.watch.showLess : t.watch.showMore}
@@ -376,7 +376,7 @@ export function WatchPage() {
                 <button
                   onClick={() => setTranscriptOpen(!transcriptOpen)}
                   className={`flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest transition-colors ${
-                    isDark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-600'
+                    isDark ? 'text-fg-subtle hover:text-fg-secondary' : 'text-zinc-400 hover:text-zinc-600'
                   }`}
                 >
                   <svg
@@ -442,16 +442,16 @@ export function WatchPage() {
       </main>
 
       {/* Footer */}
-      <footer className={`py-5 px-6 border-t ${isDark ? 'border-zinc-800/60' : 'border-zinc-100'}`}>
+      <footer className={`py-5 px-6 border-t ${isDark ? 'border-border/60' : 'border-zinc-100'}`}>
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className={`flex items-center gap-1 text-xs ${isDark ? 'text-zinc-600' : 'text-zinc-400'}`}>
+          <div className={`flex items-center gap-1 text-xs ${isDark ? 'text-fg-faint' : 'text-zinc-400'}`}>
             <span>{t.watch.poweredBy}</span>
-            <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-600 hover:text-zinc-900'}`}>
+            <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-fg-muted hover:text-fg-body' : 'text-zinc-600 hover:text-zinc-900'}`}>
               Hovod
             </a>
             <span className="mx-1">·</span>
             <span>{t.watch.by}</span>
-            <a href="https://synapsr.io" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-600 hover:text-zinc-900'}`}>
+            <a href="https://synapsr.io" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-fg-muted hover:text-fg-body' : 'text-zinc-600 hover:text-zinc-900'}`}>
               Synapsr
             </a>
           </div>
@@ -464,7 +464,7 @@ export function WatchPage() {
                 onChange={(e) => setLocale(e.target.value as typeof locale)}
                 className={`appearance-none h-8 pl-3 pr-7 text-xs font-medium rounded-lg outline-none cursor-pointer transition-colors border ${
                   isDark
-                    ? 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                    ? 'bg-surface border-border text-fg-secondary hover:border-border-strong'
                     : 'bg-zinc-50 border-zinc-200 text-zinc-600 hover:border-zinc-300'
                 }`}
               >
@@ -472,7 +472,7 @@ export function WatchPage() {
                   <option key={l} value={l}>{t.locales[l as keyof typeof t.locales]}</option>
                 ))}
               </select>
-              <svg className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 ${isDark ? 'text-fg-subtle' : 'text-zinc-400'}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="m6 9 6 6 6-6" />
               </svg>
             </div>
@@ -481,7 +481,7 @@ export function WatchPage() {
             <button
               onClick={() => setDark(!isDark)}
               className={`p-2 rounded-lg transition-colors ${
-                isDark ? 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800' : 'text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100'
+                isDark ? 'text-fg-subtle hover:text-fg-secondary hover:bg-surface-raised' : 'text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100'
               }`}
               aria-label={isDark ? t.watch.lightMode : t.watch.darkMode}
             >

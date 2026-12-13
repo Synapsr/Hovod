@@ -11,8 +11,8 @@ import { useSubscription } from '../SubscriptionGate.js';
 import type { PlanId } from '../../lib/types.js';
 
 const PLAN_STYLE: Record<PlanId, string> = {
-  pro: 'text-accent-400 bg-accent-500/10 border-accent-500/20',
-  business: 'text-amber-400 bg-amber-500/10 border-amber-500/20',
+  pro: 'text-accent-text bg-accent-subtle border-accent-emphasis/20',
+  business: 'text-warning bg-warning-subtle border-warning-border',
 };
 
 /**
@@ -148,20 +148,20 @@ export function OrgSwitcher() {
       <button
         onClick={() => { setOpen(!open); setCreating(false); setCreateError(''); }}
         aria-expanded={open}
-        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-zinc-900/50 hover:bg-zinc-800/50 transition-colors"
+        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-surface/50 hover:bg-surface-raised/50 transition-colors"
       >
         {/* Org avatar — logo if available, otherwise first letter */}
         {settings.logoUrl ? (
           <img src={settings.logoUrl} alt={currentOrg.name} className="w-8 h-8 rounded-lg object-contain shrink-0" />
         ) : (
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-accent-600/20 to-accent-600/5 border border-accent-500/20 flex items-center justify-center shrink-0">
-            <span className="text-xs font-bold text-accent-400 uppercase">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-accent/20 to-accent/5 border border-accent-emphasis/20 flex items-center justify-center shrink-0">
+            <span className="text-xs font-bold text-accent-text uppercase">
               {currentOrg.name.charAt(0)}
             </span>
           </div>
         )}
         <div className="min-w-0 flex-1 text-left">
-          <div className="text-sm font-medium text-zinc-200 truncate">{currentOrg.name}</div>
+          <div className="text-sm font-medium text-fg-body truncate">{currentOrg.name}</div>
           {cloud && <PlanChip plan={currentOrg.plan ?? me?.org.plan ?? null} />}
         </div>
         <svg
@@ -172,26 +172,26 @@ export function OrgSwitcher() {
           stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
-          className={`text-zinc-500 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`text-fg-subtle shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
         >
           <polyline points="6 9 12 15 18 9" />
         </svg>
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 mt-1.5 z-50 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl shadow-black/40 overflow-hidden">
+        <div className="absolute left-0 right-0 mt-1.5 z-50 bg-surface border border-border rounded-xl shadow-2xl shadow-overlay/40 overflow-hidden">
           {/* Org list */}
           <div className="py-1.5">
-            <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+            <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
               {t.orgs.organizations}
             </p>
             {isError ? (
               <div className="px-3 py-2" role="alert">
-                <p className="text-[11px] text-zinc-400 mb-2">{t.orgs.failedLoadOrgs}</p>
+                <p className="text-[11px] text-fg-muted mb-2">{t.orgs.failedLoadOrgs}</p>
                 <button
                   onClick={() => refetch()}
                   disabled={isFetching}
-                  className="h-7 px-2.5 text-xs font-medium rounded-lg bg-zinc-800 text-zinc-300 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+                  className="h-7 px-2.5 text-xs font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover transition-colors disabled:opacity-50"
                 >
                   {isFetching ? t.common.loading : t.common.retry}
                 </button>
@@ -204,18 +204,18 @@ export function OrgSwitcher() {
                   onClick={() => { handleSwitch(org.id); setOpen(false); }}
                   disabled={switching}
                   className={`w-full text-left px-3 py-2 flex items-center gap-3 transition-colors ${
-                    isActive ? 'bg-zinc-800/60' : 'hover:bg-zinc-800/40'
+                    isActive ? 'bg-surface-raised/60' : 'hover:bg-surface-raised/40'
                   } ${switching ? 'opacity-50' : ''}`}
                 >
-                  <div className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700/60 flex items-center justify-center shrink-0">
-                    <span className="text-[10px] font-bold text-zinc-400 uppercase">{org.name.charAt(0)}</span>
+                  <div className="w-7 h-7 rounded-lg bg-surface-raised border border-border-strong/60 flex items-center justify-center shrink-0">
+                    <span className="text-[10px] font-bold text-fg-muted uppercase">{org.name.charAt(0)}</span>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-zinc-200 truncate">{org.name}</div>
+                    <div className="text-sm font-medium text-fg-body truncate">{org.name}</div>
                     {cloud && <PlanChip plan={org.plan} />}
                   </div>
                   {isActive && (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="text-accent-400 shrink-0">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="text-accent-text shrink-0">
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   )}
@@ -225,7 +225,7 @@ export function OrgSwitcher() {
           </div>
 
           {/* Separator */}
-          <div className="border-t border-zinc-800" />
+          <div className="border-t border-border" />
 
           {/* Create org */}
           <div className="p-2">
@@ -239,7 +239,7 @@ export function OrgSwitcher() {
                   value={newOrgName}
                   onChange={(e) => setNewOrgName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleCreateOrg(); if (e.key === 'Escape') { setCreating(false); setNewOrgName(''); setCreateError(''); } }}
-                  className="w-full h-8 px-2.5 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors"
+                  className="w-full h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
                   disabled={switching}
                 />
                 {cloud && (
@@ -254,8 +254,8 @@ export function OrgSwitcher() {
                             data-selected={isSelected ? 'true' : 'false'}
                             className={`flex flex-col items-start gap-0.5 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
                               isSelected
-                                ? 'border-accent-500/60 bg-accent-500/[0.08]'
-                                : 'border-zinc-700/60 bg-zinc-800/40 hover:border-zinc-600'
+                                ? 'border-accent-emphasis/60 bg-accent-emphasis/[0.08]'
+                                : 'border-border-strong/60 bg-surface-raised/40 hover:border-border-hover'
                             } ${switching ? 'opacity-50 cursor-not-allowed' : ''}`}
                           >
                             <input
@@ -267,22 +267,22 @@ export function OrgSwitcher() {
                               onChange={() => setNewOrgPlan(plan.id)}
                               className="sr-only"
                             />
-                            <span className={`text-xs font-medium ${isSelected ? 'text-zinc-100' : 'text-zinc-400'}`}>
+                            <span className={`text-xs font-medium ${isSelected ? 'text-fg-soft' : 'text-fg-muted'}`}>
                               {plan.id === 'business' ? t.plans.business : t.plans.pro}
                             </span>
-                            <span className="text-[10px] text-zinc-500 tabular-nums">
+                            <span className="text-[10px] text-fg-subtle tabular-nums">
                               {formatPlanPrice(plan, locale)}{t.plans.perMonth}
                             </span>
                           </label>
                         );
                       })}
                     </div>
-                    <p className="text-[10px] text-zinc-600 mt-1.5 px-1">{t.orgs.ownSubscription}</p>
+                    <p className="text-[10px] text-fg-faint mt-1.5 px-1">{t.orgs.ownSubscription}</p>
                   </div>
                 )}
 
                 {createError && (
-                  <p className="text-[11px] text-red-400 px-1">{createError}</p>
+                  <p className="text-[11px] text-danger px-1">{createError}</p>
                 )}
                 {/* Stacked rather than side by side: "Continue to payment" does not
                     fit half of a sidebar dropdown in French or German. */}
@@ -290,13 +290,13 @@ export function OrgSwitcher() {
                   <button
                     onClick={handleCreateOrg}
                     disabled={!newOrgName.trim() || switching}
-                    className="w-full min-h-8 py-1.5 px-2 text-xs font-medium leading-tight rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="w-full min-h-8 py-1.5 px-2 text-xs font-medium leading-tight rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {switching ? t.common.creating : cloud ? t.orgs.continueToPayment : t.common.create}
                   </button>
                   <button
                     onClick={() => { setCreating(false); setNewOrgName(''); setCreateError(''); }}
-                    className="w-full h-7 text-xs font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 transition-colors"
+                    className="w-full h-7 text-xs font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised/60 transition-colors"
                     disabled={switching}
                   >
                     {t.common.cancel}
@@ -306,7 +306,7 @@ export function OrgSwitcher() {
             ) : (
               <button
                 onClick={() => setCreating(true)}
-                className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-sm text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40 transition-colors"
+                className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-sm text-fg-muted hover:text-fg-body hover:bg-surface-raised/40 transition-colors"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
                   <line x1="12" y1="5" x2="12" y2="19" />

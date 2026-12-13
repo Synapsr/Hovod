@@ -64,12 +64,12 @@ export function VideosPage() {
       {/* Page header */}
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-lg font-semibold text-zinc-50">{t.videos.title}</h1>
-          <p className="text-sm text-zinc-500 mt-1">{t.videos.subtitle}</p>
+          <h1 className="text-lg font-semibold text-fg">{t.videos.title}</h1>
+          <p className="text-sm text-fg-subtle mt-1">{t.videos.subtitle}</p>
         </div>
         <button
           onClick={() => navigate('/videos/new')}
-          className="flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors"
+          className="flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M12 5v14M5 12h14" />
@@ -83,7 +83,7 @@ export function VideosPage() {
         <h2 className="text-base font-semibold flex items-center gap-2">
           {t.videos.assets}
           {!isLoading && !isError && (
-            <span className="text-xs font-medium text-zinc-500 bg-zinc-900 border border-zinc-800 px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-medium text-fg-subtle bg-surface border border-border px-2.5 py-0.5 rounded-full">
               {countLabel}
             </span>
           )}
@@ -95,47 +95,47 @@ export function VideosPage() {
           onChange={(e) => setSearch(e.target.value)}
           aria-label={t.videos.searchAssets}
           disabled={isError}
-          className="h-9 w-56 px-3 text-sm bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors disabled:opacity-50"
+          className="h-9 w-56 px-3 text-sm bg-surface border border-border rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
         />
       </div>
 
       {isLoading ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4" aria-busy="true">
           {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-[188px] rounded-xl bg-zinc-900 border border-zinc-800 animate-pulse" />
+            <div key={i} className="h-[188px] rounded-xl bg-surface border border-border animate-pulse" />
           ))}
         </div>
       ) : isError ? (
         /* A failed request must never look like an empty library. */
         <div className="py-20 text-center" role="alert">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400" aria-hidden="true">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-danger-subtle border border-danger-border flex items-center justify-center text-danger" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
               <circle cx="12" cy="12" r="10" />
               <path d="M12 8v4M12 16h.01" />
             </svg>
           </div>
-          <p className="text-sm text-zinc-300">{t.videos.failedLoadVideos}</p>
-          <p className="text-xs text-zinc-600 mt-1">
+          <p className="text-sm text-fg-secondary">{t.videos.failedLoadVideos}</p>
+          <p className="text-xs text-fg-faint mt-1">
             {error instanceof Error ? error.message : t.common.somethingWentWrong}
           </p>
           <button
             onClick={() => refetch()}
             disabled={isFetching}
-            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
           >
             {isFetching ? t.common.loading : t.common.retry}
           </button>
         </div>
       ) : assets.length === 0 ? (
         <div className="py-20 text-center">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600" aria-hidden="true">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-surface border border-border flex items-center justify-center text-fg-faint" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
               <rect x="4" y="6" width="16" height="12" rx="2" />
               <path d="M9 3v3M15 3v3M10 12l2-2 2 2" />
             </svg>
           </div>
-          <p className="text-sm text-zinc-400">{debouncedSearch ? t.watch.noResults : t.videos.noVideos}</p>
-          {!debouncedSearch && <p className="text-xs text-zinc-600 mt-1">{t.videos.noVideosHint}</p>}
+          <p className="text-sm text-fg-muted">{debouncedSearch ? t.watch.noResults : t.videos.noVideos}</p>
+          {!debouncedSearch && <p className="text-xs text-fg-faint mt-1">{t.videos.noVideosHint}</p>}
         </div>
       ) : (
         <>
@@ -154,7 +154,7 @@ export function VideosPage() {
               <button
                 onClick={() => fetchNextPage()}
                 disabled={isFetchingNextPage}
-                className="h-9 px-4 text-sm font-medium rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-200 hover:bg-zinc-800 transition-colors disabled:opacity-50"
+                className="h-9 px-4 text-sm font-medium rounded-lg bg-surface border border-border text-fg-body hover:bg-surface-raised transition-colors disabled:opacity-50"
               >
                 {isFetchingNextPage ? t.common.loading : 'Load more'}
               </button>

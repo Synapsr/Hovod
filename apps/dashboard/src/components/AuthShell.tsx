@@ -5,12 +5,12 @@ export function AuthLogo() {
   return (
     <div className="flex justify-center mb-8">
       <div className="flex items-center gap-2.5">
-        <div className="w-9 h-9 rounded-lg bg-accent-600 flex items-center justify-center" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="white">
+        <div className="w-9 h-9 rounded-lg bg-accent text-accent-foreground flex items-center justify-center" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
             <path d="M3 1v12l9.5-6z" />
           </svg>
         </div>
-        <span className="text-lg font-semibold tracking-tight text-zinc-50">Hovod</span>
+        <span className="text-lg font-semibold tracking-tight text-fg">Hovod</span>
       </div>
     </div>
   );
@@ -34,15 +34,15 @@ export function AuthShell({
   width?: 'sm' | 'lg';
 }) {
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4 py-10">
+    <div className="min-h-screen bg-background flex items-center justify-center px-4 py-10">
       <div className={width === 'lg' ? 'w-full max-w-3xl' : 'w-full max-w-sm'}>
         <AuthLogo />
-        <div className="bg-zinc-900/60 border border-zinc-800/60 rounded-2xl p-6">
-          <h1 className="text-lg font-semibold text-zinc-50 text-center mb-1">{title}</h1>
-          {subtitle && <p className="text-sm text-zinc-500 text-center mb-6">{subtitle}</p>}
+        <div className="bg-surface/60 border border-border/60 rounded-2xl p-6">
+          <h1 className="text-lg font-semibold text-fg text-center mb-1">{title}</h1>
+          {subtitle && <p className="text-sm text-fg-subtle text-center mb-6">{subtitle}</p>}
           {children}
         </div>
-        {footer && <div className="text-center text-sm text-zinc-500 mt-5">{footer}</div>}
+        {footer && <div className="text-center text-sm text-fg-subtle mt-5">{footer}</div>}
       </div>
     </div>
   );
@@ -56,11 +56,11 @@ export function AuthField({
 }: { id: string; label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div>
-      <label htmlFor={id} className="block text-xs font-medium text-zinc-400 mb-1.5">{label}</label>
+      <label htmlFor={id} className="block text-xs font-medium text-fg-muted mb-1.5">{label}</label>
       <input
         id={id}
         {...input}
-        className="w-full h-10 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors"
+        className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
       />
     </div>
   );
@@ -68,7 +68,7 @@ export function AuthField({
 
 export function AuthError({ message }: { message: string }) {
   return (
-    <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2" role="alert">
+    <p className="text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2" role="alert">
       {message}
     </p>
   );
@@ -79,7 +79,7 @@ export function AuthSubmit({ children, ...props }: React.ButtonHTMLAttributes<HT
     <button
       type="submit"
       {...props}
-      className="w-full h-10 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed mt-1"
+      className="w-full h-10 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed mt-1"
     >
       {children}
     </button>

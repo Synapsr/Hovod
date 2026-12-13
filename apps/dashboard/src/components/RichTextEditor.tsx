@@ -27,7 +27,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
       }),
       Link.configure({
         openOnClick: false,
-        HTMLAttributes: { class: 'text-accent-400 underline underline-offset-2' },
+        HTMLAttributes: { class: 'text-accent-text underline underline-offset-2' },
       }),
       Placeholder.configure({ placeholder: effectivePlaceholder }),
     ],
@@ -40,7 +40,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
     },
     editorProps: {
       attributes: {
-        class: 'outline-none min-h-[80px] max-h-[200px] overflow-y-auto px-3 py-2 text-sm text-zinc-200 prose prose-sm prose-invert prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5',
+        class: 'outline-none min-h-[80px] max-h-[200px] overflow-y-auto px-3 py-2 text-sm text-fg-body prose prose-sm prose-invert prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5',
       },
       handleKeyDown: maxLength ? (_view, event) => {
         // Allow backspace, delete, arrows, etc.
@@ -81,9 +81,9 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
   const charCount = editor.state.doc.textContent.length;
 
   return (
-    <div className="bg-zinc-800/60 border border-zinc-700/60 rounded-lg focus-within:border-zinc-500 transition-colors">
+    <div className="bg-surface-raised/60 border border-border-strong/60 rounded-lg focus-within:border-border-emphasis transition-colors">
       {/* Toolbar */}
-      <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-zinc-700/40">
+      <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-border-strong/40">
         <ToolbarButton
           active={editor.isActive('bold')}
           onClick={() => editor.chain().focus().toggleBold().run()}
@@ -98,7 +98,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
         >
           <span className="italic text-[11px]">I</span>
         </ToolbarButton>
-        <div className="w-px h-4 bg-zinc-700/40 mx-1" />
+        <div className="w-px h-4 bg-surface-hover/40 mx-1" />
         <ToolbarButton
           active={editor.isActive('bulletList')}
           onClick={() => editor.chain().focus().toggleBulletList().run()}
@@ -121,7 +121,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
             <text x="2" y="20" fontSize="8" fill="currentColor" stroke="none" fontFamily="system-ui">3</text>
           </svg>
         </ToolbarButton>
-        <div className="w-px h-4 bg-zinc-700/40 mx-1" />
+        <div className="w-px h-4 bg-surface-hover/40 mx-1" />
         <ToolbarButton
           active={editor.isActive('link')}
           onClick={addLink}
@@ -133,7 +133,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
           </svg>
         </ToolbarButton>
         {maxLength && (
-          <span className={`ml-auto text-[10px] tabular-nums ${charCount > maxLength * 0.9 ? 'text-amber-400' : 'text-zinc-600'}`}>
+          <span className={`ml-auto text-[10px] tabular-nums ${charCount > maxLength * 0.9 ? 'text-warning' : 'text-fg-faint'}`}>
             {maxLength - charCount}
           </span>
         )}
@@ -165,8 +165,8 @@ function ToolbarButton({
       title={title}
       className={`w-7 h-7 flex items-center justify-center rounded transition-colors cursor-pointer ${
         active
-          ? 'bg-zinc-700 text-zinc-100'
-          : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-700/50'
+          ? 'bg-surface-hover text-fg-soft'
+          : 'text-fg-subtle hover:text-fg-body hover:bg-surface-hover/50'
       }`}
     >
       {children}

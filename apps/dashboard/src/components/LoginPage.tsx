@@ -51,7 +51,7 @@ export function LoginPage() {
       footer={
         <>
           {t.auth.noAccount}{' '}
-          <Link to="/signup" className="text-accent-400 hover:text-accent-500 transition-colors font-medium">
+          <Link to="/signup" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
             {t.auth.signUp}
           </Link>
         </>
@@ -81,7 +81,7 @@ export function LoginPage() {
         />
 
         <div className="text-right">
-          <Link to="/forgot-password" className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+          <Link to="/forgot-password" className="text-xs text-fg-subtle hover:text-fg-secondary transition-colors">
             {t.auth.forgotPassword}
           </Link>
         </div>

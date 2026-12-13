@@ -132,7 +132,7 @@ export function SignupPage() {
   const footer = (
     <>
       {t.auth.haveAccount}{' '}
-      <Link to="/login" className="text-accent-400 hover:text-accent-500 transition-colors font-medium">
+      <Link to="/login" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
         {t.auth.signIn}
       </Link>
     </>
@@ -153,7 +153,7 @@ export function SignupPage() {
         <div aria-busy={configLoading}>
           <PlanCards plans={plans} selected={plan} onSelect={setPlan} disabled={busy} />
         </div>
-        <div className="md:border-l md:border-zinc-800/60 md:pl-6">{form}</div>
+        <div className="md:border-l md:border-border/60 md:pl-6">{form}</div>
       </div>
     </AuthShell>
   );

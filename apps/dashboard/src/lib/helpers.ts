@@ -91,11 +91,11 @@ export function estimateRenditionSize(bitrateKbps: number, durationSec: number):
 }
 
 export const STATUS_CFG: Record<string, { dot: string; bg: string; text: string }> = {
-  created:    { dot: 'bg-zinc-500',    bg: 'bg-zinc-500/10',    text: 'text-zinc-400' },
-  uploaded:   { dot: 'bg-blue-500',    bg: 'bg-blue-500/10',    text: 'text-blue-400' },
-  queued:     { dot: 'bg-amber-500',   bg: 'bg-amber-500/10',   text: 'text-amber-400' },
-  processing: { dot: 'bg-blue-500',    bg: 'bg-blue-500/10',    text: 'text-blue-400' },
-  ready:      { dot: 'bg-emerald-500', bg: 'bg-emerald-500/10', text: 'text-emerald-400' },
-  error:      { dot: 'bg-red-500',     bg: 'bg-red-500/10',     text: 'text-red-400' },
-  deleted:    { dot: 'bg-zinc-600',    bg: 'bg-zinc-600/10',    text: 'text-zinc-500' },
+  created:    { dot: 'bg-fg-subtle',    bg: 'bg-fg-subtle/10',    text: 'text-fg-muted' },
+  uploaded:   { dot: 'bg-info-solid',    bg: 'bg-info-subtle',    text: 'text-info' },
+  queued:     { dot: 'bg-warning-solid',   bg: 'bg-warning-subtle',   text: 'text-warning' },
+  processing: { dot: 'bg-info-solid',    bg: 'bg-info-subtle',    text: 'text-info' },
+  ready:      { dot: 'bg-success-solid', bg: 'bg-success-subtle', text: 'text-success' },
+  error:      { dot: 'bg-danger-solid',     bg: 'bg-danger-subtle',     text: 'text-danger' },
+  deleted:    { dot: 'bg-fg-faint',       bg: 'bg-fg-faint/10',    text: 'text-fg-subtle' },
 };

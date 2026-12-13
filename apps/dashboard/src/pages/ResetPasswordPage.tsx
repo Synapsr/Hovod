@@ -39,7 +39,7 @@ export function ResetPasswordPage() {
   };
 
   const footer = (
-    <Link to="/login" className="text-accent-400 hover:text-accent-500 transition-colors font-medium">
+    <Link to="/login" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
       {t.password.backToSignIn}
     </Link>
   );
@@ -47,11 +47,11 @@ export function ResetPasswordPage() {
   if (done) {
     return (
       <AuthShell title={t.password.doneTitle} footer={footer}>
-        <p className="text-sm text-zinc-400 text-center" data-testid="reset-done">{t.password.doneBody}</p>
+        <p className="text-sm text-fg-muted text-center" data-testid="reset-done">{t.password.doneBody}</p>
         <button
           type="button"
           onClick={() => navigate('/login', { replace: true })}
-          className="w-full h-10 mt-5 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors"
+          className="w-full h-10 mt-5 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
         >
           {t.auth.signIn}
         </button>

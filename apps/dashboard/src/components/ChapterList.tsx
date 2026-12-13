@@ -38,7 +38,7 @@ export function ChapterList({ chapters, onSeek, videoRef, dark = false, label = 
   return (
     <div>
       <h3 className={`text-[11px] font-semibold uppercase tracking-widest mb-3 ${
-        dark ? 'text-zinc-500' : 'text-zinc-400'
+        dark ? 'text-fg-subtle' : 'text-zinc-400'
       }`}>
         {label}
       </h3>
@@ -52,18 +52,18 @@ export function ChapterList({ chapters, onSeek, videoRef, dark = false, label = 
               className={`w-full text-left px-3 py-2.5 rounded-lg transition-all duration-200 text-sm group cursor-pointer ${
                 isActive
                   ? dark
-                    ? 'bg-accent-500/10 text-accent-500'
+                    ? 'bg-accent-subtle text-accent-emphasis'
                     : 'bg-accent-50 text-accent-700'
                   : dark
-                    ? 'text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200'
+                    ? 'text-fg-muted hover:bg-surface-raised/50 hover:text-fg-body'
                     : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800'
               }`}
             >
               <div className="flex items-start gap-3">
                 <span className={`text-[11px] tabular-nums shrink-0 pt-px ${
                   isActive
-                    ? dark ? 'text-accent-400' : 'text-accent-500'
-                    : dark ? 'text-zinc-600 group-hover:text-zinc-500' : 'text-zinc-400 group-hover:text-zinc-500'
+                    ? dark ? 'text-accent-text' : 'text-accent-500'
+                    : dark ? 'text-fg-faint group-hover:text-fg-subtle' : 'text-zinc-400 group-hover:text-zinc-500'
                 }`}>
                   {formatTime(ch.startTime)}
                 </span>

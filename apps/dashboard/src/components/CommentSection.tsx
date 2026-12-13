@@ -81,7 +81,7 @@ export function CommentSection({ playbackId, videoRef, dark, accentColor, identi
     <div>
       {/* Header */}
       <div className="flex items-center gap-2.5 mb-5">
-        <h2 className={`text-sm font-semibold tracking-tight ${dark ? 'text-zinc-200' : 'text-zinc-800'}`}>
+        <h2 className={`text-sm font-semibold tracking-tight ${dark ? 'text-fg-body' : 'text-zinc-800'}`}>
           {labels.comments}
         </h2>
         {total > 0 && (
@@ -117,13 +117,13 @@ export function CommentSection({ playbackId, videoRef, dark, accentColor, identi
         </div>
       ) : isError ? (
         /* A failed load is not an empty discussion — say so and offer a retry. */
-        <div className={`text-center py-12 rounded-2xl mt-4 ${dark ? 'bg-zinc-900/30' : 'bg-zinc-50/80'}`} role="alert">
-          <p className={`text-sm ${dark ? 'text-zinc-300' : 'text-zinc-600'}`}>{t.watch.commentsFailed}</p>
+        <div className={`text-center py-12 rounded-2xl mt-4 ${dark ? 'bg-surface/30' : 'bg-zinc-50/80'}`} role="alert">
+          <p className={`text-sm ${dark ? 'text-fg-secondary' : 'text-zinc-600'}`}>{t.watch.commentsFailed}</p>
           <button
             onClick={() => refetch()}
             disabled={isFetching}
             className={`mt-3 h-8 px-3 text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${
-              dark ? 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700' : 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
+              dark ? 'bg-surface-raised text-fg-body hover:bg-surface-hover' : 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
             }`}
           >
             {isFetching ? t.common.loading : t.common.retry}
@@ -140,13 +140,13 @@ export function CommentSection({ playbackId, videoRef, dark, accentColor, identi
           />
         </div>
       ) : (
-        <div className={`text-center py-12 rounded-2xl mt-4 ${dark ? 'bg-zinc-900/30' : 'bg-zinc-50/80'}`}>
-          <div className={`w-10 h-10 rounded-full mx-auto mb-3 flex items-center justify-center ${dark ? 'bg-zinc-800' : 'bg-zinc-100'}`}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={dark ? 'text-zinc-600' : 'text-zinc-400'}>
+        <div className={`text-center py-12 rounded-2xl mt-4 ${dark ? 'bg-surface/30' : 'bg-zinc-50/80'}`}>
+          <div className={`w-10 h-10 rounded-full mx-auto mb-3 flex items-center justify-center ${dark ? 'bg-surface-raised' : 'bg-zinc-100'}`}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={dark ? 'text-fg-faint' : 'text-zinc-400'}>
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
-          <p className={`text-sm ${dark ? 'text-zinc-500' : 'text-zinc-400'}`}>
+          <p className={`text-sm ${dark ? 'text-fg-subtle' : 'text-zinc-400'}`}>
             {labels.noComments}
           </p>
         </div>

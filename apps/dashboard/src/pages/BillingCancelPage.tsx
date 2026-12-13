@@ -26,19 +26,19 @@ export function BillingCancelPage() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4 py-10">
+    <div className="min-h-screen bg-background flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-2xl">
         <AuthLogo />
-        <div className="bg-zinc-900/60 border border-zinc-800/60 rounded-2xl p-6">
+        <div className="bg-surface/60 border border-border/60 rounded-2xl p-6">
           {!cloud && !isLoading ? (
-            <p className="text-sm text-zinc-400 text-center">{t.billing.notAvailable}</p>
+            <p className="text-sm text-fg-muted text-center">{t.billing.notAvailable}</p>
           ) : (
             <>
-              <h1 className="text-lg font-semibold text-zinc-50">{t.billing.cancelTitle}</h1>
-              <p className="text-sm text-zinc-400 mt-1.5">{t.billing.cancelBody}</p>
+              <h1 className="text-lg font-semibold text-fg">{t.billing.cancelTitle}</h1>
+              <p className="text-sm text-fg-muted mt-1.5">{t.billing.cancelBody}</p>
 
               {error && (
-                <p className="mt-4 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2" role="alert">
+                <p className="mt-4 text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2" role="alert">
                   {error}
                 </p>
               )}
@@ -54,13 +54,13 @@ export function BillingCancelPage() {
                 />
               </div>
 
-              <div className="mt-6 rounded-xl border border-zinc-800/60 bg-zinc-900/40 px-4 py-3">
-                <p className="text-xs text-zinc-500">{t.billing.paywallSelfHost}</p>
+              <div className="mt-6 rounded-xl border border-border/60 bg-surface/40 px-4 py-3">
+                <p className="text-xs text-fg-subtle">{t.billing.paywallSelfHost}</p>
                 <a
                   href={SELF_HOST_README_URL}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="text-xs font-medium text-accent-400 hover:text-accent-500 transition-colors"
+                  className="text-xs font-medium text-accent-text hover:text-accent-hover transition-colors"
                 >
                   {t.billing.selfHostDocs} →
                 </a>
@@ -69,7 +69,7 @@ export function BillingCancelPage() {
           )}
 
           <div className="mt-6 text-center">
-            <Link to="/videos" className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+            <Link to="/videos" className="text-xs text-fg-subtle hover:text-fg-secondary transition-colors">
               {t.billing.backToDashboard}
             </Link>
           </div>
