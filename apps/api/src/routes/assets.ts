@@ -8,8 +8,9 @@ import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObject
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, comments, reactions, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, AI_JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, sourceKeyAsset, stagingKeyAsset, type SourceCommit } from '@hovod/db';
-import { db, pool } from '../db.js';
+import { assets, comments, reactions, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, AI_JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, sourceKeyAsset, stagingKeyAsset, type HovodDb, type SourceCommit } from '@hovod/db';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
+import { db } from '../db.js';
 import { env, isCloud } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
@@ -102,8 +103,8 @@ async function discardUploadAttempt(assetId: string, key: string | null): Promis
  * `created` and still records `previous` (compare-and-set: of two attempts
  * started together, one wins and the other knows it lost).
  */
-async function recordUploadAttempt(assetId: string, previous: string | null, next: string): Promise<boolean> {
-  const [updated] = await db.update(assets).set({ sourceKey: next })
+async function recordUploadAttempt(connection: MySql2Database, assetId: string, previous: string | null, next: string): Promise<boolean> {
+  const [updated] = await connection.update(assets).set({ sourceKey: next })
     .where(and(
       eq(assets.id, assetId),
       eq(assets.status, ASSET_STATUS.CREATED),
@@ -121,21 +122,23 @@ const CONCURRENT_UPLOAD = 'Another upload of this asset started at the same time
  * so a replay or a concurrent completion never changes what was recorded.
  * When the commit is refused, `discard` removes this attempt's objects (never
  * the source another attempt committed) and the 409 / 402 is thrown.
+ * `executor` is the pool, or the connection the asset lock already holds.
  */
 async function commitSourceOrDiscard(
+  executor: HovodDb,
   asset: { id: string; orgId: string },
   sourceKey: string,
   bytes: number,
   discard: () => Promise<unknown>,
 ): Promise<void> {
-  const outcome = await commitUploadedSource(db, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes, cloud: isCloud });
+  const outcome = await commitUploadedSource(executor, { orgId: asset.orgId, assetId: asset.id, sourceKey, bytes, cloud: isCloud });
   if (outcome.ok) return;
   if (outcome.reason === 'state') {
     if (outcome.sourceKey !== sourceKey) await discard().catch(() => {});
     throw new AppError(409, 'Asset already has a source');
   }
   await discard().catch(() => {});
-  await db.update(assets)
+  await executor.update(assets)
     .set({ sourceKey: null, errorMessage: outcome.message.slice(0, 1024) })
     .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)))
     .catch(() => {});
@@ -260,20 +263,21 @@ export async function assetRoutes(app: FastifyInstance) {
    * replaced (aborted).
    */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/upload-url', async (request) => {
-    return withAssetWrite(request, async (locked) => {
+    // Every query under the asset lock runs on the connection it holds.
+    return withAssetWrite(request, async (locked, connection) => {
       let asset = locked;
       assertWaitingForSource(asset);
-      await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId));
+      await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId, connection), connection);
 
       let stagingKey = stagingKeyAsset(asset.sourceKey) === asset.id ? asset.sourceKey! : null;
       if (!stagingKey) {
         const fresh = getUploadStagingKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
-        if (await recordUploadAttempt(asset.id, asset.sourceKey, fresh)) {
+        if (await recordUploadAttempt(connection, asset.id, asset.sourceKey, fresh)) {
           await discardUploadAttempt(asset.id, asset.sourceKey);
           stagingKey = fresh;
         } else {
           // Lost to a concurrent attempt: reuse its staging object if it opened one.
-          asset = await findAssetOrFail(request.params.id, request.orgId);
+          asset = await findAssetOrFail(request.params.id, request.orgId, connection);
           assertWaitingForSource(asset);
           if (stagingKeyAsset(asset.sourceKey) !== asset.id) throw new AppError(409, CONCURRENT_UPLOAD);
           stagingKey = asset.sourceKey!;
@@ -329,7 +333,7 @@ export async function assetRoutes(app: FastifyInstance) {
 
     // Refused: this attempt's copy and its staging object go (a concurrent
     // completion that won copied the staging object before committing).
-    await commitSourceOrDiscard(asset, sourceKey, size, () => deleteStoredObjects([sourceKey, stagingKey]));
+    await commitSourceOrDiscard(db, asset, sourceKey, size, () => deleteStoredObjects([sourceKey, stagingKey]));
     // The staging object is no longer needed (a replayed URL writes a new one, swept later).
     await deleteStoredObjects([stagingKey]);
 
@@ -363,9 +367,9 @@ export async function assetRoutes(app: FastifyInstance) {
   // attempt per asset: a new one replaces (aborts) the multipart upload or
   // drops the staging object the asset recorded before.
   app.post<{ Params: { id: string } }>('/v1/assets/:id/multipart/create', async (request) => {
-    return withAssetWrite(request, async (asset) => {
+    return withAssetWrite(request, async (asset, connection) => {
       assertWaitingForSource(asset);
-      await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId));
+      await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId, connection), connection);
       const sourceKey = getSourceKey(asset.id, nanoid(ID_LENGTH.UPLOAD_ATTEMPT));
 
       const created = await s3Client.send(new CreateMultipartUploadCommand({
@@ -375,9 +379,9 @@ export async function assetRoutes(app: FastifyInstance) {
       }));
       if (!created.UploadId) throw new AppError(502, 'Storage did not return an upload id');
 
-      if (!(await recordUploadAttempt(asset.id, asset.sourceKey, sourceKey))) {
+      if (!(await recordUploadAttempt(connection, asset.id, asset.sourceKey, sourceKey))) {
         await s3Client.send(new AbortMultipartUploadCommand({ Bucket: env.S3_BUCKET, Key: sourceKey, UploadId: created.UploadId })).catch(() => {});
-        assertWaitingForSource(await findAssetOrFail(request.params.id, request.orgId));
+        assertWaitingForSource(await findAssetOrFail(request.params.id, request.orgId, connection));
         throw new AppError(409, CONCURRENT_UPLOAD);
       }
       await discardUploadAttempt(asset.id, asset.sourceKey);
@@ -406,7 +410,7 @@ export async function assetRoutes(app: FastifyInstance) {
   /* Finish the upload and mark the asset as uploaded (once, while the asset is `created`) */
   app.post<{ Params: { id: string }; Body: z.infer<typeof completeBody> }>('/v1/assets/:id/multipart/complete', async (request, reply) => {
     const body = completeBody.parse(request.body);
-    return withAssetWrite(request, async (asset) => {
+    return withAssetWrite(request, async (asset, connection) => {
       assertWaitingForSource(asset);
       const sourceKey = asset.sourceKey ?? getSourceKey(asset.id);
 
@@ -430,7 +434,8 @@ export async function assetRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: 'File not found on storage — upload may have failed' });
       }
 
-      await commitSourceOrDiscard(asset, sourceKey, size, () => deleteStoredObjects([sourceKey]));
+      // The held connection (a drizzle session without the relational schema, which the commit does not use).
+      await commitSourceOrDiscard(connection as unknown as HovodDb, asset, sourceKey, size, () => deleteStoredObjects([sourceKey]));
 
       return { data: { id: asset.id, status: ASSET_STATUS.UPLOADED } };
     });
@@ -934,9 +939,16 @@ export async function assetRoutes(app: FastifyInstance) {
   };
 
   /** Version check and write under one per-asset lock. */
-  const guardedWrite = async <T>(assetId: string, key: string, expected: string | null | undefined, write: () => Promise<T>): Promise<T> => {
+  const guardedWrite = async <T>(
+    connection: MySql2Database,
+    assetId: string,
+    key: string,
+    expected: string | null | undefined,
+    write: () => Promise<T>,
+  ): Promise<T> => {
     try {
-      return await withTextTrackLock(pool, assetId, async () => {
+      // On the connection the asset write holds: a second one from the pool may never come.
+      return await withTextTrackLock(connection, assetId, async () => {
         if (!versionMatches(expected, await currentTrackVersion(key))) {
           throw new AppError(409, 'This was changed since you opened it. Load the latest version and save again.', 'version_conflict');
         }
@@ -987,7 +999,7 @@ export async function assetRoutes(app: FastifyInstance) {
       const transcriptKey = trackKey(asset.id, S3_PATHS.AI_TRANSCRIPT);
       const subtitlesKey = trackKey(asset.id, S3_PATHS.AI_SUBTITLES);
 
-      const nextVersion = await guardedWrite(asset.id, transcriptKey, version, async () => {
+      const nextVersion = await guardedWrite(connection, asset.id, transcriptKey, version, async () => {
         const written = await writeTrack(transcriptKey, JSON.stringify(transcript, null, 2), 'application/json');
         // Regenerate the subtitles the player reads (cue text sanitised).
         await writeTrack(subtitlesKey, generateVttFromSegments(transcript.segments), 'text/vtt');
@@ -1032,7 +1044,7 @@ export async function assetRoutes(app: FastifyInstance) {
     return withAssetWrite(request, async (asset, connection) => {
       const chaptersKey = trackKey(asset.id, S3_PATHS.AI_CHAPTERS);
 
-      const nextVersion = await guardedWrite(asset.id, chaptersKey, version, async () => {
+      const nextVersion = await guardedWrite(connection, asset.id, chaptersKey, version, async () => {
         const written = await writeTrack(chaptersKey, JSON.stringify({ chapters }, null, 2), 'application/json');
         // Recorded like an AI run's chapters, so the playback endpoint serves them
         // (also for a video that never went through AI). Under the same lock, so

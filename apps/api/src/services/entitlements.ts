@@ -12,6 +12,7 @@ import {
   type PlanLimits,
 } from '@hovod/db';
 import { API_KEY_SCOPES } from './cloud.js';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { db } from '../db.js';
 import { isCloud } from '../env.js';
 import { memberOrgId, isPublicRoute } from '../middleware/auth.js';
@@ -150,13 +151,14 @@ export function clearEntitlementCache(): void {
 }
 
 /** Entitlement of an org, cached in-process for 30 s. Unknown org → `pending` (cloud) so it can never mutate. */
-export async function getOrgEntitlement(orgId: string): Promise<Entitlement> {
+/** `executor`: the pool, or the connection a caller already holds (never wait for a second one). */
+export async function getOrgEntitlement(orgId: string, executor: Pick<MySql2Database, 'select'> = db): Promise<Entitlement> {
   if (!isCloud) return SELFHOST_ENTITLEMENT;
 
   const cached = cache.get(orgId);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
-  const [org] = await db
+  const [org] = await executor
     .select({
       plan: organizations.plan,
       subscriptionStatus: organizations.subscriptionStatus,

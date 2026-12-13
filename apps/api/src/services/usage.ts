@@ -12,6 +12,7 @@ import {
   TRIAL_LIMIT_HINT,
   type PlanLimits,
 } from '@hovod/db';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { db } from '../db.js';
 import { isCloud } from '../env.js';
 import { LimitError, type Entitlement } from './entitlements.js';
@@ -42,12 +43,18 @@ export interface UsageSummary {
   storageBytes: number;
 }
 
-export async function getOrgUsage(orgId: string, now: Date = new Date(), opts: { trial?: boolean } = {}): Promise<OrgUsage> {
+/** `executor`: the pool, or the connection a caller already holds (never wait for a second one). */
+export async function getOrgUsage(
+  orgId: string,
+  now: Date = new Date(),
+  opts: { trial?: boolean } = {},
+  executor: Pick<MySql2Database, 'select'> = db,
+): Promise<OrgUsage> {
   const month = usageMonthKey(now);
   const trial = opts.trial === true;
 
   const [[monthly], [storage]] = await Promise.all([
-    db
+    executor
       .select({
         encodingSec: sql<string | number | null>`COALESCE(SUM(${usageMonthly.encodingSec}), 0)`,
         aiSec: sql<string | number | null>`COALESCE(SUM(${usageMonthly.aiSec}), 0)`,
@@ -56,7 +63,7 @@ export async function getOrgUsage(orgId: string, now: Date = new Date(), opts: {
       .where(trial
         ? eq(usageMonthly.orgId, orgId)
         : and(eq(usageMonthly.orgId, orgId), eq(usageMonthly.month, month))),
-    db
+    executor
       .select({ total: sql<string | number | null>`COALESCE(SUM(${assets.storageBytes}), 0)` })
       .from(assets)
       .where(and(eq(assets.orgId, orgId), ne(assets.status, ASSET_STATUS.DELETED))),
@@ -134,9 +141,13 @@ export async function assertCanStartEncoding(orgId: string, entitlement: Entitle
 }
 
 /** Refuse to open an upload when the org has no storage left (cloud only). */
-export async function assertStorageHeadroom(orgId: string, entitlement: Entitlement): Promise<void> {
+export async function assertStorageHeadroom(
+  orgId: string,
+  entitlement: Entitlement,
+  executor: Pick<MySql2Database, 'select'> = db,
+): Promise<void> {
   if (!isCloud || !entitlement.limits) return;
-  const usage = await getOrgUsage(orgId, new Date(), { trial: !!entitlement.trial });
+  const usage = await getOrgUsage(orgId, new Date(), { trial: !!entitlement.trial }, executor);
   if (storageLimitReached(usage, entitlement.limits)) {
     throw new LimitError('storage_limit', storageLimitMessage(entitlement.limits.storageGb, !!entitlement.trial));
   }

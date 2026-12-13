@@ -1,6 +1,5 @@
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
-import type { Pool } from 'mysql2/promise';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { aiJobs, AI_JOB_STATUS, AI_STEP_STATUS, ID_LENGTH } from '@hovod/db';
 
@@ -71,19 +70,23 @@ export class TextTrackLockError extends Error {
  * Runs `fn` while holding a per-asset MySQL advisory lock, so the version check
  * and the write of a transcript or chapters file are not interleaved by
  * another save on any replica.
+ *
+ * `connection` must be a single connection, never the pool: the lock belongs to
+ * the session that took it. Pass the one the asset write already holds, so a
+ * save never waits for a second pool connection.
  */
-export async function withTextTrackLock<T>(pool: Pool, assetId: string, fn: () => Promise<T>, timeoutSec = 10): Promise<T> {
+export async function withTextTrackLock<T>(
+  connection: Pick<MySql2Database, 'execute'>,
+  assetId: string,
+  fn: () => Promise<T>,
+  timeoutSec = 10,
+): Promise<T> {
   const name = `hovod_text_track_${assetId}`;
-  const conn = await pool.getConnection();
+  const [rows] = await connection.execute(sql`SELECT GET_LOCK(${name}, ${timeoutSec}) AS locked`);
+  if (Number((rows as unknown as Array<{ locked: number | null }>)[0]?.locked) !== 1) throw new TextTrackLockError();
   try {
-    const [rows] = await conn.query('SELECT GET_LOCK(?, ?) AS locked', [name, timeoutSec]);
-    if (Number((rows as Array<{ locked: number | null }>)[0]?.locked) !== 1) throw new TextTrackLockError();
-    try {
-      return await fn();
-    } finally {
-      await conn.query('SELECT RELEASE_LOCK(?)', [name]).catch(() => {});
-    }
+    return await fn();
   } finally {
-    conn.release();
+    await connection.execute(sql`SELECT RELEASE_LOCK(${name})`).catch(() => {});
   }
 }

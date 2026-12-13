@@ -1265,4 +1265,110 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
   }
 }
 
+/* ═══ 4. Small database pool ═════════════════════════════════ */
+// An asset write holds one pool connection for its lock: every query it makes
+// must run on that connection, or a pool of one connection (or N concurrent
+// writes on a pool of N) waits forever for a second one.
+console.log('\n[4] asset writes with a small database pool (DB_POOL_SIZE=1, then 2 under concurrency)');
+await resetDb('hovod_it_pool');
+{
+  const port = BASE_PORT + 3;
+  const HANG_MS = 15_000;
+  /** Like api(), but a request still unanswered after HANG_MS fails the check instead of hanging the run. */
+  const timedApi = async (method, path, body, token, label = `${method} ${path}`) => {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method,
+        headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(HANG_MS),
+      });
+      let json = null;
+      try { json = await r.json(); } catch {}
+      return { status: r.status, json };
+    } catch (err) {
+      if (err?.name === 'TimeoutError') assert.fail(`${label} got no answer within ${HANG_MS / 1000} s (waiting for a second database connection)`);
+      throw err;
+    }
+  };
+  const transcript = { language: 'en', duration: 2, text: 'Hello there', segments: [{ id: 0, start: 0, end: 2, text: 'Hello there' }] };
+  const chapters = [{ title: 'Intro', startTime: 0, endTime: 2 }];
+  const newAsset = async (token, title) => {
+    const r = await timedApi('POST', '/v1/assets', { title }, token);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    return r.json.data.id;
+  };
+  const multipartUpload = async (token, id) => {
+    let r = await timedApi('POST', `/v1/assets/${id}/multipart/create`, {}, token);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const { uploadId } = r.json.data;
+    r = await timedApi('POST', `/v1/assets/${id}/multipart/part-url`, { uploadId, partNumber: 1 }, token);
+    const part = await fetch(r.json.data.url, { method: 'PUT', body: new Uint8Array(64_000), headers: { 'content-type': 'video/mp4' } });
+    assert.equal(part.status, 200);
+    r = await timedApi('POST', `/v1/assets/${id}/multipart/complete`, { uploadId, parts: [{ PartNumber: 1, ETag: part.headers.get('etag') }] }, token);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+  };
+
+  let token;
+  let orgId;
+  let p = boot({ DB: 'hovod_it_pool', DB_POOL_SIZE: '1' }, port);
+  try {
+    await waitReady(port, p.exited);
+    let r = await timedApi('POST', '/v1/auth/signup', { email: 'pool@example.test', password: 'password123', name: 'Pool' });
+    assert.equal(r.status, 201);
+    token = r.json.data.token;
+    r = await timedApi('GET', '/v1/auth/me', undefined, token);
+    orgId = r.json.data.org.id;
+
+    const id = await newAsset(token, 'tracks');
+    r = await timedApi('PATCH', `/v1/assets/${id}/transcript`, { transcript, version: null }, token, 'transcript save');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    r = await timedApi('PATCH', `/v1/assets/${id}/chapters`, { chapters, version: null }, token, 'chapters save');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    r = await timedApi('GET', `/v1/assets/${id}/chapters`, undefined, token);
+    assert.deepEqual(r.json.data.chapters, chapters);
+    const [run] = await mysqlQuery(dbUrl('hovod_it_pool'), 'SELECT transcript_path, chapters_path FROM ai_jobs WHERE asset_id = ?', [id]);
+    assert.ok(run.transcript_path && run.chapters_path);
+    ok('DB_POOL_SIZE=1: transcript and chapters saves answer 200 and record their tracks');
+
+    r = await timedApi('POST', `/v1/assets/${await newAsset(token, 'presigned')}/upload-url`, {}, token, 'upload-url');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    await multipartUpload(token, await newAsset(token, 'multipart'));
+    ok('DB_POOL_SIZE=1: upload URL, multipart create and multipart complete answer');
+  } finally {
+    p.child.kill('SIGTERM');
+    await p.exited;
+  }
+
+  // Cloud mode (storage headroom read under the lock), two connections, several assets at once.
+  await mysqlExec(dbUrl('hovod_it_pool'),
+    "UPDATE organizations SET plan = 'pro', subscription_status = 'active', stripe_customer_id = 'cus_pool', stripe_subscription_id = 'sub_pool' WHERE id = ?",
+    [orgId]);
+  p = boot({ DB: 'hovod_it_pool', DB_POOL_SIZE: '2', ...CLOUD_ENV }, port);
+  try {
+    await waitReady(port, p.exited);
+    let r = await timedApi('GET', '/v1/auth/me', undefined, token);
+    assert.equal(r.json.data.org.entitlement, 'active');
+    const ids = [];
+    for (let i = 0; i < 6; i++) ids.push(await newAsset(token, `concurrent ${i}`));
+    const results = await Promise.all([
+      ...ids.slice(0, 3).map((id) => timedApi('PATCH', `/v1/assets/${id}/transcript`, { transcript }, token, `transcript save of ${id}`)),
+      ...ids.slice(0, 3).map((id) => timedApi('PATCH', `/v1/assets/${id}/chapters`, { chapters }, token, `chapters save of ${id}`)),
+      timedApi('POST', `/v1/assets/${ids[3]}/upload-url`, {}, token, 'upload-url'),
+      timedApi('POST', `/v1/assets/${ids[4]}/multipart/create`, {}, token, 'multipart create'),
+      timedApi('GET', '/v1/assets', undefined, token, 'asset list'),
+    ]);
+    // Saves of the same asset may meet the asset lock (409 asset_busy); none may hang.
+    for (const res of results) assert.ok(res.status === 200 || res.json?.code === 'asset_busy', JSON.stringify(res));
+    for (let i = 0; i < 3; i++) assert.ok([results[i], results[i + 3]].some((res) => res.status === 200), `a save of ${ids[i]} goes through`);
+    await multipartUpload(token, ids[5]);
+    r = await timedApi('GET', '/v1/assets', undefined, token, 'asset list after the saves');
+    assert.equal(r.status, 200);
+    ok('DB_POOL_SIZE=2, cloud: concurrent saves and uploads on six assets all answer, other requests are served');
+  } finally {
+    p.child.kill('SIGTERM');
+    await p.exited;
+  }
+}
+
 console.log(`\n${passed} checks passed`);

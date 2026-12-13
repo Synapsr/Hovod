@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import mysql from 'mysql2/promise';
+import { drizzle } from 'drizzle-orm/mysql2';
 import { AI_JOB_STATUS, AI_STEP_STATUS, createDb, runMigrations } from '@hovod/db';
 import { generateVttFromSegments, sanitizeCueText } from '../dist/services/vtt.js';
 import {
@@ -149,15 +150,25 @@ test('saved tracks and the save lock against a real database', {
       assert.equal(run.subtitles_path, 'playback/a-ai/ai/subtitles.vtt');
     });
 
+    /** A save as the routes run it: lock, then queries, all on the one connection the asset write holds. */
+    const onOwnConnection = async (fn) => {
+      const conn = await pool.getConnection();
+      try {
+        return await fn(drizzle(conn));
+      } finally {
+        conn.release();
+      }
+    };
+
     await t.test('saves of one asset never interleave', async () => {
       let inside = 0;
       let maxInside = 0;
-      const save = () => withTextTrackLock(pool, 'a-ai', async () => {
+      const save = () => onOwnConnection((connection) => withTextTrackLock(connection, 'a-ai', async () => {
         inside += 1;
         maxInside = Math.max(maxInside, inside);
         await new Promise((r) => setTimeout(r, 50));
         inside -= 1;
-      });
+      }));
       await Promise.all([save(), save(), save()]);
       assert.equal(maxInside, 1);
 
@@ -165,13 +176,38 @@ test('saved tracks and the save lock against a real database', {
       const holder = await pool.getConnection();
       try {
         await holder.query('SELECT GET_LOCK(?, 1)', ['hovod_text_track_a-ai']);
-        await assert.rejects(withTextTrackLock(pool, 'a-ai', async () => 'never', 0), TextTrackLockError);
-        assert.equal(await withTextTrackLock(pool, 'a-none', async () => 'other asset', 0), 'other asset');
+        await onOwnConnection(async (connection) => {
+          await assert.rejects(withTextTrackLock(connection, 'a-ai', async () => 'never', 0), TextTrackLockError);
+          assert.equal(await withTextTrackLock(connection, 'a-none', async () => 'other asset', 0), 'other asset');
+        });
         await holder.query('SELECT RELEASE_LOCK(?)', ['hovod_text_track_a-ai']);
       } finally {
         holder.release();
       }
-      assert.equal(await withTextTrackLock(pool, 'a-ai', async () => 'free again', 0), 'free again');
+      assert.equal(await onOwnConnection((connection) => withTextTrackLock(connection, 'a-ai', async () => 'free again', 0)), 'free again');
+    });
+
+    await t.test('a save needs no second connection from the pool', async () => {
+      // A pool of one connection, already held by the save itself.
+      const single = createDb(url.toString(), { connectionLimit: 1 });
+      try {
+        const conn = await single.pool.getConnection();
+        try {
+          const connection = drizzle(conn);
+          const saved = withTextTrackLock(connection, 'a-skip', async () => {
+            await recordTextTrackPaths(connection, 'a-skip', { transcriptPath: 'playback/a-skip/ai/transcript.json' });
+            return 'saved';
+          });
+          const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('the save waited for a second connection')), 5000).unref());
+          assert.equal(await Promise.race([saved, timeout]), 'saved');
+        } finally {
+          conn.release();
+        }
+        const run = await servedRun('a-skip');
+        assert.equal(run.transcript_path, 'playback/a-skip/ai/transcript.json');
+      } finally {
+        await single.pool.end();
+      }
     });
   } finally {
     await pool.end();
