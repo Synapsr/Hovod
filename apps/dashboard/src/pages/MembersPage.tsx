@@ -3,8 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../lib/api.js';
 import { getUser } from '../lib/auth.js';
 import { timeAgo } from '../lib/helpers.js';
-import { Modal } from '../components/Modal.js';
-import { CopyField } from '../components/CopyField.js';
+import { CopyField, Modal } from '../components/ui/index.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import { useT } from '../lib/i18n/index.js';
 import type { Translations } from '../lib/i18n/index.js';
@@ -62,7 +61,6 @@ export function MembersPage() {
   const [addRole, setAddRole] = useState<'admin' | 'member'>('member');
   /** The invitation that was just created — its link stays on screen to be copied. */
   const [sentInvite, setSentInvite] = useState<InviteResult | null>(null);
-  const [copied, setCopied] = useState(false);
 
   // Invitation revoke confirmation
   const [revokeInvite, setRevokeInvite] = useState<OrgInvitation | null>(null);
@@ -252,18 +250,9 @@ export function MembersPage() {
               ? t.members.inviteNotEmailed
               : t.members.inviteEmailed.replace('{email}', invitedEmail)}
           </p>
-          <CopyField
-            label={t.members.inviteLink}
-            value={sentInvite.inviteUrl}
-            copied={copied}
-            onCopy={() => {
-              navigator.clipboard.writeText(sentInvite.inviteUrl);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 2000);
-            }}
-          />
+          <CopyField label={t.members.inviteLink} value={sentInvite.inviteUrl} />
           <button
-            onClick={() => { setSentInvite(null); setCopied(false); }}
+            onClick={() => setSentInvite(null)}
             className="text-xs text-fg-subtle hover:text-fg-muted mt-3 transition-colors"
           >
             {t.common.dismiss}

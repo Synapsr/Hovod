@@ -6,7 +6,7 @@ import { useBillingPortal, useCheckout, formatDate, limitMessage } from '../lib/
 import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
-import { Modal } from './Modal.js';
+import { Modal } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
 import type { Entitlement, MeData, PlanId } from '../lib/types.js';
 

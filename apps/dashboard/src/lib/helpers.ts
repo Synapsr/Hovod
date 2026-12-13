@@ -89,13 +89,3 @@ export function formatFileSize(bytes: number): string {
 export function estimateRenditionSize(bitrateKbps: number, durationSec: number): number {
   return ((bitrateKbps + 128) * 1000 / 8) * durationSec;
 }
-
-export const STATUS_CFG: Record<string, { dot: string; bg: string; text: string }> = {
-  created:    { dot: 'bg-fg-subtle',    bg: 'bg-fg-subtle/10',    text: 'text-fg-muted' },
-  uploaded:   { dot: 'bg-info-solid',    bg: 'bg-info-subtle',    text: 'text-info' },
-  queued:     { dot: 'bg-warning-solid',   bg: 'bg-warning-subtle',   text: 'text-warning' },
-  processing: { dot: 'bg-info-solid',    bg: 'bg-info-subtle',    text: 'text-info' },
-  ready:      { dot: 'bg-success-solid', bg: 'bg-success-subtle', text: 'text-success' },
-  error:      { dot: 'bg-danger-solid',     bg: 'bg-danger-subtle',     text: 'text-danger' },
-  deleted:    { dot: 'bg-fg-faint',       bg: 'bg-fg-faint/10',    text: 'text-fg-subtle' },
-};

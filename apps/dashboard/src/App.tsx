@@ -19,11 +19,18 @@ import { BillingCancelPage } from './pages/BillingCancelPage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
 import { InvitePage } from './pages/InvitePage.js';
+import { ToastProvider } from './components/ui/index.js';
 
 // Public player pages are code-split so the dashboard bundle does not carry hls.js
 // (the /embed route is normally served by the standalone embed entry, this is the SPA fallback)
 const EmbedPlayer = lazy(() => import('./components/EmbedPlayer.js').then((m) => ({ default: m.EmbedPlayer })));
 const WatchPage = lazy(() => import('./components/WatchPage.js').then((m) => ({ default: m.WatchPage })));
+
+// Component showcase for visual review. `import.meta.env.DEV` is false in builds,
+// so the route and its chunk are dropped from production bundles.
+const UiShowcase = import.meta.env.DEV
+  ? lazy(() => import('./pages/dev/UiShowcasePage.js').then((m) => ({ default: m.UiShowcasePage })))
+  : null;
 
 /** Public pages (/embed, /watch) must not fetch the authenticated org settings — the playback response carries them. */
 /**
@@ -31,7 +38,7 @@ const WatchPage = lazy(() => import('./components/WatchPage.js').then((m) => ({ 
  * these (it needs a token and would answer 401 in the console — including on the
  * signup page, the first page a cloud customer ever sees).
  */
-const PUBLIC_ROUTE_RE = /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing)(\/|$)/;
+const PUBLIC_ROUTE_RE = /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing|dev)(\/|$)/;
 
 function AuthGuard() {
   if (!isLoggedIn()) {
@@ -54,6 +61,7 @@ export function App() {
     <I18nProvider>
     <BrowserRouter>
     <RouteAwareSettings>
+    <ToastProvider>
       <Routes>
         {/* Public routes — no sidebar */}
         <Route path="/embed/:playbackId" element={<Suspense fallback={<PublicFallback />}><EmbedPlayer /></Suspense>} />
@@ -65,6 +73,7 @@ export function App() {
         <Route path="/invite/:token" element={<InvitePage />} />
         {/* Stripe's cancel_url — reachable without a session so a closed tab still lands somewhere sane */}
         <Route path="/billing/cancel" element={<BillingCancelPage />} />
+        {UiShowcase && <Route path="/dev/ui" element={<Suspense fallback={<PublicFallback />}><UiShowcase /></Suspense>} />}
 
         {/* Signed in, but outside the gate: this page is what makes the org active */}
         <Route element={<AuthGuard />}>
@@ -87,6 +96,7 @@ export function App() {
           </Route>
         </Route>
       </Routes>
+    </ToastProvider>
     </RouteAwareSettings>
     </BrowserRouter>
     </I18nProvider>

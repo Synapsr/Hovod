@@ -43,6 +43,14 @@ export interface Translations {
     themeSystem: string;
     themeLight: string;
     themeDark: string;
+    workspace: string;
+    documentation: string;
+    collapseSidebar: string;
+    expandSidebar: string;
+    accountMenu: string;
+    language: string;
+    mainNavigation: string;
+    skipToContent: string;
   };
   auth: {
     signIn: string;
@@ -374,6 +382,16 @@ export interface Translations {
     loop: string;
     captions: string;
     embedParamsHint: string;
+    customColor: string;
+    customTitle: string;
+    colorIndigo: string;
+    colorBlue: string;
+    colorCyan: string;
+    colorEmerald: string;
+    colorAmber: string;
+    colorRose: string;
+    colorPurple: string;
+    colorWhite: string;
   };
   thumbnailModal: {
     title: string;
@@ -521,6 +539,7 @@ export interface Translations {
     failedLoadOrgs: string;
     ownSubscription: string;
     continueToPayment: string;
+    switchOrg: string;
   };
   richText: {
     bold: string;
@@ -548,6 +567,17 @@ export interface Translations {
     mAgo: string;
     hAgo: string;
     dAgo: string;
+  };
+  ui: {
+    clearSearch: string;
+    copyValue: string;
+    copiedToClipboard: string;
+    copyFailed: string;
+    typeToConfirm: string;
+    notifications: string;
+    dismissNotification: string;
+    opensInNewTab: string;
+    moreActions: string;
   };
   locales: {
     en: string;

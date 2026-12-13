@@ -6,7 +6,7 @@ import type { Translations } from '../lib/i18n/types.js';
 import { api } from '../lib/api.js';
 import { formatDuration, formatFileSize, estimateRenditionSize } from '../lib/helpers.js';
 import { normalizeCustomMetadata } from '../lib/metadata.js';
-import { StatusBadge } from '../components/StatusBadge.js';
+import { StatusBadge } from '../components/ui/index.js';
 import { AssetAnalytics } from '../components/AssetAnalytics.js';
 import { ShareModal } from '../components/ShareModal.js';
 import { VideoSettingsModal } from '../components/VideoSettingsModal.js';

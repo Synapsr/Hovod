@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { getUser } from '../lib/auth.js';
 import { timeAgo } from '../lib/helpers.js';
-import { Modal } from '../components/Modal.js';
+import { Modal } from '../components/ui/index.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import { useT } from '../lib/i18n/index.js';
 

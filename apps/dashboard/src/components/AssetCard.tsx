@@ -1,6 +1,6 @@
 import type { Asset } from '../lib/types.js';
 import { timeAgo, formatDuration } from '../lib/helpers.js';
-import { StatusBadge } from './StatusBadge.js';
+import { StatusBadge } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 export function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => void }) {
@@ -61,7 +61,7 @@ export function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => voi
       <div className="px-4 py-3">
         <p className="text-sm font-medium truncate mb-2" title={asset.title}>{asset.title}</p>
         <div className="flex items-center justify-between">
-          <StatusBadge status={asset.status} />
+          <StatusBadge status={asset.status} appearance="inline" />
           <div className="flex items-center gap-2">
             {!asset.thumbnailUrl && asset.durationSec != null && asset.durationSec > 0 && (
               <span className="text-[11px] text-fg-subtle">{formatDuration(asset.durationSec)}</span>
