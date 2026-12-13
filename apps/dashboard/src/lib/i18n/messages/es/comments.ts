@@ -26,6 +26,7 @@ const comments: Messages<'comments'> = {
   invalidEmail: 'Introduce un correo electrónico válido.',
   markers_one: '{count} comentario aquí',
   markers_other: '{count} comentarios aquí',
+  subset: 'Se muestran los {shown} comentarios más recientes de {total}. El orden se aplica a estos.',
 };
 
 export default comments;

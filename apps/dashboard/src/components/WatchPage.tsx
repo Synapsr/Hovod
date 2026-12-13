@@ -86,7 +86,6 @@ export function WatchPage() {
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [themeOverride, setThemeOverride] = useState<Theme | null>(null);
-  const [vttVersion, setVttVersion] = useState(0);
   const [shareAt, setShareAt] = useState<number | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
@@ -174,22 +173,6 @@ export function WatchPage() {
     void queryClient.invalidateQueries({ queryKey: ['playback', playbackId] });
   }, [queryClient, playbackId]);
 
-  const handleChapterRename = useCallback(async (index: number, title: string) => {
-    if (!data) return;
-    const updated = chapters.map((ch, i) => (i === index ? { ...ch, title } : ch));
-    await api(`/v1/assets/${data.assetId}/chapters`, { method: 'PATCH', body: JSON.stringify({ chapters: updated }) });
-    queryClient.setQueryData(['playback-chapters', playbackId, data.ai?.chaptersUrl], updated);
-  }, [data, chapters, queryClient, playbackId]);
-
-  const handleSegmentTextChange = useCallback(async (segId: number, newText: string) => {
-    if (!data || !transcript) return;
-    const segments = transcript.segments.map((s) => (s.id === segId ? { ...s, text: newText } : s));
-    const updated = { ...transcript, segments, text: segments.map((s) => s.text).join(' ') };
-    await api(`/v1/assets/${data.assetId}/transcript`, { method: 'PATCH', body: JSON.stringify({ transcript: updated }) });
-    queryClient.setQueryData(['playback-transcript', playbackId, data.ai?.transcriptUrl], updated);
-    setVttVersion((v) => v + 1);
-  }, [data, transcript, queryClient, playbackId]);
-
   const download = useCallback(async () => {
     setDownloading(true);
     try {
@@ -222,7 +205,7 @@ export function WatchPage() {
 
   if (!data) return <WatchSkeleton label={t.watch.loading} />;
 
-  /* Not in the public payload yet: shown as soon as the API provides them. */
+  /* The publisher's display name and the upload date, from the public payload. */
   const orgName = data.organization?.name?.trim() || null;
   const publishedAt = data.createdAt ? fmt.date(data.createdAt, { year: 'numeric', month: 'short', day: 'numeric' }) : null;
   const logoUrl = data.settings?.logoUrl ?? null;
@@ -290,7 +273,7 @@ export function WatchPage() {
                   playbackId={playbackId}
                   playerType="watch"
                   owner={canEdit}
-                  subtitlesUrl={data.ai?.subtitlesUrl ? `${data.ai.subtitlesUrl}${vttVersion ? `?v=${vttVersion}` : ''}` : undefined}
+                  subtitlesUrl={data.ai?.subtitlesUrl ?? undefined}
                   externalVideoRef={videoRef}
                   commentMarkers={showComments ? commentMarkers : undefined}
                   chapters={hasChapters ? chapters : undefined}
@@ -310,9 +293,12 @@ export function WatchPage() {
                 </p>
               )}
 
-              <div className="mt-5">
-                <ReactionBar playbackId={playbackId} />
-              </div>
+              {/* Reactions follow the comments switch: when it is off, nothing is shown or fetched. */}
+              {showComments && (
+                <div className="mt-5">
+                  <ReactionBar playbackId={playbackId} />
+                </div>
+              )}
 
               {data.description && (
                 <div className="mt-6 rounded-xl border border-border bg-surface p-4">
@@ -345,7 +331,6 @@ export function WatchPage() {
                   chapters={chapters}
                   videoRef={videoRef}
                   onSeek={seekTo}
-                  onRename={canEdit ? handleChapterRename : undefined}
                 />
               )}
 
@@ -368,8 +353,6 @@ export function WatchPage() {
                         videoRef={videoRef}
                         searchPlaceholder={t.watch.search}
                         noResultsLabel={t.watch.noResults}
-                        canEdit={canEdit}
-                        onSegmentTextChange={handleSegmentTextChange}
                         hideHeader
                       />
                     </div>
@@ -387,7 +370,7 @@ export function WatchPage() {
               />
             ) : hasChapters ? (
               <aside className="rounded-xl border border-border bg-surface p-5 lg:sticky lg:top-6 lg:self-start">
-                <WatchChapters chapters={chapters} videoRef={videoRef} onSeek={seekTo} onRename={canEdit ? handleChapterRename : undefined} />
+                <WatchChapters chapters={chapters} videoRef={videoRef} onSeek={seekTo} />
               </aside>
             ) : null}
           </main>
@@ -484,4 +467,3 @@ function WatchSkeleton({ label }: { label: string }) {
     </div>
   );
 }
-

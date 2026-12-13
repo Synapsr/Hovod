@@ -5,6 +5,7 @@ import Hls from 'hls.js/light';
 import type { ThumbnailCue } from '../lib/types.js';
 import { formatTime, parseThumbnailVtt } from '../lib/helpers.js';
 import { PlayerAnalytics } from '../lib/analytics.js';
+import { rememberBandwidth, startLevelConfig } from './watch/player/start-level.js';
 import { playerAccent } from '../lib/accent.js';
 import { usePlayerStrings } from './watch/player-strings.js';
 import { Scrubber, type ScrubberChapter, type ScrubberMarker } from './watch/player/Scrubber.js';
@@ -192,6 +193,8 @@ export function Player({
   const [pip, setPip] = useState(false);
   const [canPip] = useState(pipSupported);
   const [showControls, setShowControls] = useState(true);
+  /** A control inside the player has keyboard focus: the bar stays visible. */
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [menu, setMenu] = useState<MenuName | null>(null);
   const [levels, setLevels] = useState<{ height: number; bitrate: number; index: number }[]>([]);
   const [currentLevel, setCurrentLevel] = useState(-1);
@@ -278,11 +281,13 @@ export function Player({
 
     const hls = new Hls({
       ...HLS_CONFIG,
+      ...startLevelConfig(),
       ...(startTime && startTime > 0 ? { startPosition: startTime } : {}),
     });
     hlsRef.current = hls;
     let networkRetries = 0;
     let mediaRetries = 0;
+    let fragmentsLoaded = 0;
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       const lvls = hls.levels.map((l, i) => ({ height: l.height, bitrate: l.bitrate, index: i }));
@@ -304,6 +309,8 @@ export function Player({
 
     // A successfully loaded fragment means we are past any transient network trouble
     hls.on(Hls.Events.FRAG_LOADED, () => {
+      // From the second fragment on, the estimate is a real measurement: keep it for the next video.
+      if (++fragmentsLoaded >= 2) rememberBandwidth(hls.bandwidthEstimate);
       networkRetries = 0;
       setRecovering(false);
       setError(null);
@@ -787,7 +794,7 @@ export function Player({
 
   /* ─── Derived state ────────────────────────────────────── */
 
-  const controlsVisible = showControls || !playing || menu !== null || scrubbing;
+  const controlsVisible = showControls || !playing || menu !== null || scrubbing || keyboardFocus;
   const ratio = mediaRatio ?? aspectRatio ?? DEFAULT_RATIO;
   const bg = backgroundColor || '#000';
 
@@ -845,7 +852,13 @@ export function Player({
       data-controls={controlsVisible ? 'visible' : 'hidden'}
       onKeyDown={onKeyDown}
       onMouseMove={resetHideTimer}
-      onFocusCapture={resetHideTimer}
+      onFocusCapture={(e) => {
+        resetHideTimer();
+        setKeyboardFocus(e.target !== e.currentTarget && matchesFocusVisible(e.target));
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeyboardFocus(false);
+      }}
     >
       <video
         ref={setVideoRef}
@@ -1066,4 +1079,13 @@ export function Player({
       </div>
     </div>
   );
+}
+
+/** `:focus-visible` (keyboard focus), false where the selector is unsupported. */
+function matchesFocusVisible(target: EventTarget): boolean {
+  try {
+    return target instanceof Element && target.matches(':focus-visible');
+  } catch {
+    return false;
+  }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { API_BASE } from '../lib/api.js';
+import { API_BASE } from '../lib/api-base.js';
 import type { Chapter, PlaybackData } from '../lib/types.js';
 import { Player } from './Player.js';
 import { englishEmbedMessages, type EmbedStrings } from './watch/embed-i18n.js';

@@ -1,6 +1,7 @@
 import { getToken, handleUnauthorized } from './auth.js';
+import { API_BASE } from './api-base.js';
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL as string) || '';
+export { API_BASE };
 const API = API_BASE;
 
 const DEFAULT_TIMEOUT_MS = 30_000;

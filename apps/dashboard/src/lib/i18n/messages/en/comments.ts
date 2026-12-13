@@ -24,4 +24,5 @@ export default {
   invalidEmail: 'Enter a valid email address.',
   markers_one: '{count} comment here',
   markers_other: '{count} comments here',
+  subset: 'Showing the latest {shown} of {total} comments. Sorting applies to these.',
 };

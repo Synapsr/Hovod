@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chapterSegments } from '../src/components/watch/player/segments.ts';
+import { DEFAULT_ESTIMATE_BPS, initialEstimate } from '../src/components/watch/player/start-level.ts';
 import { plural } from '../src/components/watch/plural.ts';
 import { fill } from '../src/components/watch/player-strings.ts';
 import enComments from '../src/lib/i18n/messages/en/comments.ts';
@@ -70,4 +71,35 @@ test('plural forms follow each language’s rules and format the count', () => {
 test('placeholders are filled, unknown ones are left as they are', () => {
   assert.equal(fill('{time} of {duration}', { time: '0:08', duration: '0:24' }), '0:08 of 0:24');
   assert.equal(fill('Start at {time} {other}', { time: '1:30' }), 'Start at 1:30 {other}');
+});
+
+/* ─── First quality level ─────────────────────────────────── */
+
+test('without any measurement the first level comes from a broadband guess', () => {
+  assert.equal(initialEstimate({}), DEFAULT_ESTIMATE_BPS);
+});
+
+test('a recent measurement from this browser is reused', () => {
+  const now = Date.UTC(2026, 11, 1);
+  assert.equal(initialEstimate({ saved: JSON.stringify({ bps: 12_345_678, at: now - 60_000 }), now }), 12_345_678);
+});
+
+test('an old or corrupt measurement falls back to the guess and the network hint', () => {
+  const now = Date.UTC(2026, 11, 1);
+  const old = JSON.stringify({ bps: 30_000_000, at: now - 30 * 24 * 3600 * 1000 });
+  assert.equal(initialEstimate({ saved: old, downlinkMbps: 2.5, effectiveType: '3g', now }), 2_000_000);
+  assert.equal(initialEstimate({ saved: '{not json', downlinkMbps: 10, effectiveType: '4g', now }), 8_000_000);
+});
+
+test('a low hint on a fast connection type does not drag the first level down', () => {
+  // A fresh Chrome reports about 1.5 Mbit/s with effectiveType 4g on a fast line.
+  assert.equal(initialEstimate({ downlinkMbps: 1.45, effectiveType: '4g' }), DEFAULT_ESTIMATE_BPS);
+  assert.equal(initialEstimate({ downlinkMbps: 1.45, effectiveType: '3g' }), 1_160_000);
+});
+
+test('data saver starts at the lowest estimate; extreme values are clamped', () => {
+  assert.equal(initialEstimate({ saveData: true, downlinkMbps: 10 }), 500_000);
+  assert.equal(initialEstimate({ downlinkMbps: 0.05, effectiveType: 'slow-2g' }), 500_000);
+  const now = Date.UTC(2026, 11, 1);
+  assert.equal(initialEstimate({ saved: JSON.stringify({ bps: 9e9, at: now }), now }), 50_000_000);
 });

@@ -451,7 +451,8 @@
 }
 
 /* Narrow players: speed, quality and picture-in-picture move into Settings,
-   the total duration and the volume slider go. */
+   the volume slider goes (the mute button and the arrow keys remain), and
+   the total duration goes on the narrowest. */
 .hp-narrow {
   display: none;
 }
@@ -466,11 +467,13 @@
   .hp-controls {
     padding-inline: 4px;
   }
+  .hp-volume-slider {
+    display: none;
+  }
 }
 
 @container hovod-player (max-width: 359px) {
-  .hp-time-total,
-  .hp-volume-slider {
+  .hp-time-total {
     display: none;
   }
   .hp-time {
@@ -508,6 +511,12 @@
 @media (pointer: coarse) {
   .hp-scrubber {
     height: 28px;
+  }
+  /* A 44 px touch target without making the bar itself taller. */
+  .hp-scrubber::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
   }
 }
 

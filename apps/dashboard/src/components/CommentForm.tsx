@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { formatTime } from '../lib/helpers.js';
 import { useT } from '../lib/i18n/index.js';
 import { Spinner, cn } from './ui/index.js';
 import type { UserIdentity } from './IdentityModal.js';
 import { fill } from './watch/player-strings.js';
 import { useVideoTime } from './watch/useVideoTime.js';
+import { composerReducer, initialComposer } from './watch/composer-state.js';
 import { IconArrowUp, IconClock3 } from './watch/icons.js';
 
 interface CommentFormProps {
@@ -29,9 +30,8 @@ export function CommentForm({ onSubmit, videoRef, isSubmitting, identity, onRequ
   const hintId = useId();
   const errorId = useId();
   const now = useVideoTime(videoRef);
-  const [body, setBody] = useState('');
-  const [attachTime, setAttachTime] = useState(true);
-  const [frozenAt, setFrozenAt] = useState<number | null>(null);
+  const [draft, dispatch] = useReducer(composerReducer, initialComposer);
+  const { body, attachTime, frozenAt } = draft;
   const [error, setError] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -45,31 +45,24 @@ export function CommentForm({ onSubmit, videoRef, isSubmitting, identity, onRequ
     el.style.height = `${Math.min(el.scrollHeight, 6 * 21 + 12)}px`;
   }, [body]);
 
-  const onChange = (value: string) => {
-    setBody(value);
-    if (value.trim() && frozenAt === null) setFrozenAt(now);
-    if (!value.trim()) setFrozenAt(null);
-  };
+  const onChange = (value: string) => dispatch({ type: 'edit', value, now });
+  const toggleTime = () => dispatch({ type: 'toggleTime', now });
 
-  const toggleTime = () => {
-    if (attachTime) {
-      setAttachTime(false);
-    } else {
-      setAttachTime(true);
-      setFrozenAt(body.trim() ? now : null);
-    }
-  };
+  /* The draft as it is when sending: the identity dialog may come first. */
+  const latest = useRef(draft);
+  latest.current = draft;
+  const chipTimeRef = useRef(chipTime);
+  chipTimeRef.current = chipTime;
 
   const send = async (who: UserIdentity) => {
-    const text = body.trim();
+    const sent = latest.current;
+    const text = sent.body.trim();
     if (!text) return;
     setError('');
     try {
-      await onSubmit(text, attachTime ? chipTime : undefined, who);
-      // Only clear once the comment is actually stored.
-      setBody('');
-      setFrozenAt(null);
-      setAttachTime(true);
+      await onSubmit(text, sent.attachTime ? chipTimeRef.current : undefined, who);
+      // Clear only once stored, and only if the viewer has not started another draft meanwhile.
+      dispatch({ type: 'sent', revision: sent.revision });
     } catch {
       setError(t.comments.sendFailed);
     }

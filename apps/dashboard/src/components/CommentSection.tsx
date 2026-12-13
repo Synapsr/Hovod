@@ -8,6 +8,7 @@ import { IdentityModal, getSavedIdentity, type UserIdentity } from './IdentityMo
 import { CommentForm } from './CommentForm.js';
 import { CommentList } from './CommentList.js';
 import { plural } from './watch/plural.js';
+import { fill } from './watch/player-strings.js';
 import { commentsQueryKey, useComments } from './watch/useComments.js';
 import { IconMessage, IconSortDesc } from './watch/icons.js';
 
@@ -38,7 +39,7 @@ function sortComments(comments: Comment[], order: SortOrder): Comment[] {
  * when a first comment is sent.
  */
 export function CommentSection({ playbackId, videoRef, onSeek, className }: CommentSectionProps) {
-  const { t, locale } = useT();
+  const { t, fmt, locale } = useT();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const titleId = useId();
@@ -165,7 +166,14 @@ export function CommentSection({ playbackId, videoRef, onSeek, className }: Comm
             </Button>
           </div>
         ) : comments.length > 0 ? (
-          <CommentList comments={comments} onSeek={onSeek} newCommentId={newCommentId} />
+          <>
+            <CommentList comments={comments} onSeek={onSeek} newCommentId={newCommentId} />
+            {total > comments.length && (
+              <p className="border-t border-border py-3 text-center text-xs text-fg-subtle">
+                {fill(t.comments.subset, { shown: fmt.integer(comments.length), total: fmt.integer(total) })}
+              </p>
+            )}
+          </>
         ) : (
           <div className="flex flex-col items-center gap-1 px-2 py-10 text-center">
             <span className="mb-2 grid h-10 w-10 place-items-center rounded-full bg-surface-raised text-fg-subtle">

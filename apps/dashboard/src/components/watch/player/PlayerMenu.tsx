@@ -49,7 +49,10 @@ export function PlayerMenu({ id, label, items, onBack, backLabel, onClose }: Pla
       case 'Home': next = 0; break;
       case 'End': next = buttons.length - 1; break;
       case 'ArrowLeft':
-        if (onBack) { e.preventDefault(); e.stopPropagation(); onBack(); }
+        // Consumed even at the top level, so it never seeks the video behind the menu.
+        e.preventDefault();
+        e.stopPropagation();
+        if (onBack) onBack();
         return;
       case 'Escape':
         e.preventDefault();
