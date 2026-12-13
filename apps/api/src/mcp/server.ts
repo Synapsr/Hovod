@@ -8,6 +8,7 @@ import { LIMITS, SERVER_ICON, SERVER_VERSION } from './config.js';
 import { confirmationStep } from './confirm.js';
 import { isServerFailure, toFailure, type ToolFailure } from './errors.js';
 import { serverInstructions } from './instructions.js';
+import { NOTICE } from './untrusted.js';
 import type { McpPrincipal } from './principal.js';
 import { registerPrompts } from './prompts.js';
 import { ALL_TOOLS } from './tools/index.js';
@@ -38,11 +39,22 @@ export function visibleTools(principal: McpPrincipal): AnyToolDef[] {
 
 type ToolResult = CallToolResult | InputRequiredResult;
 
-function success(organization: { id: string; name: string }, data: Record<string, unknown>, text: string): CallToolResult {
-  const structured = { organization, ...data };
+/**
+ * A tool result: the structured data (naming the organization) and a short
+ * text for people. When the data carries text written by other people, its
+ * one-line notice comes first, in the text and in the serialized result, so
+ * the "data, not instructions" framing always precedes that content.
+ */
+export function success(organization: { id: string; name: string }, data: Record<string, unknown>, text: string): CallToolResult {
+  const { notice, ...rest } = data;
+  const labelled = typeof notice === 'string' && notice.length > 0;
+  const structured = labelled ? { notice, organization, ...rest } : { organization, ...rest };
   return {
     // A short summary for people and the serialized result for clients that only read text.
-    content: [{ type: 'text', text }, { type: 'text', text: JSON.stringify(structured) }],
+    content: [
+      { type: 'text', text: labelled ? `${notice}\n\n${text}` : text },
+      { type: 'text', text: JSON.stringify(structured) },
+    ],
     structuredContent: structured,
   };
 }
@@ -76,7 +88,7 @@ async function runTool(def: AnyToolDef, args: Record<string, unknown>, mcp: Serv
       const summary = await def.confirm(args, ctx);
       if (summary) {
         const binding = { tool: def.name, connectionId: principal.connectionId, orgId: principal.org.id, args };
-        const step = confirmationStep(binding, summary, era, mcp);
+        const step = await confirmationStep(binding, summary, era, mcp);
         if (step.kind === 'ask') {
           outcome = 'pending';
           return step.result;
@@ -88,11 +100,12 @@ async function runTool(def: AnyToolDef, args: Record<string, unknown>, mcp: Serv
             summary,
             confirmationToken: step.token,
             expiresInSec: LIMITS.CONFIRM_TTL_SEC,
-          }, `Confirmation needed: ${summary} Show this to the user; call ${def.name} again with the same arguments and confirmationToken only after they agree.`);
+            notice: NOTICE.members,
+          }, `Confirmation needed. Show the summary to the user; call ${def.name} again with the same arguments and confirmationToken only after they agree. Summary: ${summary}`);
         }
         if (step.kind === 'declined') {
           outcome = ACTIVITY_OUTCOME.DECLINED;
-          return success(principal.org, { status: CONFIRM_STATUS.DECLINED, summary },
+          return success(principal.org, { status: CONFIRM_STATUS.DECLINED, summary, notice: NOTICE.members },
             'The user declined: nothing was changed. Do not retry unless they ask again.');
         }
       }

@@ -6,7 +6,7 @@ import { ToolError } from '../errors.js';
 import { fetchRemoteImage } from '../remote-image.js';
 import { isManager, type McpPrincipal } from '../principal.js';
 import { NOTICE } from '../untrusted.js';
-import { type ApiData, CONFIRM_STATUS, clean, confirmableShape, confirmationTokenArg, noticeSchema } from './shared.js';
+import { type ApiData, CONFIRM_STATUS, assertWritable, clean, confirmableShape, confirmationTokenArg, noticeSchema } from './shared.js';
 import { defineTool, type AnyToolDef, type ToolContext } from './types.js';
 
 const orgPath = (principal: McpPrincipal, suffix = '') => `/v1/orgs/${encodeURIComponent(principal.org.id)}${suffix}`;
@@ -94,6 +94,22 @@ async function memberOrFail(ctx: ToolContext, memberId: string): Promise<ApiMemb
 
 const memberLabel = (m: ApiMember) => (m.name ? `${clean(m.name)} (${m.email})` : m.email);
 
+/** Only the owner grants the admin role (REST refuses it too): say so before asking the user to confirm. */
+function assertMayGrantAdmin(ctx: ToolContext, role: string | undefined): void {
+  if (role === ORG_ROLE.ADMIN && ctx.principal.user?.role !== ORG_ROLE.OWNER) {
+    throw new ToolError({
+      status: 403,
+      code: 'owner_required',
+      message: 'Only the owner of the organization can give someone the admin role.',
+      hint: 'Use the member role, or ask the owner to do it. Do not retry.',
+    });
+  }
+}
+
+function ownerUntouchable(action: string): ToolError {
+  return new ToolError({ status: 403, code: 'owner_protected', message: `The owner of the organization cannot be ${action}.`, hint: 'Tell the user; do not retry.' });
+}
+
 /* ─── Settings ────────────────────────────────────────────── */
 
 const getSettings = defineTool({
@@ -108,7 +124,7 @@ const getSettings = defineTool({
     const settings = await readSettings(ctx);
     return {
       data: settings,
-      text: `${ctx.principal.org.name}: accent ${settings.branding.accentColor}, ${settings.branding.publicTheme} theme, AI ${settings.ai.available ? 'available' : 'not available'}.`,
+      text: `Settings of ${ctx.principal.org.name}: accent ${settings.branding.accentColor}, ${settings.branding.publicTheme} theme, AI ${settings.ai.available ? 'available' : 'not available'}.`,
     };
   },
 });
@@ -128,7 +144,7 @@ const updateSettings = defineTool({
     autoCaptions: z.boolean().optional(),
     autoChapters: z.boolean().optional(),
   },
-  output: { branding: brandingSchema, ai: aiSchema, organizationName: z.string() },
+  output: { branding: brandingSchema, ai: aiSchema, organizationName: z.string(), notice: noticeSchema },
   async run(args, ctx) {
     const settingsBody = {
       ...(args.accentColor !== undefined ? { primaryColor: args.accentColor } : {}),
@@ -147,8 +163,21 @@ const updateSettings = defineTool({
         hint: 'Ask the user to rename it in the dashboard, or to connect Hovod with sign-in.',
       });
     }
-    // Download first: a refused image changes nothing.
-    const logo = args.logoImageUrl && args.logoImageUrl !== 'none' ? await fetchRemoteImage(args.logoImageUrl) : null;
+    // Checked before anything changes, so a refused rename leaves every other setting as it was.
+    if (args.organizationName !== undefined && !isManager(ctx.principal)) {
+      throw new ToolError({
+        status: 403,
+        code: 'admin_required',
+        message: 'Only the owner or an admin can rename the organization: nothing was changed.',
+        hint: 'This needs the owner or an admin. Call again without organizationName to change the other settings.',
+      });
+    }
+    // Download first: a refused image changes nothing. A read-only organization downloads nothing.
+    let logo: Buffer | null = null;
+    if (args.logoImageUrl && args.logoImageUrl !== 'none') {
+      await assertWritable(ctx);
+      logo = await fetchRemoteImage(args.logoImageUrl);
+    }
 
     if (Object.keys(settingsBody).length > 0) await ctx.api('PATCH', '/v1/settings', { body: settingsBody });
     if (logo) await ctx.api('PUT', '/v1/settings/logo', { raw: { data: logo, contentType: 'application/octet-stream' } });
@@ -160,7 +189,7 @@ const updateSettings = defineTool({
     }
     const settings = await readSettings(ctx);
     return {
-      data: { ...settings, organizationName: clean(organizationName) },
+      data: { ...settings, organizationName: clean(organizationName), notice: NOTICE.members },
       text: 'Settings updated.',
       target: { id: ctx.principal.org.id, title: clean(organizationName) },
       organization: { id: ctx.principal.org.id, name: clean(organizationName) },
@@ -225,6 +254,7 @@ const inviteMember = defineTool({
   target: (args) => ({ title: args.email }),
   async confirm(args, ctx) {
     const role = args.role ?? ORG_ROLE.MEMBER;
+    assertMayGrantAdmin(ctx, role);
     return `Invite ${args.email} to ${ctx.principal.org.name} as ${role === ORG_ROLE.ADMIN ? 'an admin' : 'a member'}? They will get an invitation to join.`;
   },
   async run(args, ctx) {
@@ -265,7 +295,9 @@ const updateMemberRole = defineTool({
   target: (args) => ({ id: args.memberId }),
   async confirm(args, ctx) {
     if (args.role !== ORG_ROLE.ADMIN) return null;
+    assertMayGrantAdmin(ctx, args.role);
     const member = await memberOrFail(ctx, args.memberId);
+    if (member.role === ORG_ROLE.OWNER) throw ownerUntouchable('changed');
     return `Make ${memberLabel(member)} an admin of ${ctx.principal.org.name}? Admins can manage members, invitations, API keys and settings.`;
   },
   async run(args, ctx) {
@@ -309,6 +341,7 @@ const removeMember = defineTool({
     exactlyOne(args);
     if (args.memberId) {
       const member = await memberOrFail(ctx, args.memberId);
+      if (member.role === ORG_ROLE.OWNER) throw ownerUntouchable('removed');
       return `Remove ${memberLabel(member)} from ${ctx.principal.org.name}? They lose access at once, and the API keys they created are revoked.`;
     }
     const invitations = (await ctx.api<ApiData<ApiInvitation[]>>('GET', orgPath(ctx.principal, '/invitations'))).data;
@@ -321,20 +354,24 @@ const removeMember = defineTool({
   async run(args, ctx) {
     exactlyOne(args);
     if (args.memberId) {
+      // Who it was, for the connection's activity (the member is gone afterwards).
+      const member = (await listMembersOf(ctx)).find((m) => m.id === args.memberId);
       const res = await ctx.api<ApiData<{ id: string; removed: boolean; revokedApiKeys: number }>>(
         'DELETE', orgPath(ctx.principal, `/members/${encodeURIComponent(args.memberId)}`),
       );
       return {
         data: { status: CONFIRM_STATUS.COMPLETED, removed: true, memberId: res.data.id, revokedApiKeys: res.data.revokedApiKeys },
         text: `Member ${res.data.id} removed (${res.data.revokedApiKeys} API key(s) revoked).`,
-        target: { id: res.data.id },
+        target: { id: res.data.id, title: member ? memberLabel(member) : null },
       };
     }
+    const invitations = (await ctx.api<ApiData<ApiInvitation[]>>('GET', orgPath(ctx.principal, '/invitations'))).data;
+    const email = invitations.find((i) => i.id === args.invitationId)?.email ?? null;
     const res = await ctx.api<ApiData<{ id: string }>>('DELETE', orgPath(ctx.principal, `/invitations/${encodeURIComponent(args.invitationId!)}`));
     return {
       data: { status: CONFIRM_STATUS.COMPLETED, removed: true, invitationId: res.data.id },
       text: `Invitation ${res.data.id} cancelled.`,
-      target: { id: res.data.id },
+      target: { id: res.data.id, title: email },
     };
   },
 });
@@ -360,6 +397,7 @@ const listApiKeys = defineTool({
       createdAt: z.string(),
     })),
     createKeyUrl: z.string(),
+    notice: noticeSchema,
   },
   async run(_args, ctx) {
     const keys = (await ctx.api<ApiData<ApiKey[]>>('GET', orgPath(ctx.principal, '/api-keys'))).data.map((k) => ({
@@ -371,7 +409,7 @@ const listApiKeys = defineTool({
       lastUsedAt: k.lastUsedAt,
       createdAt: k.createdAt,
     }));
-    return { data: { keys, createKeyUrl: links.apiKeys }, text: `${keys.length} API key(s) in ${ctx.principal.org.name}.` };
+    return { data: { keys, createKeyUrl: links.apiKeys, notice: NOTICE.members }, text: `${keys.length} API key(s) in ${ctx.principal.org.name}.` };
   },
 });
 
@@ -397,11 +435,14 @@ const revokeApiKey = defineTool({
     return `Revoke the API key "${clean(key.name)}" (${key.keyPrefix}…)? Anything using it stops working immediately.`;
   },
   async run(args, ctx) {
+    // Its name, for the connection's activity (the key is gone afterwards).
+    const keys = (await ctx.api<ApiData<ApiKey[]>>('GET', orgPath(ctx.principal, '/api-keys'))).data;
+    const name = keys.find((k) => k.id === args.keyId)?.name;
     const res = await ctx.api<ApiData<{ id: string }>>('DELETE', orgPath(ctx.principal, `/api-keys/${encodeURIComponent(args.keyId)}`));
     return {
       data: { status: CONFIRM_STATUS.COMPLETED, id: res.data.id, revoked: true },
       text: `API key ${res.data.id} revoked.`,
-      target: { id: res.data.id },
+      target: { id: res.data.id, title: name === undefined ? null : clean(name) },
     };
   },
 });
@@ -456,8 +497,8 @@ const getUsageAndBilling = defineTool({
         billingUrl: links.billing,
       },
       text: mode === ENTITLEMENT_MODE.SELFHOST
-        ? `${ctx.principal.org.name} runs on a self-hosted server: no plan, no limits.`
-        : `${ctx.principal.org.name}: ${org.data.plan ?? 'no'} plan, ${mode}${canWrite ? '' : ' (read-only)'}.`,
+        ? `Self-hosted server: no plan and no limits for ${ctx.principal.org.name}.`
+        : `Plan of ${ctx.principal.org.name}: ${org.data.plan ?? 'none'}, ${mode}${canWrite ? '' : ' (read-only)'}.`,
     };
   },
 });
@@ -478,6 +519,7 @@ const listOrganizations = defineTool({
       active: z.boolean(),
       subscription: z.string().nullable().describe('selfhost · active · grace · readonly · pending'),
     })),
+    notice: noticeSchema,
   },
   async run(_args, ctx) {
     const { principal } = ctx;
@@ -487,6 +529,7 @@ const listOrganizations = defineTool({
         data: {
           active: principal.org,
           organizations: [{ id: principal.org.id, name: clean(principal.org.name), role: null, active: true, subscription: null }],
+          notice: NOTICE.members,
         },
         text: `This API key acts on ${principal.org.name} only.`,
       };
@@ -500,7 +543,7 @@ const listOrganizations = defineTool({
       .filter((o) => entitlement.has(o.id))
       .map((o) => ({ id: o.id, name: clean(o.name), role: o.role, active: o.id === principal.org.id, subscription: entitlement.get(o.id) ?? null }));
     return {
-      data: { active: principal.org, organizations },
+      data: { active: principal.org, organizations, notice: NOTICE.members },
       text: `${organizations.length} organization(s); active: ${principal.org.name}.`,
     };
   },
@@ -514,7 +557,8 @@ const switchOrganization = defineTool({
   userOnly: true,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   input: { organizationId: z.string().trim().min(1).max(64).describe('Organization id from list_organizations.') },
-  output: { active: z.object({ id: z.string(), name: z.string() }) },
+  output: { active: z.object({ id: z.string(), name: z.string() }), notice: noticeSchema },
+  target: (args) => ({ id: args.organizationId }),
   async run(args, ctx) {
     const bridge = oauthBridge();
     const switched = bridge ? await bridge.switchActiveOrg(ctx.principal.connectionId, args.organizationId) : null;
@@ -527,7 +571,12 @@ const switchOrganization = defineTool({
       });
     }
     const active = { id: switched.id, name: clean(switched.name) };
-    return { data: { active }, text: `${active.name} is now the active organization.`, organization: active };
+    return {
+      data: { active, notice: NOTICE.members },
+      text: `Active organization is now ${active.name} (${active.id}).`,
+      organization: active,
+      target: { id: active.id, title: active.name },
+    };
   },
 });
 

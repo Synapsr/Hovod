@@ -11,6 +11,7 @@ import {
   type ApiAsset,
   type ApiData,
   CONFIRM_STATUS,
+  assertWritable,
   clean,
   cleanOrNull,
   cleanRecord,
@@ -200,7 +201,7 @@ const getVideo = defineTool({
     const duration = video.durationSec ? `, ${clock(video.durationSec)}` : '';
     return {
       data: { video, notice: NOTICE.members },
-      text: `"${video.title}" (${video.id}) is ${video.status}${duration}${video.links.watch ? ` · watch: ${video.links.watch}` : ''}.`,
+      text: `Video ${video.id} ("${video.title}") is ${video.status}${duration}${video.links.watch ? ` · watch: ${video.links.watch}` : ''}.`,
     };
   },
 });
@@ -270,7 +271,14 @@ const createVideoUpload = defineTool({
       body: { title: args.title, ...(args.metadata ? { metadata: args.metadata } : {}) },
     });
     const videoId = created.data.id;
-    const signed = await ctx.api<ApiData<{ uploadUrl: string }>>('POST', path(videoId, '/upload-url'));
+    let signed: ApiData<{ uploadUrl: string }>;
+    try {
+      signed = await ctx.api<ApiData<{ uploadUrl: string }>>('POST', path(videoId, '/upload-url'));
+    } catch (err) {
+      // Never leave an empty video behind a refused upload.
+      await ctx.api('DELETE', path(videoId)).catch(() => {});
+      throw err;
+    }
     const expiresAt = new Date(Date.now() + UPLOAD_URL_TTL_SEC * 1000).toISOString();
     const headers = { 'Content-Type': 'video/mp4' };
     return {
@@ -369,8 +377,8 @@ const processVideo = defineTool({
     const asset = await getAsset(ctx, args.videoId);
     const job = await startProcessing(ctx, asset.id, args);
     return {
-      data: { status: CONFIRM_STATUS.COMPLETED, videoId: asset.id, videoStatus: job.status, jobId: job.jobId },
-      text: `"${clean(asset.title)}" is ${job.status} for processing. Check get_video in a few minutes.`,
+      data: { status: CONFIRM_STATUS.COMPLETED, videoId: asset.id, videoStatus: job.status, jobId: job.jobId, notice: NOTICE.members },
+      text: `Video ${asset.id} ("${clean(asset.title)}") is ${job.status} for processing. Check get_video in a few minutes.`,
       target: { id: asset.id, title: clean(asset.title) },
     };
   },
@@ -397,6 +405,7 @@ const updateVideo = defineTool({
       publicPage: publicPageSchema,
       metadata: z.record(z.string(), z.string()),
     }),
+    notice: noticeSchema,
   },
   target: (args) => ({ id: args.videoId }),
   async run(args, ctx) {
@@ -421,7 +430,11 @@ const updateVideo = defineTool({
       publicPage: publicPageOf(asset),
       metadata: cleanRecord(asset.customMetadata),
     };
-    return { data: { video }, text: `Updated "${video.title}" (${video.id}).`, target: { id: video.id, title: video.title } };
+    return {
+      data: { video, notice: NOTICE.members },
+      text: `Updated video ${video.id} ("${video.title}").`,
+      target: { id: video.id, title: video.title },
+    };
   },
 });
 
@@ -447,8 +460,9 @@ const setVideoThumbnail = defineTool({
     if (args.imageUrl === 'auto') {
       res = await ctx.api('DELETE', path(args.videoId, '/thumbnail'));
     } else {
-      // The video must exist before anything is downloaded on its behalf.
+      // The video must exist, and the organization accept changes, before anything is downloaded on its behalf.
       await getAsset(ctx, args.videoId);
+      await assertWritable(ctx);
       const image = await fetchRemoteImage(args.imageUrl);
       res = await ctx.api('PUT', path(args.videoId, '/thumbnail'), { raw: { data: image, contentType: 'application/octet-stream' } });
     }
@@ -485,8 +499,8 @@ const deleteVideo = defineTool({
     const asset = await getAsset(ctx, args.videoId);
     const res = await ctx.api<ApiData<{ id: string; deleted: boolean }>>('DELETE', path(asset.id));
     return {
-      data: { status: CONFIRM_STATUS.COMPLETED, id: res.data.id, deleted: res.data.deleted },
-      text: `"${clean(asset.title)}" (${res.data.id}) was deleted.`,
+      data: { status: CONFIRM_STATUS.COMPLETED, id: res.data.id, deleted: res.data.deleted, notice: NOTICE.members },
+      text: `Deleted video ${res.data.id} ("${clean(asset.title)}").`,
       target: { id: res.data.id, title: clean(asset.title) },
     };
   },

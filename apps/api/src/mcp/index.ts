@@ -12,7 +12,7 @@ import { ADVERTISED_SCOPE, LIMITS, MCP_PATH, PROTECTED_RESOURCE_METADATA_URL, or
 import { mcpCredential, resolvePrincipal } from './principal.js';
 import { buildMcpServer, type McpRequestState } from './server.js';
 
-export { isInternalRequest } from './call-api.js';
+export { isInternalRequest, stripInternalMarker } from './call-api.js';
 export { setOAuthBridge, type OAuthBridge } from './bridge.js';
 export { MCP_PATH, MCP_URL } from './config.js';
 
@@ -33,14 +33,24 @@ const CORS_ALLOWED_HEADERS = [
   'Mcp-Protocol-Version', 'Mcp-Method', 'Mcp-Name', 'Mcp-Session-Id', 'Last-Event-ID',
 ];
 
+const pathOf = (url: string): string => url.split(/[?#]/, 1)[0] ?? url;
+
+/** `/mcp` and anything below it. */
+export function isMcpPath(url: string): boolean {
+  const path = pathOf(url);
+  return path === MCP_PATH || path.startsWith(`${MCP_PATH}/`);
+}
+
 /**
  * CORS options for `/mcp`: browser clients from allowed origins only, without
  * credentials (bearer tokens are sent explicitly), and the headers an MCP
- * client must read exposed. Null for every other path.
+ * client must read exposed. No CORS at all on MCP paths while the endpoint is
+ * switched off (`MCP_ENABLED=false`). Null for every other path.
  */
 export function mcpCorsOptions(url: string) {
-  const path = url.split('?')[0];
-  if (path !== MCP_PATH) return null;
+  if (!isMcpPath(url)) return null;
+  if (!mcpEnabled) return { origin: false };
+  if (pathOf(url) !== MCP_PATH) return null;
   return {
     origin: (origin: string | undefined, callback: (err: Error | null, allow: boolean) => void) =>
       callback(null, origin === undefined || originAllowed(origin)),
@@ -86,8 +96,24 @@ function stateOf(ctx: Pick<McpRequestContext, 'authInfo'>): McpRequestState {
   return state;
 }
 
+/** Every method, OPTIONS included. */
+const ALL_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const;
+
+/**
+ * `MCP_ENABLED=false`: `/mcp` and the paths below it answer a JSON 404 for
+ * every method (never the dashboard page, and no CORS headers).
+ */
+function registerSwitchedOff(app: FastifyInstance): void {
+  const notFound = async (_request: FastifyRequest, reply: FastifyReply) => reply.code(404).send({ error: 'Not found' });
+  app.route({ method: [...ALL_METHODS], url: MCP_PATH, handler: notFound });
+  app.route({ method: [...ALL_METHODS], url: `${MCP_PATH}/*`, handler: notFound });
+}
+
 export async function mcpRoutes(app: FastifyInstance): Promise<void> {
-  if (!mcpEnabled) return;
+  if (!mcpEnabled) {
+    registerSwitchedOff(app);
+    return;
+  }
 
   const sdkLogger = {
     debug: (...args: unknown[]) => app.log.debug({ mcpSdk: args.map(String).join(' ') }),
@@ -137,10 +163,17 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
   };
 
   const connectionOf = new WeakMap<FastifyRequest, string>();
+  // A rejected token is throttled hard; a request with no token is how every
+  // assistant discovers sign-in, and hosted assistants share a few IPs.
   const authFailures = limiter({
     max: LIMITS.AUTH_FAILURES_PER_MIN,
     timeWindow: '1 minute',
     keyGenerator: (request) => `mcp-authfail:${request.ip}`,
+  });
+  const discoveryProbes = limiter({
+    max: LIMITS.DISCOVERY_PROBES_PER_MIN,
+    timeWindow: '1 minute',
+    keyGenerator: (request) => `mcp-discovery:${request.ip}`,
   });
   const perConnection = limiter({
     max: LIMITS.REQUESTS_PER_CONNECTION_PER_MIN,
@@ -162,8 +195,9 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
 
   const methodNotAllowed = async (_request: FastifyRequest, reply: FastifyReply) =>
     reply.code(405).header('allow', 'POST').send(jsonRpcError(-32000, 'Method not allowed.'));
-  app.get(MCP_PATH, methodNotAllowed);
-  app.delete(MCP_PATH, methodNotAllowed);
+  app.route({ method: ['GET', 'PUT', 'PATCH', 'DELETE'], url: MCP_PATH, handler: methodNotAllowed });
+  // Allowed origins get their preflight answered by the CORS hook; any other reaches this route.
+  app.options(MCP_PATH, async (_request, reply) => reply.code(403).send(jsonRpcError(-32000, 'Origin not allowed')));
 
   app.post(MCP_PATH, { bodyLimit: LIMITS.BODY_MAX_BYTES }, async (request, reply) => {
     // Spec MUST: refuse browser origins that are not ours (DNS rebinding). Server-side clients send none.
@@ -175,7 +209,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     const token = mcpCredential(request);
     const principal = token ? await resolvePrincipal(token) : null;
     if (!principal) {
-      if (await authFailures(request, reply)) return reply;
+      if (await (token ? authFailures : discoveryProbes)(request, reply)) return reply;
       reply.header('www-authenticate', wwwAuthenticate(!!token));
       return reply.code(401).send({
         error: token

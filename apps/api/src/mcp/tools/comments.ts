@@ -42,7 +42,7 @@ const listComments = defineTool({
     if (asset.status !== ASSET_STATUS.READY) {
       return {
         data: { videoId: asset.id, comments: [], total: 0, nextCursor: null, notice: NOTICE.viewers },
-        text: `Comments are listed once the video is ready; "${clean(asset.title)}" is ${asset.status}.`,
+        text: `Comments are listed once the video is ready; video ${asset.id} is ${asset.status}.`,
       };
     }
     const offset = decodeOffset(args.cursor);
@@ -62,7 +62,7 @@ const listComments = defineTool({
     const nextCursor = comments.length > 0 && next < res.data.total ? encodeOffset(next) : null;
     return {
       data: { videoId: asset.id, comments, total: res.data.total, nextCursor, notice: NOTICE.viewers },
-      text: `${comments.length} of ${res.data.total} comment(s) on "${clean(asset.title)}".${nextCursor ? ' More: pass nextCursor.' : ''}`,
+      text: `${comments.length} of ${res.data.total} comment(s) on video ${asset.id}.${nextCursor ? ' More: pass nextCursor.' : ''}`,
     };
   },
 });
@@ -72,7 +72,7 @@ const deleteComment = defineTool({
   title: 'Delete a comment',
   description: 'Permanently delete one viewer comment of a video (owners and admins).',
   access: ACCESS.WRITE,
-  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   visible: isManager,
   input: {
     videoId: videoIdArg,

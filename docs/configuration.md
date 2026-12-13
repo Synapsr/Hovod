@@ -113,7 +113,7 @@ AI assistants (hosted chat assistants, code editors, CLIs) connect to `APP_URL` 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp`. `false` removes it, and `GET /v1/config` reports `mcp.enabled: false` |
+| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp`. `false` removes it: `/mcp` answers a JSON 404 to every method, without CORS headers, and `GET /v1/config` reports `mcp.enabled: false` |
 | `MCP_ALLOWED_ORIGINS` | *(empty)* | Browser origins allowed to call `/mcp` besides `APP_URL`'s own origin, comma-separated (for example a browser-based MCP client). `*` turns the Origin check off. Clients that send no `Origin` header (hosted assistants, code editors, CLIs) are not affected |
 
 ### Dashboard (Build-time)

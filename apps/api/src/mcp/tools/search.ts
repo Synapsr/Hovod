@@ -118,7 +118,7 @@ const fetchVideo = defineTool({
         },
         notice: NOTICE.document,
       },
-      text: `"${title}" (${asset.id}), ${text.length} characters.`,
+      text: `Video ${asset.id} ("${title}") as a document: ${text.length} characters.`,
     };
   },
 });

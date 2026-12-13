@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { inputRequired, inputResponse, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
 import { env } from '../env.js';
@@ -19,12 +19,22 @@ import { ToolError } from './errors.js';
  *    again with the token once the user agrees; any other argument value
  *    invalidates it.
  *
+ * Tokens and `requestState`s carry a random nonce and work once: the first
+ * redemption records the nonce until expiry (Redis, shared by every replica).
+ *
  * 2025-era requests always take the token path: answering a server-to-client
  * request would need the client's reply to reach the same replica.
  */
 
-const KEY = createHmac('sha256', env.JWT_SECRET).update('hovod-mcp-confirmation-v1').digest();
-const TOKEN_PREFIX = 'hvc1';
+const KEY = createHmac('sha256', env.JWT_SECRET).update('hovod-mcp-confirmation-v2').digest();
+const TOKEN_PREFIX = 'hvc2';
+
+/** `exp` in its only accepted spelling: decimal seconds, no sign, no leading zero, no spaces. */
+const EXP_PATTERN = /^[1-9][0-9]{0,11}$/;
+/** 16 random bytes, base64url. */
+const NONCE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+/** HMAC-SHA256, base64url. */
+const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /** Argument name carrying the token on the second call. */
 export const CONFIRMATION_ARG = 'confirmationToken';
@@ -42,6 +52,7 @@ export function canonicalJson(value: unknown): string {
 /** What a confirmation is bound to. */
 export interface ConfirmationBinding {
   tool: string;
+  /** OAuth grant id or API key id. */
   connectionId: string;
   orgId: string;
   /** The tool arguments; the confirmation token itself is ignored. */
@@ -50,32 +61,91 @@ export interface ConfirmationBinding {
 
 type Purpose = 't' | 'e'; // token for the model / requestState of an elicitation
 
-function mac(purpose: Purpose, binding: ConfirmationBinding, exp: number): string {
+/* ─── Single use ──────────────────────────────────────────── */
+
+/**
+ * Confirmations already used, kept until they expire. Shared by every API
+ * replica (Redis by default), so a token or an answered elicitation works
+ * exactly once wherever the retry lands.
+ */
+export interface UsedConfirmations {
+  /** Record `id` for `ttlSec` seconds; false when it was already recorded. */
+  claim(id: string, ttlSec: number): Promise<boolean>;
+}
+
+const redisUsedConfirmations: UsedConfirmations = {
+  async claim(id, ttlSec) {
+    // Imported on first use: the queue module connects to Redis when loaded.
+    const { transcodeQueue } = await import('../queue.js');
+    const redis = await transcodeQueue.client;
+    return (await redis.set(`hovod:mcp:confirm:${id}`, '1', 'EX', ttlSec, 'NX')) === 'OK';
+  },
+};
+
+let usedConfirmations: UsedConfirmations = redisUsedConfirmations;
+
+/** Replace where used confirmations are recorded (tests). */
+export function setUsedConfirmations(store: UsedConfirmations): void {
+  usedConfirmations = store;
+}
+
+/* ─── Tokens ──────────────────────────────────────────────── */
+
+function mac(purpose: Purpose, binding: ConfirmationBinding, exp: string, nonce: string): string {
   const { [CONFIRMATION_ARG]: _ignored, ...args } = binding.args;
   const digest = createHash('sha256').update(canonicalJson(args)).digest('base64url');
   return createHmac('sha256', KEY)
-    .update([TOKEN_PREFIX, purpose, binding.tool, binding.connectionId, binding.orgId, digest, String(exp)].join('\n'))
+    .update(canonicalJson([TOKEN_PREFIX, purpose, binding.tool, binding.connectionId, binding.orgId, digest, exp, nonce]))
     .digest('base64url');
 }
 
 function mint(purpose: Purpose, binding: ConfirmationBinding, now = Date.now()): string {
-  const exp = Math.floor(now / 1000) + LIMITS.CONFIRM_TTL_SEC;
-  return `${TOKEN_PREFIX}.${purpose}.${exp}.${mac(purpose, binding, exp)}`;
+  const exp = String(Math.floor(now / 1000) + LIMITS.CONFIRM_TTL_SEC);
+  const nonce = randomBytes(16).toString('base64url');
+  return [TOKEN_PREFIX, purpose, exp, nonce, mac(purpose, binding, exp, nonce)].join('.');
 }
 
-export type Verification = 'ok' | 'expired' | 'invalid';
+/** `used`: valid, but already redeemed once. */
+export type Verification = 'ok' | 'expired' | 'invalid' | 'used';
 
-function verify(purpose: Purpose, token: unknown, binding: ConfirmationBinding, now = Date.now()): Verification {
-  if (typeof token !== 'string') return 'invalid';
+type Checked = { state: 'ok'; nonce: string; exp: number } | { state: 'expired' | 'invalid' };
+
+/** Signature, binding and expiry; says nothing about earlier use. */
+function check(purpose: Purpose, token: unknown, binding: ConfirmationBinding, now: number): Checked {
+  if (typeof token !== 'string' || token.length > 512) return { state: 'invalid' };
   const parts = token.split('.');
-  if (parts.length !== 4 || parts[0] !== TOKEN_PREFIX || parts[1] !== purpose) return 'invalid';
-  const exp = Number(parts[2]);
-  if (!Number.isSafeInteger(exp)) return 'invalid';
-  const expected = Buffer.from(mac(purpose, binding, exp));
-  const given = Buffer.from(parts[3] ?? '');
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return 'invalid';
-  if (exp * 1000 <= now) return 'expired';
-  return 'ok';
+  if (parts.length !== 5) return { state: 'invalid' };
+  const [prefix, kind, exp, nonce, given] = parts as [string, string, string, string, string];
+  if (prefix !== TOKEN_PREFIX || kind !== purpose) return { state: 'invalid' };
+  if (!EXP_PATTERN.test(exp) || !NONCE_PATTERN.test(nonce) || !MAC_PATTERN.test(given)) return { state: 'invalid' };
+  // Both sides are 43 base64url characters here, so the buffers have the same length.
+  if (!timingSafeEqual(Buffer.from(given), Buffer.from(mac(purpose, binding, exp, nonce)))) return { state: 'invalid' };
+  const expSec = Number(exp);
+  if (expSec * 1000 <= now) return { state: 'expired' };
+  return { state: 'ok', nonce, exp: expSec };
+}
+
+function unavailable(): ToolError {
+  return new ToolError({
+    status: 503,
+    code: 'confirmation_unavailable',
+    message: 'Hovod cannot check confirmations right now: nothing was changed.',
+    hint: 'Retry once in a minute; if it keeps failing, tell the user.',
+  });
+}
+
+/** Check a token and use it up: only the first redemption of a valid token answers `ok`. */
+async function redeem(purpose: Purpose, token: unknown, binding: ConfirmationBinding, now = Date.now()): Promise<Verification> {
+  const checked = check(purpose, token, binding, now);
+  if (checked.state !== 'ok') return checked.state;
+  const ttlSec = Math.max(1, checked.exp - Math.floor(now / 1000) + 1);
+  let first: boolean;
+  try {
+    first = await usedConfirmations.claim(`${purpose}:${checked.nonce}`, ttlSec);
+  } catch {
+    throw unavailable(); // never proceed without knowing the token was not used before
+  }
+  return first ? 'ok' : 'used';
 }
 
 /** Mint a confirmation token for the second call (exported for tests). */
@@ -83,9 +153,24 @@ export function mintConfirmationToken(binding: ConfirmationBinding, now?: number
   return mint('t', binding, now);
 }
 
-/** Check a confirmation token against the arguments of this call (exported for tests). */
-export function verifyConfirmationToken(token: unknown, binding: ConfirmationBinding, now?: number): Verification {
-  return verify('t', token, binding, now);
+/** Check a confirmation token against the arguments of this call, without using it up (exported for tests). */
+export function verifyConfirmationToken(token: unknown, binding: ConfirmationBinding, now = Date.now()): Verification {
+  return check('t', token, binding, now).state;
+}
+
+/** Check a confirmation token and use it up (exported for tests). */
+export function redeemConfirmationToken(token: unknown, binding: ConfirmationBinding, now?: number): Promise<Verification> {
+  return redeem('t', token, binding, now);
+}
+
+/** Mint the `requestState` of an elicitation (exported for tests). */
+export function mintRequestState(binding: ConfirmationBinding, now?: number): string {
+  return mint('e', binding, now);
+}
+
+/** Check the `requestState` of an answered elicitation and use it up (exported for tests). */
+export function redeemRequestState(state: unknown, binding: ConfirmationBinding, now?: number): Promise<Verification> {
+  return redeem('e', state, binding, now);
 }
 
 const CLIENT_CAPABILITIES_KEY = 'io.modelcontextprotocol/clientCapabilities';
@@ -111,13 +196,17 @@ export type ConfirmationStep =
   | { kind: 'ask'; result: InputRequiredResult }
   | { kind: 'token'; token: string };
 
-function invalidConfirmation(state: Verification): ToolError {
+function invalidConfirmation(state: Exclude<Verification, 'ok'>): ToolError {
+  const MESSAGES = {
+    expired: ['confirmation_expired', 'The confirmation has expired.'],
+    used: ['confirmation_used', 'This confirmation was already used: each confirmation works once.'],
+    invalid: ['confirmation_invalid', 'The confirmation does not match these arguments (it is bound to the exact arguments it was issued for).'],
+  } as const;
+  const [code, message] = MESSAGES[state];
   return new ToolError({
     status: 400,
-    code: state === 'expired' ? 'confirmation_expired' : 'confirmation_invalid',
-    message: state === 'expired'
-      ? 'The confirmation has expired.'
-      : 'The confirmation does not match these arguments (it is bound to the exact arguments it was issued for).',
+    code,
+    message,
     hint: 'Call the tool again without confirmationToken to get a new summary, show it to the user, and send the new token only after they agree.',
   });
 }
@@ -125,17 +214,19 @@ function invalidConfirmation(state: Verification): ToolError {
 /**
  * Decide what a confirmable call does now: go ahead (valid token, or the user
  * accepted the elicitation), stop (the user declined), ask the client to
- * elicit, or hand the model a token.
+ * elicit, or hand the model a token. Tokens and answered elicitations are
+ * used up here, so a replay never acts a second time and a declined
+ * confirmation can never come back as accepted.
  */
-export function confirmationStep(
+export async function confirmationStep(
   binding: ConfirmationBinding,
   summary: string,
   era: 'legacy' | 'modern',
   ctx: ServerContext,
-): ConfirmationStep {
+): Promise<ConfirmationStep> {
   const token = binding.args[CONFIRMATION_ARG];
   if (token !== undefined) {
-    const state = verify('t', token, binding);
+    const state = await redeem('t', token, binding);
     if (state !== 'ok') throw invalidConfirmation(state);
     return { kind: 'proceed' };
   }
@@ -143,7 +234,8 @@ export function confirmationStep(
   if (canElicit(era, ctx)) {
     const answer = inputResponse(ctx.mcpReq.inputResponses, 'confirm');
     if (answer.kind === 'elicit') {
-      const state = verify('e', ctx.mcpReq.requestState<string>(), binding);
+      // Any answer (accept, decline, cancel) uses up the request.
+      const state = await redeem('e', ctx.mcpReq.requestState<string>(), binding);
       if (state !== 'ok') throw invalidConfirmation(state);
       return answer.action === 'accept' && answer.content?.confirm === true ? { kind: 'proceed' } : { kind: 'declined' };
     }

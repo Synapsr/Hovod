@@ -81,20 +81,25 @@ const getTranscript = defineTool({
       start = index === -1 ? all.length : index;
     }
 
+    // Each segment counts for what it really adds to the page in the chosen format.
     const page: Array<{ id: number; startSec: number; endSec: number; text: string }> = [];
+    const line = (s: { startSec: number; text: string }) => `[${clock(s.startSec)}] ${s.text}`;
     let chars = 0;
-    let index = start;
-    for (; index < all.length; index++) {
+    for (let index = start; index < all.length; index++) {
       const s = all[index]!;
-      const text = clean(s.text.trim());
-      chars += text.length + 16;
+      const item = { id: s.id, startSec: s.start, endSec: s.end, text: clean(s.text.trim()) };
+      chars += (format === 'segments' ? JSON.stringify(item).length : line(item).length) + 1;
       if (page.length > 0 && chars > LIMITS.TEXT_PAGE_CHARS) break;
-      page.push({ id: s.id, startSec: s.start, endSec: s.end, text });
+      page.push(item);
     }
-    const nextCursor = index < all.length ? encodeOffset(index) : null;
+    const end = start + page.length;
+    const nextCursor = end < all.length ? encodeOffset(end) : null;
     const body = format === 'segments'
       ? { segments: page }
-      : { text: page.map((s) => `[${clock(s.startSec)}] ${s.text}`).join('\n') };
+      : { text: page.map(line).join('\n') };
+    const range = page.length > 0
+      ? `segments ${start + 1}–${end} of ${all.length}`
+      : `no segment from this point (${all.length} in total)`;
     return {
       data: {
         videoId: args.videoId,
@@ -106,7 +111,7 @@ const getTranscript = defineTool({
         nextCursor,
         notice: NOTICE.speakers,
       },
-      text: `Transcript of ${args.videoId}: segments ${start + 1}–${index} of ${all.length}.${nextCursor ? ' More: pass nextCursor.' : ''}`,
+      text: `Transcript of ${args.videoId}: ${range}.${nextCursor ? ' More: pass nextCursor.' : ''}`,
     };
   },
 });
@@ -238,6 +243,7 @@ const setChapters = defineTool({
     videoId: z.string(),
     version: z.string().nullable(),
     chapters: z.array(z.object({ title: z.string(), startSec: z.number(), endSec: z.number() })),
+    notice: noticeSchema,
   },
   target: (args) => ({ id: args.videoId }),
   async run(args, ctx) {
@@ -265,8 +271,10 @@ const setChapters = defineTool({
       },
     });
     return {
-      data: { videoId: asset.id, version: res.data.version ?? null, chapters },
-      text: chapters.length ? `${chapters.length} chapter(s) saved on "${clean(asset.title)}".` : `Chapters removed from "${clean(asset.title)}".`,
+      data: { videoId: asset.id, version: res.data.version ?? null, chapters, notice: NOTICE.members },
+      text: chapters.length
+        ? `${chapters.length} chapter(s) saved on video ${asset.id} ("${clean(asset.title)}").`
+        : `Chapters removed from video ${asset.id} ("${clean(asset.title)}").`,
       target: { id: asset.id, title: clean(asset.title) },
     };
   },

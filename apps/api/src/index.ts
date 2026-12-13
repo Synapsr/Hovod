@@ -28,7 +28,7 @@ import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
-import { mcpRoutes, mcpCorsOptions, isInternalRequest, MCP_URL } from './mcp/index.js';
+import { mcpRoutes, mcpCorsOptions, isInternalRequest, stripInternalMarker, MCP_URL } from './mcp/index.js';
 
 const app = Fastify({
   logger: loggerOptions,
@@ -36,6 +36,11 @@ const app = Fastify({
 });
 
 /* ─── Security Middleware ────────────────────────────────── */
+
+// First hook of every request: the in-process marker of the MCP tools can never come from outside.
+app.addHook('onRequest', async (request) => {
+  stripInternalMarker(request);
+});
 
 const EMBEDDABLE_PREFIXES = ['/embed/', '/watch/'];
 

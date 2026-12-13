@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { Socket } from 'node:net';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { env } from '../env.js';
 import { signJwt } from '../services/cloud.js';
@@ -24,11 +25,40 @@ import type { McpPrincipal } from './principal.js';
 export const INTERNAL_HEADER = 'x-hovod-internal';
 const INTERNAL_MARKER = randomBytes(32).toString('base64url');
 
-/** True for a request made by `callApi()` in this process. */
+/** Fixed-length digest, so any given value compares in constant time without a length check. */
+const digest = (value: string): Buffer => createHash('sha256').update(value, 'utf8').digest();
+const INTERNAL_DIGEST = digest(INTERNAL_MARKER);
+
+/** A request that came in over a socket, as opposed to `app.inject()` in this process. */
+function fromNetwork(request: FastifyRequest): boolean {
+  return request.raw?.socket instanceof Socket;
+}
+
+/**
+ * Remove the internal header from requests that came over the network, so
+ * outside callers can never present it. Registered as the first `onRequest`
+ * hook of the API.
+ */
+export function stripInternalMarker(request: FastifyRequest): void {
+  if (request.raw?.headers && INTERNAL_HEADER in request.raw.headers && fromNetwork(request)) {
+    delete request.raw.headers[INTERNAL_HEADER];
+  }
+}
+
+/**
+ * True for a request made by `callApi()` in this process. Anything else (no
+ * header, a repeated header, a malformed or wrong value, a network request)
+ * is treated as an ordinary request; this never throws.
+ */
 export function isInternalRequest(request: FastifyRequest): boolean {
-  const value = request.headers[INTERNAL_HEADER];
-  if (typeof value !== 'string' || value.length !== INTERNAL_MARKER.length) return false;
-  return timingSafeEqual(Buffer.from(value), Buffer.from(INTERNAL_MARKER));
+  try {
+    if (fromNetwork(request)) return false;
+    const value = request.headers[INTERNAL_HEADER];
+    if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false;
+    return timingSafeEqual(digest(value), INTERNAL_DIGEST);
+  } catch {
+    return false;
+  }
 }
 
 /* ─── Errors ──────────────────────────────────────────────── */
@@ -95,7 +125,8 @@ const RULES: Rule[] = [
   {
     methods: ['PATCH'],
     pattern: rx(`/v1/orgs/${SEG}`),
-    body: (body) => !!body && typeof body === 'object' && Object.keys(body).every((key) => key === 'name'),
+    body: (body) => !!body && typeof body === 'object' && !Array.isArray(body)
+      && Object.keys(body).length > 0 && Object.keys(body).every((key) => key === 'name'),
   },
   { methods: ['POST'], pattern: rx(`/v1/orgs/${SEG}/members/invite`) },
   { methods: ['PATCH', 'DELETE'], pattern: rx(`/v1/orgs/${SEG}/members/${SEG}`) },

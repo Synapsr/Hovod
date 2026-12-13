@@ -9,7 +9,7 @@ import { ToolError } from './errors.js';
  * rules as imports: http(s) on standard ports, no credentials in the URL,
  * every address the socket connects to must be public (checked at connect
  * time, so DNS rebinding cannot reach the network inside), no redirects,
- * 10 MB and 10 s at most. The type is decided later from the bytes by the
+ * 10 MB and 10 s in total at most. The type is decided later from the bytes by the
  * REST route, never from this response's headers.
  */
 export async function fetchRemoteImage(input: string): Promise<Buffer> {
@@ -22,6 +22,14 @@ export async function fetchRemoteImage(input: string): Promise<Buffer> {
 
   const client = url.protocol === 'https:' ? https : http;
   return new Promise<Buffer>((resolve, reject) => {
+    let settled = false;
+    const finish = (error: ToolError | null, body?: Buffer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (error) reject(error);
+      else resolve(body!);
+    };
     const req = client.request(url, {
       method: 'GET',
       headers: { 'user-agent': 'Hovod-Image-Fetch/1', accept: 'image/png,image/jpeg,image/webp' },
@@ -32,7 +40,7 @@ export async function fetchRemoteImage(input: string): Promise<Buffer> {
       const status = res.statusCode ?? 0;
       if (status < 200 || status >= 300) {
         res.destroy();
-        reject(refused(status >= 300 && status < 400
+        finish(refused(status >= 300 && status < 400
           ? 'The image URL redirects elsewhere; give the final address of the image'
           : `The image URL answered HTTP ${status}`));
         return;
@@ -40,7 +48,7 @@ export async function fetchRemoteImage(input: string): Promise<Buffer> {
       const declared = Number(res.headers['content-length']);
       if (Number.isFinite(declared) && declared > LIMITS.IMAGE_MAX_BYTES) {
         res.destroy();
-        reject(tooLarge());
+        finish(tooLarge());
         return;
       }
       const chunks: Buffer[] = [];
@@ -49,17 +57,23 @@ export async function fetchRemoteImage(input: string): Promise<Buffer> {
         bytes += chunk.length;
         if (bytes > LIMITS.IMAGE_MAX_BYTES) {
           res.destroy();
-          reject(tooLarge());
+          finish(tooLarge());
           return;
         }
         chunks.push(chunk);
       });
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-      res.on('error', () => reject(refused('The image download was interrupted')));
+      res.on('end', () => finish(null, Buffer.concat(chunks)));
+      res.on('error', () => finish(refused('The image download was interrupted')));
     });
+    // The whole download, not only each silence, must fit in the budget: a server
+    // trickling one byte at a time would otherwise hold the tool call open.
+    const deadline = setTimeout(() => {
+      finish(refused('The image took too long to download'));
+      req.destroy();
+    }, LIMITS.IMAGE_TIMEOUT_MS);
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.on('error', (err) => {
-      reject(err instanceof BlockedUrlError || (err as { code?: string }).code === 'EBLOCKEDADDR'
+      finish(err instanceof BlockedUrlError || (err as { code?: string }).code === 'EBLOCKEDADDR'
         ? refused(err.message)
         : refused(err.message === 'timeout' ? 'The image took too long to download' : 'The image could not be downloaded'));
     });

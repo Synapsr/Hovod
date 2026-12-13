@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { apiKeySecret } from '../env.js';
 import { hashApiKey, scopesAllowWrite } from '../services/cloud.js';
 import { ACCESS, OAUTH_ACCESS_TOKEN_PREFIX, oauthBridge, type AccessLevel, type OAuthConnection } from './bridge.js';
+import { clean } from './untrusted.js';
 
 /**
  * Who an MCP request acts for, resolved once per request. Every tool reaches
@@ -17,7 +18,7 @@ export interface McpPrincipal {
   connectionId: string;
   /** What the connection may do right now (never above the user's role). */
   access: AccessLevel;
-  /** The organization every tool acts on. */
+  /** The organization every tool acts on (its name without hidden characters: members write it). */
   org: { id: string; name: string };
   /** The user behind an OAuth connection; null for API keys. */
   user: { id: string; tokenVersion: number; memberId: string; role: string } | null;
@@ -54,7 +55,7 @@ function fromOAuth(connection: OAuthConnection): McpPrincipal {
     kind: 'oauth',
     connectionId: connection.grantId,
     access: connection.effectiveAccess,
-    org: { id: connection.activeOrg.id, name: connection.activeOrg.name },
+    org: { id: connection.activeOrg.id, name: clean(connection.activeOrg.name) },
     user: {
       id: connection.userId,
       tokenVersion: connection.tokenVersion,
@@ -101,7 +102,7 @@ async function fromApiKey(raw: string): Promise<McpPrincipal | null> {
     kind: 'api_key',
     connectionId: row.keyId,
     access: scopesAllowWrite(row.scopes) ? ACCESS.WRITE : ACCESS.READ,
-    org: { id: row.orgId, name: row.orgName },
+    org: { id: row.orgId, name: clean(row.orgName) },
     user: null,
     apiKey: { raw, creatorRole: row.createdBy === null ? null : row.creatorRole },
     clientName: `API key ${row.keyName}`,

@@ -64,6 +64,8 @@ export const LIMITS = {
   IMAGE_TIMEOUT_MS: 10_000,
   /** Rejected credentials per IP per minute before `/mcp` answers 429 instead of 401. */
   AUTH_FAILURES_PER_MIN: 10,
+  /** Requests without any credential (sign-in discovery) per IP per minute on `/mcp`. */
+  DISCOVERY_PROBES_PER_MIN: 300,
   /** Requests per connection (OAuth grant or API key) per minute on `/mcp`. */
   REQUESTS_PER_CONNECTION_PER_MIN: 240,
   /** Largest JSON-RPC body accepted on `/mcp`. */
