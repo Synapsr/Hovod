@@ -346,6 +346,8 @@ docker compose up -d mysql redis minio minio-init
 | `S3_SECRET_ACCESS_KEY` | S3 secret key |
 | `S3_PUBLIC_BASE_URL` | Public URL of the bucket (HLS playback, posters) — not needed by the `worker` role |
 
+Asset deletion requires `s3:ListBucket` and `s3:DeleteObject`. To clean up unfinished uploads, grant `s3:ListBucketMultipartUploads` on the bucket and `s3:AbortMultipartUpload` on source objects. If multipart listing is denied or unsupported, deletion continues with a warning. Set a lifecycle rule to expire unfinished uploads.
+
 ### Required for external services / split roles
 
 | Variable | Description |

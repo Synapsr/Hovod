@@ -19,10 +19,15 @@ jobs:
     name: Typecheck & build
     runs-on: ubuntu-24.04
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
       mysql:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: hovod_delete
         ports:
           - 33306:3306
         options: >-
@@ -32,6 +37,7 @@ jobs:
         image: mariadb:10.11
         env:
           MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: hovod_delete
         ports:
           - 33307:3306
         options: >-
@@ -66,7 +72,7 @@ jobs:
         run: |
           node packages/db/scripts/test-migrations.mjs --static
           node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs
-          node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs
+          node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs
           npm test -w @hovod/dashboard
           node scripts/check-endpoint-docs.mjs
           node scripts/check-env-docs.mjs
@@ -77,6 +83,47 @@ jobs:
             export HOVOD_TEST_DATABASE_URL="mysql://root:root@127.0.0.1:$port/mysql"
             node --test apps/api/scripts/test-asset-filters.mjs
             node packages/db/scripts/test-migration-0006.mjs
+          done
+
+      - &minio-fixture
+        name: Download and verify MinIO binaries
+        run: |
+          set -euo pipefail
+          # Official release binaries keep this CI fixture independent of the
+          # discontinued community image tags. Verify before executing either.
+          minio_fixture="$RUNNER_TEMP/minio-fixture"
+          mkdir -p "$minio_fixture"
+          curl --fail --location --silent --show-error --retry 3 \
+            -o "$minio_fixture/minio" \
+            https://github.com/minio/minio/releases/download/RELEASE.2025-09-07T16-13-09Z/minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z
+          curl --fail --location --silent --show-error --retry 3 \
+            -o "$minio_fixture/mc" \
+            https://github.com/minio/mc/releases/download/RELEASE.2025-08-13T08-35-41Z/mc.linux-amd64.RELEASE.2025-08-13T08-35-41Z
+          printf '%s  %s\n' 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f "$minio_fixture/minio" | sha256sum -c -
+          printf '%s  %s\n' 01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891 "$minio_fixture/mc" | sha256sum -c -
+          chmod 755 "$minio_fixture/minio" "$minio_fixture/mc"
+
+      - name: Asset deletion (MySQL and MariaDB)
+        env:
+          HOVOD_TEST_REDIS_URL: redis://127.0.0.1:6379
+          HOVOD_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/minio-fixture"
+          "$fixture/minio" server "$RUNNER_TEMP/objects" --address 127.0.0.1:9000 &
+          trap 'kill "$!"' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$HOVOD_TEST_S3_ENDPOINT/minio/health/ready"
+          "$fixture/mc" alias set local "$HOVOD_TEST_S3_ENDPOINT" minioadmin minioadmin
+          "$fixture/mc" mb local/hovod-vod
+          for port in 33306 33307; do
+            export HOVOD_TEST_DATABASE_URL="mysql://root:root@127.0.0.1:$port/hovod_delete"
+            node --input-type=module <<'JS'
+          import { createDb, runMigrations, MIGRATIONS_DIR } from '@hovod/db';
+          const { pool } = createDb(process.env.HOVOD_TEST_DATABASE_URL);
+          await runMigrations(pool, { migrationsDir: MIGRATIONS_DIR });
+          await pool.end();
+          JS
+            node --test apps/api/scripts/test-asset-delete.mjs
           done
 
   docker:
@@ -126,22 +173,12 @@ jobs:
       - name: Load image
         run: docker load -i /tmp/hovod-image.tar
 
+      - *minio-fixture
+
       - name: Start MinIO service container
         run: |
           set -euo pipefail
-          # Official release binaries keep this CI fixture independent of the
-          # discontinued community image tags. Verify before executing either.
           minio_fixture="$RUNNER_TEMP/minio-fixture"
-          mkdir -p "$minio_fixture"
-          curl --fail --location --silent --show-error --retry 3 \
-            -o "$minio_fixture/minio" \
-            https://github.com/minio/minio/releases/download/RELEASE.2025-09-07T16-13-09Z/minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z
-          curl --fail --location --silent --show-error --retry 3 \
-            -o "$minio_fixture/mc" \
-            https://github.com/minio/mc/releases/download/RELEASE.2025-08-13T08-35-41Z/mc.linux-amd64.RELEASE.2025-08-13T08-35-41Z
-          printf '%s  %s\n' 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f "$minio_fixture/minio" | sha256sum -c -
-          printf '%s  %s\n' 01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891 "$minio_fixture/mc" | sha256sum -c -
-          chmod 755 "$minio_fixture/minio" "$minio_fixture/mc"
           docker network create hovod-ci
           # Reuse the tested runtime image; bypass Hovod's service supervisor.
           docker run -d --name minio --network hovod-ci --no-healthcheck \
