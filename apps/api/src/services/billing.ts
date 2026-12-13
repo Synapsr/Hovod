@@ -222,6 +222,8 @@ async function customerState(customerId: string): Promise<CustomerState> {
 
 /** A locked currency never changes for a customer; an unlocked one may lock at its first subscription. */
 const LOCKED_CURRENCY_TTL_MS = 60 * 60 * 1000;
+/** How long /v1/auth/me waits for Stripe before showing the default prices. */
+export const LOCKED_CURRENCY_LOOKUP_MS = 1500;
 const UNLOCKED_CURRENCY_TTL_MS = 5 * 60 * 1000;
 const lockedCurrencyCache = new Map<string, { at: number; currency: string | null }>();
 
@@ -237,14 +239,28 @@ export async function lockedCustomerCurrency(customerId: string | null | undefin
   if (cached && Date.now() - cached.at < (cached.currency ? LOCKED_CURRENCY_TTL_MS : UNLOCKED_CURRENCY_TTL_MS)) {
     return cached.currency;
   }
-  try {
-    const state = await customerState(customerId);
+  // A display aid for the paywall: never hold /v1/auth/me on a slow Stripe.
+  // A lookup that misses the bound keeps running and fills the cache for the
+  // next request.
+  const lookup = customerState(customerId).then((state) => {
     const currency = state.exists ? state.currency : null;
     if (lockedCurrencyCache.size > 10_000) lockedCurrencyCache.clear();
     lockedCurrencyCache.set(customerId, { at: Date.now(), currency });
     return currency;
+  });
+  lookup.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, LOCKED_CURRENCY_LOOKUP_MS, undefined);
+    timer.unref?.();
+  });
+  try {
+    const currency = await Promise.race([lookup, late]);
+    return currency === undefined ? cached?.currency ?? null : currency;
   } catch {
     return cached?.currency ?? null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

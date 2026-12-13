@@ -1311,6 +1311,23 @@ assert.equal(await billing.lockedCustomerCurrency('cus_bt_gone'), null);
 assert.equal(await billing.lockedCustomerCurrency(null), null);
 ok('the locked currency is cached per billing account; a Stripe failure or a missing account gives none, never a failed /me');
 
+// Stripe slow on a cold cache: /me answers within the bound without a currency,
+// and the late answer fills the cache for the next request.
+customers.set('cus_bt_slow', { id: 'cus_bt_slow', currency: 'eur' });
+let slowReached!: () => void;
+let releaseSlow!: () => void;
+const slowSeen = new Promise<void>((resolve) => { slowReached = resolve; });
+customerGate = { id: 'cus_bt_slow', reached: () => slowReached(), release: new Promise<void>((resolve) => { releaseSlow = resolve; }) };
+const slowStarted = Date.now();
+assert.equal(await billing.lockedCustomerCurrency('cus_bt_slow'), null);
+const slowWaited = Date.now() - slowStarted;
+assert.ok(slowWaited >= billing.LOCKED_CURRENCY_LOOKUP_MS - 50 && slowWaited < billing.LOCKED_CURRENCY_LOOKUP_MS + 1000, `waited ${slowWaited} ms`);
+await slowSeen;
+releaseSlow();
+await new Promise((resolve) => setTimeout(resolve, 20));
+assert.equal(await billing.lockedCustomerCurrency('cus_bt_slow'), 'eur');
+ok('a slow Stripe never holds /me past the bound; its late answer is cached for the next request');
+
 // The paywall's offer and the Checkout it opens agree: the locked EUR wins over the link's USD.
 const org122 = { id: 'bt_o122', name: 'Canceled EUR', stripeCustomerId: 'cus_bt122', ownerId: 'bt_u122' };
 const s122 = await billing.startCheckout(org122, 'pro', { email: 'cur122@example.test', userId: 'bt_u122' }, { trialDays: 0, currency: 'usd' });
