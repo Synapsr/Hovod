@@ -5,6 +5,7 @@ import { db, pool } from '../db.js';
 import { env, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import type { AssetListQuery } from './asset-list.js';
+import { withNamedLock } from './named-lock.js';
 
 export const sourceArchive = sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${assets.metadata}, '$.sourceArchive.status'))`;
 
@@ -41,6 +42,8 @@ export async function findAssetOrFail(
   return asset;
 }
 
+export type AssetWriteConnection = MySql2Database & { discard: () => void };
+
 /**
  * Serialize delete, enqueue and file publication across API replicas. A named
  * lock leaves the asset row free for foreign keys (e.g. new playback sessions)
@@ -48,29 +51,17 @@ export async function findAssetOrFail(
  */
 export async function withAssetWrite<T>(
   request: { params: { id: string }; orgId?: string },
-  write: (asset: typeof assets.$inferSelect, connection: MySql2Database) => Promise<T>,
+  write: (asset: typeof assets.$inferSelect, connection: AssetWriteConnection) => Promise<T>,
 ): Promise<T> {
   // Use the canonical id even when the database collation ignores case.
   const { id } = await findAssetOrFail(request.params.id, request.orgId);
   const name = `hovod:asset:${id}`;
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.query('SELECT GET_LOCK(?, 0) AS acquired', [name]);
-    if ((rows as { acquired: number }[])[0].acquired !== 1) {
-      throw new AppError(409, 'Another asset operation is in progress. Retry shortly.', 'asset_busy');
-    }
-    const connection = drizzle(conn);
+  const busy = new AppError(409, 'Another asset operation is in progress. Retry shortly.', 'asset_busy');
+  return withNamedLock(pool, name, 0, busy, async (conn, discard) => {
+    const connection = Object.assign(drizzle(conn), { discard });
     const asset = await findAssetOrFail(id, request.orgId, connection);
-    return await write(asset, connection);
-  } finally {
-    try {
-      await conn.query('SELECT RELEASE_LOCK(?)', [name]);
-      conn.release();
-    } catch {
-      // Never return a session that may still hold a lock to the pool.
-      conn.destroy();
-    }
-  }
+    return write(asset, connection);
+  });
 }
 
 export function getThumbnailUrl(assetId: string, status: string, customThumbnailKey?: string | null): string | null {

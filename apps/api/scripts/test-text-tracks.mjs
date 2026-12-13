@@ -13,6 +13,7 @@ import test from 'node:test';
 import mysql from 'mysql2/promise';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { AI_JOB_STATUS, AI_STEP_STATUS, createDb, runMigrations } from '@hovod/db';
+import { withNamedLock } from '../dist/services/named-lock.js';
 import { generateVttFromSegments, sanitizeCueText } from '../dist/services/vtt.js';
 import {
   TextTrackLockError,
@@ -21,6 +22,26 @@ import {
   versionMatches,
   withTextTrackLock,
 } from '../dist/services/text-tracks.js';
+
+test('a pooled session needs a confirmed unlock even when the write failed', async () => {
+  for (const result of [1, null, 0, 'throw']) {
+    const calls = [];
+    const conn = {
+      async query(sql) {
+        if (sql.includes('GET_LOCK')) return [[{ locked: 1 }]];
+        if (result === 'throw') throw new Error('unlock failed');
+        return [[{ released: result }]];
+      },
+      release: () => calls.push('release'),
+      destroy: () => calls.push('destroy'),
+    };
+    const pool = { getConnection: async () => conn };
+    await assert.rejects(withNamedLock(pool, 'test', 0, new Error('busy'), async () => {
+      throw new Error('write failed');
+    }), /write failed/);
+    assert.deepEqual(calls, [result === 1 ? 'release' : 'destroy']);
+  }
+});
 
 /** Minimal WebVTT reader: the cues a player would see (timing line + text lines). */
 function parseCues(vtt) {
@@ -154,7 +175,7 @@ test('saved tracks and the save lock against a real database', {
     const onOwnConnection = async (fn) => {
       const conn = await pool.getConnection();
       try {
-        return await fn(drizzle(conn));
+        return await fn(Object.assign(drizzle(conn), { discard: () => assert.fail('unexpected unlock failure') }));
       } finally {
         conn.release();
       }
@@ -193,7 +214,7 @@ test('saved tracks and the save lock against a real database', {
       try {
         const conn = await single.pool.getConnection();
         try {
-          const connection = drizzle(conn);
+          const connection = Object.assign(drizzle(conn), { discard: () => assert.fail('unexpected unlock failure') });
           const saved = withTextTrackLock(connection, 'a-skip', async () => {
             await recordTextTrackPaths(connection, 'a-skip', { transcriptPath: 'playback/a-skip/ai/transcript.json' });
             return 'saved';

@@ -13,8 +13,8 @@ import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { db } from '../db.js';
 import { env, isCloud } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
-import { transcodeQueue, transcodeJobId } from '../queue.js';
-import { findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey, getUploadStagingKey, localSourceName } from '../services/asset.js';
+import { queueRequest, transcodeQueue, transcodeJobId } from '../queue.js';
+import { type AssetWriteConnection, findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey, getUploadStagingKey, localSourceName } from '../services/asset.js';
 import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
 import { sourceDownload } from '../services/source-download.js';
 import { dispatchWebhook } from '../services/webhooks.js';
@@ -292,8 +292,7 @@ export async function assetRoutes(app: FastifyInstance) {
       const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: UPLOAD_URL_TTL_SEC });
       // A single signed PUT cannot be aborted: mark it until confirmation or
       // signature expiry, so a deletion waits for it.
-      const redis = await transcodeQueue.client;
-      await redis.set(uploadMarker(asset.id), '1', 'EX', UPLOAD_URL_TTL_SEC);
+      await queueRequest(redis => redis.set(uploadMarker(asset.id), '1', 'EX', UPLOAD_URL_TTL_SEC));
 
       return { data: { uploadUrl, sourceKey: stagingKey, method: 'PUT' } };
     });
@@ -337,8 +336,7 @@ export async function assetRoutes(app: FastifyInstance) {
     // The staging object is no longer needed (a replayed URL writes a new one, swept later).
     await deleteStoredObjects([stagingKey]);
 
-    const redis = await transcodeQueue.client;
-    await redis.del(uploadMarker(asset.id));
+    await queueRequest(redis => redis.del(uploadMarker(asset.id)));
     return { data: { id: asset.id, status: ASSET_STATUS.UPLOADED } };
   });
 
@@ -630,14 +628,14 @@ export async function assetRoutes(app: FastifyInstance) {
 
       // …or when the deterministic BullMQ job is still alive (e.g. waiting out a retry backoff)
       const bullJobId = transcodeJobId(asset.id);
-      const existingJob = await transcodeQueue.getJob(bullJobId);
+      const existingJob = await queueRequest(() => transcodeQueue.getJob(bullJobId));
       if (existingJob) {
-        const state = await existingJob.getState();
+        const state = await queueRequest(() => existingJob.getState());
         if (LIVE_QUEUE_STATES.has(state)) {
           throw new AppError(409, `Asset is already being processed (job ${state})`);
         }
         // Finished job with the same id would make the new add a no-op — clear it first
-        await existingJob.remove().catch(() => {});
+        await queueRequest(() => existingJob.remove());
       }
 
       const jobId = nanoid(ID_LENGTH.JOB);
@@ -659,12 +657,12 @@ export async function assetRoutes(app: FastifyInstance) {
         } : {}),
       }).where(eq(assets.id, asset.id));
       try {
-        await transcodeQueue.add('transcode', { assetId: asset.id, jobId }, { jobId: bullJobId });
+        await queueRequest(() => transcodeQueue.add('transcode', { assetId: asset.id, jobId }, { jobId: bullJobId }));
       } catch (err) {
         // Never leave the asset "queued" without a queue job behind it
         await db.delete(jobs).where(eq(jobs.id, jobId)).catch(() => {});
         await db.update(assets).set({ status: asset.status, errorMessage: asset.errorMessage }).where(eq(assets.id, asset.id)).catch(() => {});
-        throw new AppError(503, `Could not enqueue processing job: ${(err as Error).message}`);
+        throw err;
       }
 
       return { data: { assetId: asset.id, jobId, status: JOB_STATUS.QUEUED } };
@@ -676,8 +674,7 @@ export async function assetRoutes(app: FastifyInstance) {
     const asset = await withAssetWrite(request, async (asset, db) => {
       const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       const uploading = new AppError(409, 'An upload is in progress. Finish it or retry after expiry.', 'asset_busy');
-      const redis = await transcodeQueue.client;
-      if (await redis.exists(uploadMarker(asset.id))) throw uploading;
+      if (await queueRequest(redis => redis.exists(uploadMarker(asset.id)))) throw uploading;
       if (asset.status === ASSET_STATUS.CREATED) {
         const cutoff = Date.now() - 3_600_000;
         if (await hasFileWrittenSince(uploadDir, cutoff)) throw uploading;
@@ -695,10 +692,10 @@ export async function assetRoutes(app: FastifyInstance) {
       const queued = [];
       let found = false;
       for (const id of [transcodeJobId(asset.id), ...pending.map(job => job.id)]) {
-        const job = await transcodeQueue.getJob(id);
+        const job = await queueRequest(() => transcodeQueue.getJob(id));
         if (!job) continue;
         found = true;
-        const state = await job.getState();
+        const state = await queueRequest(() => job.getState());
         if (state === 'active') throw busy;
         if (state !== 'completed' && state !== 'failed') queued.push(job);
       }
@@ -713,13 +710,8 @@ export async function assetRoutes(app: FastifyInstance) {
       }
 
       for (const job of queued) {
-        try {
-          // BullMQ atomically refuses removal if a worker took the lock.
-          await job.remove();
-        } catch (err) {
-          if (err instanceof Error && err.message.includes('locked by another worker')) throw busy;
-          throw err;
-        }
+        // BullMQ atomically refuses removal if a worker took the lock.
+        await queueRequest(() => job.remove());
       }
       if (queued.length || processing || pending.length || pendingAi) {
         // Commit cancellation before storage cleanup so a 502 remains retryable.
@@ -940,7 +932,7 @@ export async function assetRoutes(app: FastifyInstance) {
 
   /** Version check and write under one per-asset lock. */
   const guardedWrite = async <T>(
-    connection: MySql2Database,
+    connection: AssetWriteConnection,
     assetId: string,
     key: string,
     expected: string | null | undefined,

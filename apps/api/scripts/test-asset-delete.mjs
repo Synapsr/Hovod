@@ -72,6 +72,17 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
     const active = await worker.getNextJob('test-token');
     assert.equal(active.id, transcodeJobId(id));
     assert.equal((await remove()).statusCode, 409);
+    // A connected Redis can stall after the upload check, while the worker is active.
+    const stalled = t.mock.method(transcodeQueue, 'getJob', () => new Promise(() => {}));
+    const unavailable = await Promise.race([
+      remove(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('job lookup hung')), 5000).unref()),
+    ]);
+    stalled.mock.restore();
+    assert.equal(unavailable.statusCode, 503, unavailable.body);
+    assert.equal(unavailable.json().code, 'queue_unavailable');
+    assert.ok(Number(unavailable.headers['retry-after']) > 0);
+    assert.equal((await app.inject({ url })).statusCode, 200);
     // Simulate a worker taking the job between getState and the atomic removal.
     const state = t.mock.method(active, 'getState', async () => 'waiting');
     const lookup = t.mock.method(transcodeQueue, 'getJob', async () => active);

@@ -13,7 +13,7 @@
  * With HOVOD_TEST_DATABASE_URL (a server that allows CREATE DATABASE), a fresh
  * `hovod_org_access_test` database is migrated and the real auth hook,
  * entitlement guard and asset / playback / org / auth routes run in-process in
- * cloud mode (Stripe and Redis are never contacted) against two users' worth of
+ * cloud mode (Redis is unavailable) against two users' worth of
  * organizations.
  */
 import assert from 'node:assert/strict';
@@ -81,7 +81,7 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
   Object.assign(process.env, {
     DATABASE_URL: dbUrl.toString(),
     UPLOAD_DIR: uploadDir,
-    REDIS_URL: 'redis://127.0.0.1:1', // never used: no request below reaches a queue
+    REDIS_URL: process.env.HOVOD_TEST_OFFLINE_REDIS_URL ?? 'redis://127.0.0.1:1',
     S3_ENDPOINT: 'http://127.0.0.1:9000', S3_REGION: 'us-east-1', S3_BUCKET: 'hovod-vod',
     S3_ACCESS_KEY_ID: 'x', S3_SECRET_ACCESS_KEY: 'y', S3_PUBLIC_BASE_URL: 'http://127.0.0.1:9000/hovod-vod',
     JWT_SECRET,
@@ -278,7 +278,7 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     const res = await app.inject({ method: method as 'GET', url, headers, ...(body !== undefined ? { payload: body as object } : {}) });
     let json: any = null;
     try { json = res.json(); } catch { /* empty body */ }
-    return { status: res.statusCode, json };
+    return { status: res.statusCode, json, headers: res.headers };
   }
   let heldCount = 0;
   /**
@@ -302,7 +302,7 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
     const response = app.inject({ method: method as 'POST', url, headers, payload }).then((res) => {
       let json: any = null;
       try { json = res.json(); } catch { /* empty body */ }
-      return { status: res.statusCode, json };
+      return { status: res.statusCode, json, headers: res.headers };
     });
     return {
       authenticated: Promise.race([
@@ -326,6 +326,60 @@ test('organization access over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DAT
   const ownerOf = (orgId: string) => (orgId === 'org_a' ? ownerToken : jwt('u_owner', orgId));
 
   /* ─── Scenarios ─── */
+
+  await t.test('API key expiry respects the last TIMESTAMP second', async () => {
+    const create = (expiresAt: string) => call('POST', '/v1/orgs/org_a/api-keys', { token: ownerToken }, { name: 'expiry', expiresAt });
+    assert.equal((await create('invalid')).status, 400);
+    assert.equal((await create('1970-01-01T00:00:00Z')).status, 400);
+    for (const date of ['2038-01-19T03:14:07.001Z', '2038-01-19T03:14:08Z', '2040-01-01T00:00:00Z']) {
+      const result = await create(date);
+      assert.equal(result.status, 400);
+      assert.match(result.json.error, /expiresAt.*2038-01-19/);
+    }
+    const last = await create('2038-01-19T03:14:07Z');
+    assert.equal(last.status, 201);
+    await q('DELETE FROM api_keys WHERE id = ?', [last.json.data.id]);
+  });
+
+  await t.test('a failed inner unlock discards the entire asset session', async () => {
+    const { withAssetWrite } = await import('../src/services/asset.js');
+    const { withTextTrackLock } = await import('../src/services/text-tracks.js');
+    for (const release of [null, 0, 'throw']) {
+      let session = 0;
+      const write = withAssetWrite({ params: { id: 'asset_a' }, orgId: 'org_a' }, async (asset, connection) => {
+        const [rows] = await connection.execute('SELECT CONNECTION_ID() AS id');
+        session = Number((rows as unknown as { id: number }[])[0]!.id);
+        const execute = connection.execute.bind(connection);
+        let acquired = false;
+        connection.execute = (async (query) => {
+          if (acquired) {
+            if (release === 'throw') throw new Error('release failed');
+            return [[{ released: release }], []];
+          }
+          acquired = true;
+          return execute(query);
+        }) as typeof connection.execute;
+        return withTextTrackLock(connection, asset.id, async () => 'saved');
+      });
+      assert.equal(await write, 'saved');
+      assert.ok(session);
+      assert.notEqual(Number((await one('SELECT CONNECTION_ID() AS id'))?.id), session);
+      assert.equal((await one("SELECT IS_FREE_LOCK('hovod_text_track_asset_a') AS free"))?.free, 1);
+    }
+  });
+
+  await t.test('an unreachable queue bounds delete and process without changing the asset', async () => {
+    for (const [method, suffix] of [['DELETE', ''], ['POST', '/process']] as const) {
+      const result = await Promise.race([
+        call(method, '/v1/assets/asset_a' + suffix, { token: ownerToken }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('queue request hung')), 5000).unref()),
+      ]);
+      assert.equal(result.status, 503);
+      assert.equal(result.json.code, 'queue_unavailable');
+      assert.ok(Number(result.headers['retry-after']) > 0);
+      assert.equal((await one("SELECT status FROM assets WHERE id = 'asset_a'"))?.status, 'ready');
+    }
+  });
 
   await t.test('stored scopes on this database: only NULL means write', async () => {
     const cases: [string, string | null, boolean][] = [

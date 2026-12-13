@@ -5,6 +5,7 @@ import { z } from 'zod/v3';
 import { ASSET_STATUS, ID_LENGTH, decodeJsonObject, readPublicSettings } from '@hovod/db';
 import { pool as defaultPool } from '../db.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
+import { withNamedLock } from './named-lock.js';
 
 /** Reaction writes per IP and video, in their own bucket (a click is cheap, a script is not). */
 export const REACTION_RATE_LIMIT = {
@@ -75,23 +76,8 @@ async function withReactionLock<T>(
   fn: (conn: PoolConnection) => Promise<T>,
 ): Promise<T> {
   const name = `hovod_reaction_${createHash('sha256').update(JSON.stringify(key).toLowerCase()).digest('hex').slice(0, 40)}`;
-  const conn = await pool.getConnection();
-  let reusable = true;
-  try {
-    const [rows] = await conn.query<RowDataPacket[]>('SELECT GET_LOCK(?, ?) AS locked', [name, TOGGLE_LOCK_TIMEOUT_SEC]);
-    if (Number(rows[0]?.locked) !== 1) {
-      throw new AppError(503, 'This reaction is busy, please try again');
-    }
-    try {
-      return await fn(conn);
-    } finally {
-      // A connection that may still hold the lock must never go back to the pool.
-      await conn.query('SELECT RELEASE_LOCK(?)', [name]).catch(() => { reusable = false; });
-    }
-  } finally {
-    if (reusable) conn.release();
-    else conn.destroy();
-  }
+  const busy = new AppError(503, 'This reaction is busy, please try again');
+  return withNamedLock(pool, name, TOGGLE_LOCK_TIMEOUT_SEC, busy, fn);
 }
 
 /**
