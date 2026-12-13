@@ -33,6 +33,8 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('*'),
   /** CSP `frame-ancestors` for the embeddable pages (`/embed`, `/watch`). */
   EMBED_FRAME_ANCESTORS: z.string().default('*'),
+  /** Opt in to search-engine indexing of the public `/watch/*` pages (never the dashboard or API). */
+  PUBLIC_PAGES_INDEXABLE: bool('false'),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   UPLOAD_DIR: z.string().default('/data/uploads'),
 
@@ -134,6 +136,9 @@ export const corsReflectsAnyOrigin = env.CORS_ORIGIN.trim() === '*';
  * player; set it to your own origins to keep the player on your pages.
  */
 export const embedFrameAncestors = env.EMBED_FRAME_ANCESTORS.trim() || '*';
+
+/** `/watch/*` may be indexed by search engines (`PUBLIC_PAGES_INDEXABLE=true`); everything else never is. */
+export const publicPagesIndexable = env.PUBLIC_PAGES_INDEXABLE;
 
 /** Parsed allow-list (empty when every origin is reflected). */
 export const corsOrigins = corsReflectsAnyOrigin
