@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { AssetDetail, AssetPublicSettings } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { Modal } from './Modal.js';
+import { Modal } from './ui/index.js';
 import { RichTextEditor } from './RichTextEditor.js';
 import { useT } from '../lib/i18n/index.js';
 

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Modal } from './Modal.js';
+import { Modal } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 export interface UserIdentity {

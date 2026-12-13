@@ -6,7 +6,7 @@ import type { Translations } from '../lib/i18n/types.js';
 import { api } from '../lib/api.js';
 import { formatDuration, formatFileSize, estimateRenditionSize } from '../lib/helpers.js';
 import { normalizeCustomMetadata } from '../lib/metadata.js';
-import { StatusBadge } from '../components/StatusBadge.js';
+import { StatusBadge } from '../components/ui/index.js';
 import { AssetAnalytics } from '../components/AssetAnalytics.js';
 import { ShareModal } from '../components/ShareModal.js';
 import { VideoSettingsModal } from '../components/VideoSettingsModal.js';
@@ -209,12 +209,13 @@ export function VideoDetailPage() {
       </div>
 
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Wraps instead of overflowing: on a phone the actions go on their own line(s). */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-3 min-w-0 max-w-full">
           <h1 className="text-page-title truncate">{asset.title}</h1>
           <StatusBadge status={asset.status} />
         </div>
-        <div className="shrink-0 ml-3 flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isReady && (
             <>
               {/* Split button: View page (primary) + Copy link */}

@@ -142,7 +142,7 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
   return (
     <div className="mt-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 className="text-sm font-semibold">{t.analytics.title}</h3>
         <PeriodSelector value={period} onChange={setPeriod} />
       </div>

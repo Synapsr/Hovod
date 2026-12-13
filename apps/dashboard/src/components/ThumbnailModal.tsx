@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { Modal } from './Modal.js';
+import { Modal } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 const MAX_SIZE = 10_485_760; // 10 MB — matches the API bodyLimit
