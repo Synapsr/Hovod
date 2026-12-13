@@ -138,6 +138,7 @@ test('stored scopes, decoded by the column, never let a malformed, empty or stri
     ['read'], '["read"]', JSON.stringify('["read"]'), // read-only, plain or double-encoded
     '"write"', JSON.stringify('"write"'), '"read"', // a string instead of a list
     '{}', '{"write":true}', '42', 'true', 'null', 'not json', '[1, 2]', // malformed
+    '[1, "write"]', [1, 'write'], '["write", null]', // a corrupted list never salvages "write"
   ]) {
     assert.equal(read(raw), false, `scopes ${JSON.stringify(raw)}`);
   }

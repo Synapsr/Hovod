@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { DrizzleQueryError, and, eq, sql } from 'drizzle-orm';
+import { DrizzleQueryError, and, eq } from 'drizzle-orm';
 import { apiKeys, orgMembers, users } from '@hovod/db';
 import { env, apiKeySecret } from '../env.js';
 import { db } from '../db.js';
-import { verifyJwt, hashApiKey, scopesAllowWrite, type JwtPayload } from '../services/cloud.js';
+import { verifyJwt, hashApiKey, scopesAllowWrite, apiKeyScopesFields, readKeyScopes, type JwtPayload } from '../services/cloud.js';
 
 /* ─── Extend FastifyRequest with auth context ──────────── */
 
@@ -368,10 +368,14 @@ async function resolveApiKey(request: FastifyRequest, rawKey: string): Promise<v
   request.orgId = key.orgId;
   request.apiKeyId = key.keyId;
 
-  // Update last_used_at in background (fire-and-forget)
+  markApiKeyUsed(key.keyId);
+}
+
+/** Update last_used_at in background (fire-and-forget). */
+function markApiKeyUsed(keyId: string): void {
   db.update(apiKeys)
     .set({ lastUsedAt: new Date() })
-    .where(eq(apiKeys.id, key.keyId))
+    .where(eq(apiKeys.id, keyId))
     .catch(() => {});
 }
 
@@ -383,8 +387,8 @@ async function checkApiKey(rawKey: string, method: string): Promise<{ orgId: str
       orgId: apiKeys.orgId,
       keyId: apiKeys.id,
       expiresAt: apiKeys.expiresAt,
-      // As text on both MySQL and MariaDB, so only a SQL NULL reads as a legacy key.
-      scopes: sql<string | null>`CAST(${apiKeys.scopes} AS CHAR)`,
+      // Only a SQL NULL reads as a legacy key (see apiKeyScopesFields).
+      ...apiKeyScopesFields,
       createdBy: apiKeys.createdBy,
       creatorMemberId: orgMembers.id,
     })
@@ -402,8 +406,35 @@ async function checkApiKey(rawKey: string, method: string): Promise<{ orgId: str
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
     throw new AuthError('API key has expired');
   }
-  if (!READ_ONLY_METHODS.has(method) && !scopesAllowWrite(row.scopes)) {
+  if (!READ_ONLY_METHODS.has(method) && !scopesAllowWrite(readKeyScopes(row))) {
     throw new AuthError('This API key is read-only', 403);
   }
   return { orgId: row.orgId, keyId: row.keyId };
+}
+
+/**
+ * For public routes that show more to the organization owning the content:
+ * true when the request carries a usable API key of `orgId`, or a valid
+ * dashboard session for a current membership of `orgId`. A missing, invalid or
+ * foreign credential is simply `false`; the request is never rejected here.
+ * Grants read access only.
+ */
+export async function hasOrgReadAccess(request: FastifyRequest, orgId: string): Promise<boolean> {
+  const token = extractCredential(request);
+  if (!token) return false;
+
+  let credentialOrgId: string;
+  try {
+    if (token.startsWith('mk_')) {
+      const key = await checkApiKey(token, 'GET');
+      markApiKeyUsed(key.keyId);
+      credentialOrgId = key.orgId;
+    } else {
+      credentialOrgId = (await verifySession(token)).orgId;
+    }
+  } catch (err) {
+    if (err instanceof DrizzleQueryError) throw err;
+    return false;
+  }
+  return credentialOrgId === orgId;
 }

@@ -67,7 +67,18 @@ test('API key scopes decode to a list, and malformed scopes to an empty one', ()
   for (const raw of ['[]', [], '"read"', JSON.stringify('"read"'), '{}', { write: true }, '42', 'null', 'not json']) {
     assert.deepEqual(apiKeys.scopes.mapFromDriverValue(raw), [], `scopes ${JSON.stringify(raw)}`);
   }
-  assert.deepEqual(apiKeys.scopes.mapFromDriverValue('["read", 1, null, "write"]'), ['read', 'write']);
+  // A list with any entry that is not a string is corrupted as a whole: none
+  // of its entries is trusted.
+  for (const raw of ['["read", 1, null, "write"]', '[1, "write"]', [1, 'write'], ['write', null]]) {
+    assert.deepEqual(apiKeys.scopes.mapFromDriverValue(raw), [], `scopes ${JSON.stringify(raw)}`);
+  }
+});
+
+test('API key scopes are written as a JSON list or SQL NULL, never as a JSON null', () => {
+  assert.equal(apiKeys.scopes.mapToDriverValue(['read', 'write']), '["read","write"]');
+  assert.equal(apiKeys.scopes.mapToDriverValue([]), '[]');
+  assert.equal(apiKeys.scopes.mapToDriverValue(null), null);
+  assert.equal(apiKeys.scopes.mapToDriverValue('write'), '[]', 'a value that is not a list never becomes a legacy key');
 });
 
 test('public settings fill defaults and keep only boolean values of known keys', () => {

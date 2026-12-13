@@ -24,12 +24,16 @@ const onlyStrings = (value: Record<string, unknown>) => Object.values(value).eve
 
 const keyScopes = customType<{ data: string[] | null; driverData: unknown }>({
   dataType: () => 'json',
-  toDriver: (value) => JSON.stringify(value),
+  // Never a JSON null: a missing list is SQL NULL, and anything that is not a
+  // list is stored as an empty one (no access to writes), never as NULL.
+  toDriver: (value) => (value === null ? null : JSON.stringify(Array.isArray(value) ? value : [])),
   fromDriver: (value) => {
-    // Malformed scopes read as an empty list, which never grants access to
-    // writes: only SQL NULL is a legacy full-access key.
+    // Malformed scopes, including a list with any non-string entry, read as an
+    // empty list, which never grants access to writes: only SQL NULL is a
+    // legacy full-access key. MySQL returns a stored JSON null as a JS null,
+    // which skips this decoder: the API tells it apart in SQL (`IS NULL`).
     const parsed = decodeJsonArray(value);
-    return parsed ? parsed.filter((scope): scope is string => typeof scope === 'string') : [];
+    return parsed && parsed.every((scope) => typeof scope === 'string') ? (parsed as string[]) : [];
   },
 });
 

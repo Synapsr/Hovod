@@ -5,8 +5,10 @@
  * on both engines (MariaDB returns JSON columns as text) and for rows that an
  * older release stored as a JSON string. The column types decode them, so no
  * route parses JSON itself. Also checks that only an explicit `write` scope
- * (or a legacy key without scopes) can write, and that comments follow the
- * video's comments switch. Creates a temporary database (migrated with the
+ * (or a legacy key stored with SQL NULL scopes) can write, that the API
+ * never stores JSON null scopes, and that comments follow the video's comments
+ * switch for anonymous viewers while members of the video's organization can
+ * still read them to moderate. Creates a temporary database (migrated with the
  * shared runner) and drops it.
  *
  *   HOVOD_TEST_DATABASE_URL=mysql://root:root@127.0.0.1:33318/mysql \
@@ -43,7 +45,7 @@ process.env.REDIS_URL ??= 'redis://127.0.0.1:6399';
 const { runMigrations, apiKeys, assets } = await import('@hovod/db');
 const { db, pool } = await import('../src/db.js');
 const { env, apiKeySecret } = await import('../src/env.js');
-const { hashApiKey, signJwt } = await import('../src/services/cloud.js');
+const { hashApiKey, signJwt, apiKeyScopesFields, readKeyScopes } = await import('../src/services/cloud.js');
 const { transcodeQueue, analyticsQueue } = await import('../src/queue.js');
 transcodeQueue.on('error', () => {});
 analyticsQueue.on('error', () => {});
@@ -73,6 +75,19 @@ try {
   await pool.query("INSERT INTO users (id, email, password_hash, name) VALUES ('ju1', 'owner@example.test', 'x', 'Owner')");
   await pool.query("INSERT INTO organizations (id, name, slug, owner_id) VALUES ('org', 'Acme', 'acme', 'ju1')");
   await pool.query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ('jm1', 'org', 'ju1', 'owner')");
+  // Another organization, a member whose session predates a password change,
+  // and a former member whose session still names `org`.
+  await pool.query(
+    `INSERT INTO users (id, email, password_hash, name, token_version) VALUES
+      ('ju2', 'other@example.test', 'x', 'Other', 0),
+      ('ju3', 'stale@example.test', 'x', 'Stale', 1),
+      ('ju4', 'former@example.test', 'x', 'Former', 0)`,
+  );
+  await pool.query("INSERT INTO organizations (id, name, slug, owner_id) VALUES ('org2', 'Other', 'other', 'ju2')");
+  await pool.query(
+    `INSERT INTO org_members (id, org_id, user_id, role) VALUES
+      ('jm2', 'org2', 'ju2', 'owner'), ('jm3', 'org', 'ju3', 'member'), ('jm4', 'org2', 'ju4', 'member')`,
+  );
 
   // `ja_off`: an ordinary JSON object (parsed by MySQL, text on MariaDB).
   // `ja_legacy`: the same object wrapped in a JSON string by an older release.
@@ -108,6 +123,12 @@ try {
     ['jk_string', '?', '"write"', false],
     ['jk_object', '?', '{"write":true}', false],
     ['jk_number', '?', '42', false],
+    ['jk_raw_read', '?', '["read"]', false],
+    ['jk_raw_write', '?', '["read","write"]', true],
+    ['jk_json_null', '?', 'null', false],
+    ['jk_quoted_null', 'JSON_QUOTE(?)', 'null', false],
+    ['jk_mixed', '?', '[1,"write"]', false],
+    ['jk_text', 'JSON_QUOTE(?)', 'not json', false],
     ['jk_null', '?', null, true],
   ];
   for (const [id, scopesSql, value] of rawKeys) {
@@ -116,13 +137,22 @@ try {
       [id, id, hashApiKey(`mk_${id}_secret`, apiKeySecret), id.slice(0, 12), value],
     );
   }
-  const decoded = await db.select({ id: apiKeys.id, scopes: apiKeys.scopes }).from(apiKeys);
-  const decodedById = Object.fromEntries(decoded.map((k) => [k.id, k.scopes]));
-  assert.deepEqual(decodedById, {
+  const [storage] = await pool.query<mysql.RowDataPacket[]>(
+    "SELECT id FROM api_keys WHERE id IN ('jk_json_null', 'jk_null') AND scopes IS NULL",
+  );
+  assert.deepEqual(storage.map((r) => r.id), ['jk_null'], 'the fixture stores a JSON null and an SQL NULL');
+  // The legacy key is told apart from a stored JSON null in SQL: MySQL returns
+  // both as a JS null. Every other row reads as the column decodes it.
+  const decoded = await db.select({ id: apiKeys.id, ...apiKeyScopesFields }).from(apiKeys);
+  const decodedById = Object.fromEntries(decoded.map((k) => [k.id, readKeyScopes(k)]));
+  const expectedScopes = {
     jk_read: ['read'], jk_write: ['read', 'write'], jk_legacy_read: ['read'], jk_legacy_write: ['read', 'write'],
-    jk_empty: [], jk_string: [], jk_object: [], jk_number: [], jk_null: null,
-  });
-  ok('the scopes column decodes plain, double-encoded and malformed rows; NULL stays NULL');
+    jk_empty: [], jk_string: [], jk_object: [], jk_number: [],
+    jk_raw_read: ['read'], jk_raw_write: ['read', 'write'],
+    jk_json_null: [], jk_quoted_null: [], jk_mixed: [], jk_text: [], jk_null: null,
+  };
+  assert.deepEqual(decodedById, expectedScopes);
+  ok('scopes decode plain, double-encoded and malformed rows; JSON null reads as []; only SQL NULL is a legacy key');
 
   const decodedAssets = await db.select({ id: assets.id, metadata: assets.metadata, customMetadata: assets.customMetadata, publicSettings: assets.publicSettings })
     .from(assets).where(inArray(assets.id, ['ja_off', 'ja_legacy']));
@@ -164,13 +194,17 @@ try {
     ok('downloads follow the stored allowDownload switch');
 
     /* ─── Comments follow the comments switch ───────────── */
+    const ownerJwt = signJwt({ sub: 'ju1', org: 'org', tv: 0, mid: 'jm1' }, env.JWT_SECRET);
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
     for (const pb of ['pb_off', 'pb_legacy']) {
-      const post = await app.inject({
-        method: 'POST', url: `/v1/playback/${pb}/comments`,
-        payload: { authorName: 'Eve', authorEmail: 'eve@example.test', body: 'hello' },
-      });
-      assert.equal(post.statusCode, 403, `${pb}: ${post.body}`);
-      assert.equal(post.json().code, 'interactions_disabled');
+      for (const headers of [{}, bearer(ownerJwt), { 'x-api-key': writeKey }]) {
+        const post = await app.inject({
+          method: 'POST', url: `/v1/playback/${pb}/comments`, headers,
+          payload: { authorName: 'Eve', authorEmail: 'eve@example.test', body: 'hello' },
+        });
+        assert.equal(post.statusCode, 403, `${pb}: ${post.body}`);
+        assert.equal(post.json().code, 'interactions_disabled');
+      }
       const list = await app.inject({ method: 'GET', url: `/v1/playback/${pb}/comments` });
       assert.equal(list.statusCode, 403, `${pb}: ${list.body}`);
       assert.equal(list.json().code, 'interactions_disabled');
@@ -178,7 +212,61 @@ try {
     }
     const [stored] = await pool.query<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM comments WHERE playback_id IN ('pb_off', 'pb_legacy')");
     assert.equal(Number(stored[0].n), 1, 'no comment was written while comments are off');
-    ok('comments are refused and not served while the video turns them off');
+    ok('comments are refused to everyone and not served to anonymous viewers while the video turns them off');
+
+    // Members of the video's organization still read them, to moderate.
+    const moderators: Array<[label: string, headers: Record<string, string>]> = [
+      ['owner session', bearer(ownerJwt)],
+      ['read-only key', { 'x-api-key': readKey }],
+      ['read-only key as bearer', bearer(readKey)],
+      ['read-write key', { 'x-api-key': writeKey }],
+    ];
+    for (const pb of ['pb_off', 'pb_legacy']) {
+      for (const [label, headers] of moderators) {
+        const res = await app.inject({ method: 'GET', url: `/v1/playback/${pb}/comments?limit=50&offset=0`, headers });
+        if (pb === 'pb_legacy') {
+          assert.equal(res.statusCode, 200, `${pb} ${label}: ${res.body}`);
+          assert.deepEqual(res.json().data, { comments: [], total: 0 });
+          continue;
+        }
+        assert.equal(res.statusCode, 200, `${pb} ${label}: ${res.body}`);
+        const data = res.json().data;
+        assert.equal(data.total, 1, label);
+        assert.equal(data.comments[0].id, 'jc1', label);
+        assert.equal(data.comments[0].body, 'buy now', label);
+        assert.match(data.comments[0].emailHash, /^[0-9a-f]{32}$/, label);
+        assert.ok(!res.body.includes('spam@example.test'), 'the email is never returned');
+      }
+    }
+    ok('a member session or a key of the organization still lists comments that are off');
+
+    // Credentials that do not belong to the video's organization get the
+    // anonymous answer, whatever they are.
+    const expiredKey = 'mk_expired_key_for_json_columns';
+    const otherKey = 'mk_other_org_key_for_json_columns';
+    await db.insert(apiKeys).values([
+      { id: 'jk_expired', orgId: 'org', name: 'expired', keyHash: hashApiKey(expiredKey, apiKeySecret), keyPrefix: 'mk_expi', scopes: ['read'], expiresAt: new Date(Date.now() - 60_000) },
+      { id: 'jk_other', orgId: 'org2', name: 'other', keyHash: hashApiKey(otherKey, apiKeySecret), keyPrefix: 'mk_othe', scopes: ['read', 'write'] },
+    ]);
+    const outsiders: Array<[label: string, headers: Record<string, string>]> = [
+      ['other organization session', bearer(signJwt({ sub: 'ju2', org: 'org2', tv: 0, mid: 'jm2' }, env.JWT_SECRET))],
+      ['session of another org naming this one', bearer(signJwt({ sub: 'ju2', org: 'org', tv: 0, mid: 'jm2' }, env.JWT_SECRET))],
+      ['former member session', bearer(signJwt({ sub: 'ju4', org: 'org', tv: 0, mid: 'jm4' }, env.JWT_SECRET))],
+      ['member session on another org', bearer(signJwt({ sub: 'ju1', org: 'org2', tv: 0, mid: 'jm1' }, env.JWT_SECRET))],
+      ['revoked session', bearer(signJwt({ sub: 'ju3', org: 'org', tv: 0, mid: 'jm3' }, env.JWT_SECRET))],
+      ['wrong signature', bearer(signJwt({ sub: 'ju1', org: 'org', tv: 0, mid: 'jm1' }, 'y'.repeat(40)))],
+      ['garbage bearer', bearer('not-a-token')],
+      ['other organization key', { 'x-api-key': otherKey }],
+      ['expired key', { 'x-api-key': expiredKey }],
+      ['unknown key', { 'x-api-key': 'mk_unknown_key_for_json_columns' }],
+    ];
+    for (const [label, headers] of outsiders) {
+      const res = await app.inject({ method: 'GET', url: '/v1/playback/pb_off/comments', headers });
+      assert.equal(res.statusCode, 403, `${label}: ${res.body}`);
+      assert.equal(res.json().code, 'interactions_disabled', label);
+      assert.ok(!res.body.includes('buy now'), label);
+    }
+    ok('sessions and keys of another organization, stale or invalid credentials read nothing');
 
     const posted = await app.inject({
       method: 'POST', url: '/v1/playback/pb_on/comments',
@@ -238,13 +326,38 @@ try {
     }
     ok('malformed, empty and string scopes never write; legacy NULL scopes keep full access');
 
-    const jwt = signJwt({ sub: 'ju1', org: 'org', tv: 0 }, env.JWT_SECRET);
+    const jwt = signJwt({ sub: 'ju1', org: 'org', tv: 0, mid: 'jm1' }, env.JWT_SECRET);
     const keys = await app.inject({ method: 'GET', url: '/v1/orgs/org/api-keys', headers: { authorization: `Bearer ${jwt}` } });
     assert.equal(keys.statusCode, 200, keys.body);
     const scopes = Object.fromEntries(keys.json().data.map((k: { id: string; scopes: unknown }) => [k.id, k.scopes]));
-    assert.deepEqual(scopes, { ...decodedById });
+    assert.deepEqual(scopes, { ...expectedScopes, jk_expired: ['read'] });
     assert.ok(Object.values(scopes).every((value) => value === null || Array.isArray(value)));
-    ok('the API key list returns scopes as arrays (or null for a legacy key)');
+    ok('the API key list returns scopes as arrays, JSON null as [], and null only for a legacy key');
+
+    /* ─── Keys created through the API ──────────────────── */
+    const created: Record<string, string> = {};
+    for (const [name, scopesBody] of [['omitted', undefined], ['read', ['read']], ['write', ['read', 'write']], ['write only', ['write']]] as const) {
+      const res = await app.inject({
+        method: 'POST', url: '/v1/orgs/org/api-keys', headers: { authorization: `Bearer ${jwt}` },
+        payload: scopesBody ? { name, scopes: scopesBody } : { name },
+      });
+      assert.equal(res.statusCode, 201, `${name}: ${res.body}`);
+      created[name] = res.json().data.key;
+    }
+    const [createdRows] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT name, scopes IS NULL AS sql_null, CAST(scopes AS CHAR) AS text FROM api_keys WHERE name IN ('omitted', 'read', 'write', 'write only') ORDER BY name",
+    );
+    const storedByName = Object.fromEntries(createdRows.map((r) => [r.name, Number(r.sql_null) === 1 ? null : JSON.parse(r.text)]));
+    assert.deepEqual(storedByName, { omitted: null, read: ['read'], write: ['read', 'write'], 'write only': ['read', 'write'] });
+    for (const [name, canWrite] of [['omitted', true], ['read', false], ['write', true], ['write only', true]] as const) {
+      const res = await app.inject({ method: 'PATCH', url: '/v1/assets/ja_on', headers: { 'x-api-key': created[name] }, payload: patch });
+      assert.equal(res.statusCode, canWrite ? 200 : 403, `${name}: ${res.body}`);
+    }
+    // Writing a null through the column stores SQL NULL, never a JSON null.
+    await db.insert(apiKeys).values({ id: 'jk_drizzle_null', orgId: 'org', name: 'drizzle null', keyHash: hashApiKey('mk_drizzle_null_secret', apiKeySecret), keyPrefix: 'mk_drizzle', scopes: null });
+    const [nullRow] = await pool.query<mysql.RowDataPacket[]>("SELECT scopes IS NULL AS sql_null FROM api_keys WHERE id = 'jk_drizzle_null'");
+    assert.equal(Number(nullRow[0].sql_null), 1);
+    ok('keys created through the API store SQL NULL or an explicit list, never JSON null');
   } finally {
     await app.close();
   }
