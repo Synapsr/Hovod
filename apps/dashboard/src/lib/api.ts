@@ -8,6 +8,9 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 /** Endpoints where a 401 is a normal answer (bad credentials), not an expired session. */
 const AUTH_ENDPOINTS = ['/v1/auth/login', '/v1/auth/signup'];
 
+/** `code` of the 401 answered when the current password given to a password change is wrong. */
+export const INVALID_PASSWORD_CODE = 'invalid_password';
+
 /** Envelope every API response is wrapped in. Extra keys (pagination…) are preserved. */
 export interface ApiEnvelope<T> {
   data: T;
@@ -89,11 +92,12 @@ export async function api<T>(path: string, init?: ApiInit): Promise<T> {
 
     if (!res.ok) {
       const json = await res.json().catch(() => ({} as { error?: string; code?: string; status?: string | null }));
+      const code = typeof json.code === 'string' ? json.code : null;
       // Centralised session expiry: drop the token and bounce to /login?from=…
-      if (res.status === 401 && !AUTH_ENDPOINTS.some((p) => path.startsWith(p))) {
+      // (a wrong current password on a password change is not an expired session).
+      if (res.status === 401 && code !== INVALID_PASSWORD_CODE && !AUTH_ENDPOINTS.some((p) => path.startsWith(p))) {
         handleUnauthorized();
       }
-      const code = typeof json.code === 'string' ? json.code : null;
       if (res.status === 402) {
         emitSubscriptionRequired({
           error: json.error || 'Subscription required',
