@@ -1,7 +1,8 @@
-import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { createHash } from 'node:crypto';
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { ASSET_STATUS, ID_LENGTH } from '@hovod/db';
+import { ASSET_STATUS, ID_LENGTH, decodeJsonObject, readPublicSettings } from '@hovod/db';
 import { pool as defaultPool } from '../db.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 
@@ -39,38 +40,57 @@ export async function resolveReactionTarget(playbackId: string, pool: Pool = def
   );
   const asset = rows[0];
   if (!asset) throw new NotFoundError('Playback not found');
-  if (readShowComments(asset.publicSettings) === false) {
+  // A raw row skips the column decoder (MariaDB returns the JSON as text, older
+  // releases double-encoded it): decode it with the one the column uses.
+  if (!readPublicSettings(decodeJsonObject(asset.publicSettings)).showComments) {
     throw new AppError(403, 'Comments and reactions are turned off for this video', 'interactions_disabled');
   }
   return { assetId: asset.id as string, playbackId };
 }
 
-/** `public_settings` comes back parsed (MySQL JSON) or as text (MariaDB LONGTEXT). */
-function readShowComments(raw: unknown): boolean | undefined {
-  let value = raw;
-  if (typeof value === 'string') {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return undefined;
+/** How long a toggle waits for another toggle of the same reaction to finish. */
+const TOGGLE_LOCK_TIMEOUT_SEC = 5;
+
+/**
+ * Runs `fn` on one connection while holding a named lock for one viewer's
+ * reaction. The lock exists whether or not the reaction row does, so two
+ * toggles of the same reaction never read the same state. The name is hashed
+ * to stay within the 64 characters MySQL and MariaDB allow.
+ */
+async function withReactionLock<T>(
+  pool: Pool,
+  key: [playbackId: string, sessionId: string, emoji: string],
+  fn: (conn: PoolConnection) => Promise<T>,
+): Promise<T> {
+  const name = `hovod_reaction_${createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 40)}`;
+  const conn = await pool.getConnection();
+  let reusable = true;
+  try {
+    const [rows] = await conn.query<RowDataPacket[]>('SELECT GET_LOCK(?, ?) AS locked', [name, TOGGLE_LOCK_TIMEOUT_SEC]);
+    if (Number(rows[0]?.locked) !== 1) {
+      throw new AppError(503, 'This reaction is busy, please try again');
     }
+    try {
+      return await fn(conn);
+    } finally {
+      // A connection that may still hold the lock must never go back to the pool.
+      await conn.query('SELECT RELEASE_LOCK(?)', [name]).catch(() => { reusable = false; });
+    }
+  } finally {
+    if (reusable) conn.release();
+    else conn.destroy();
   }
-  if (value && typeof value === 'object' && 'showComments' in value) {
-    const flag = (value as { showComments: unknown }).showComments;
-    return typeof flag === 'boolean' ? flag : undefined;
-  }
-  return undefined;
 }
 
 /**
- * Add, remove or toggle one viewer's reaction, each in a single statement.
+ * Add, remove or toggle one viewer's reaction.
  *
- * - `active: true` adds it (`INSERT IGNORE` against the unique
- *   (playback, session, emoji) index: repeating it is harmless).
- * - `active: false` removes it.
- * - no `active`: toggle. The delete runs first; only when it removed nothing is
- *   the reaction inserted. Two concurrent toggles can therefore never create a
- *   duplicate row, and the counts stay exact.
+ * - `active: true` adds it in one statement (`INSERT IGNORE` against the
+ *   unique (playback, session, emoji) index: repeating it is harmless).
+ * - `active: false` removes it in one statement (repeating it is harmless).
+ * - no `active`: toggle. The read and the change run under a per-reaction
+ *   lock, so concurrent toggles apply one after the other: an even number of
+ *   them leaves the reaction as it was, an odd number flips it.
  */
 export async function setReaction(
   target: ReactionTarget,
@@ -79,24 +99,26 @@ export async function setReaction(
   active: boolean | undefined,
   pool: Pool = defaultPool,
 ): Promise<ReactionState> {
-  const remove = () =>
-    pool.query<ResultSetHeader>(
+  const remove = (db: Pool | PoolConnection) =>
+    db.query<ResultSetHeader>(
       'DELETE FROM reactions WHERE playback_id = ? AND session_id = ? AND emoji = ?',
       [target.playbackId, sessionId, emoji],
     );
-  const add = () =>
-    pool.query<ResultSetHeader>(
+  const add = (db: Pool | PoolConnection) =>
+    db.query<ResultSetHeader>(
       'INSERT IGNORE INTO reactions (id, asset_id, playback_id, emoji, session_id) VALUES (?, ?, ?, ?, ?)',
       [nanoid(ID_LENGTH.REACTION), target.assetId, target.playbackId, emoji, sessionId],
     );
 
   if (active === true) {
-    await add();
+    await add(pool);
   } else if (active === false) {
-    await remove();
+    await remove(pool);
   } else {
-    const [removed] = await remove();
-    if (removed.affectedRows === 0) await add();
+    await withReactionLock(pool, [target.playbackId, sessionId, emoji], async (conn) => {
+      const [removed] = await remove(conn);
+      if (removed.affectedRows === 0) await add(conn);
+    });
   }
   return getReactionState(target.playbackId, sessionId, pool);
 }

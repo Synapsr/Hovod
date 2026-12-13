@@ -57,6 +57,11 @@ try {
       ('ra_off', 'org', 'ready', 'Off', 'pb_off', '{"allowDownload":false,"showTranscript":true,"showChapters":true,"showComments":false}'),
       ('ra_new', 'org', 'processing', 'Pending', 'pb_new', NULL)`,
   );
+  // Settings an older release wrapped in an extra JSON string.
+  await pool.query(
+    `INSERT INTO assets (id, org_id, status, title, playback_id, public_settings)
+     VALUES ('ra_legacy', 'org', 'ready', 'Legacy', 'pb_legacy', JSON_QUOTE('{"showComments":false}'))`,
+  );
 
   const target = await svc.resolveReactionTarget('pb_on', pool);
   assert.deepEqual(target, { assetId: 'ra_on', playbackId: 'pb_on' });
@@ -83,19 +88,41 @@ try {
   assert.deepEqual(state, { counts: { clap: 1 }, userReactions: ['clap'] });
   ok('concurrent adds never duplicate a reaction');
 
-  // Concurrent toggles: whatever the interleaving, at most one row and the
-  // viewer's selection matches the count.
-  for (let round = 0; round < 5; round++) {
-    await Promise.all(Array.from({ length: 6 }, () => svc.setReaction(target, 'viewer3', 'heart', undefined, pool)));
+  // Concurrent toggles apply one after the other: an even number leaves the
+  // reaction as it was, an odd number flips it, from either starting state.
+  const rowCount = async (session: string, emoji: string) => {
     const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      "SELECT COUNT(*) AS n FROM reactions WHERE playback_id = 'pb_on' AND session_id = 'viewer3' AND emoji = 'heart'",
+      "SELECT COUNT(*) AS n FROM reactions WHERE playback_id = 'pb_on' AND session_id = ? AND emoji = ?",
+      [session, emoji],
     );
-    const n = Number(rows[0].n);
-    assert.ok(n <= 1, `round ${round}: ${n} rows`);
-    state = await svc.getReactionState('pb_on', 'viewer3', pool);
-    assert.equal(state.userReactions.includes('heart'), n === 1);
+    return Number(rows[0].n);
+  };
+  for (const toggles of [2, 3, 4, 7]) {
+    for (const startOn of [false, true]) {
+      for (let round = 0; round < 5; round++) {
+        const session = `parity-${toggles}-${startOn ? 'on' : 'off'}-${round}`;
+        if (startOn) await svc.setReaction(target, session, 'laugh', true, pool);
+        await Promise.all(Array.from({ length: toggles }, () => svc.setReaction(target, session, 'laugh', undefined, pool)));
+        const expectOn = startOn !== (toggles % 2 === 1);
+        assert.equal(await rowCount(session, 'laugh'), expectOn ? 1 : 0, `${toggles} toggles from ${startOn ? 'on' : 'off'}, round ${round}`);
+        state = await svc.getReactionState('pb_on', session, pool);
+        assert.equal(state.userReactions.includes('laugh'), expectOn);
+      }
+    }
   }
-  ok('concurrent toggles keep at most one row per viewer and emoji');
+  ok('concurrent toggles keep their parity: even leaves the reaction as it was, odd flips it');
+
+  // Explicit states stay idempotent while toggles run on the same reaction.
+  await Promise.all([
+    svc.setReaction(target, 'viewer3', 'heart', true, pool),
+    svc.setReaction(target, 'viewer3', 'heart', true, pool),
+    svc.setReaction(target, 'viewer3', 'heart', undefined, pool),
+    svc.setReaction(target, 'viewer3', 'heart', undefined, pool),
+  ]);
+  assert.ok((await rowCount('viewer3', 'heart')) <= 1);
+  await Promise.all([svc.setReaction(target, 'viewer3', 'heart', false, pool), svc.setReaction(target, 'viewer3', 'heart', false, pool)]);
+  assert.equal(await rowCount('viewer3', 'heart'), 0);
+  ok('explicit adds and removals stay idempotent next to toggles');
 
   // Other viewers' reactions are counted, not listed as mine.
   await svc.setReaction(target, 'viewer4', 'clap', true, pool);
@@ -108,6 +135,9 @@ try {
   await assert.rejects(svc.resolveReactionTarget('pb_off', pool), (err: { statusCode?: number; code?: string }) =>
     err.statusCode === 403 && err.code === 'interactions_disabled');
   ok('reactions are refused when the video turns comments off');
+  await assert.rejects(svc.resolveReactionTarget('pb_legacy', pool), (err: { statusCode?: number; code?: string }) =>
+    err.statusCode === 403 && err.code === 'interactions_disabled');
+  ok('the switch is read from settings stored double-encoded by an older release');
 
   // Turning them back on re-opens reactions.
   await pool.query(
@@ -135,10 +165,27 @@ try {
     const playback = await app.inject({ method: 'GET', url: '/v1/playback/pb_off' });
     assert.equal(playback.statusCode, 200);
     const data = playback.json().data;
+    assert.equal(data.publicSettings.showComments, false, 'the stored comments switch reaches the page');
     assert.deepEqual(data.organization, { name: 'Acme Studio' });
     assert.equal(data.createdAt, '2026-11-02T09:30:00.000Z');
     assert.ok(!playback.body.includes('cus_secret') && !playback.body.includes('owner@example.test'));
+    const onPlayback = await app.inject({ method: 'GET', url: '/v1/playback/pb_on' });
+    assert.equal(onPlayback.json().data.publicSettings.showComments, true);
     ok('the public playback answer names the organization and the upload date, nothing more');
+    ok('the public playback answer carries the real comments switch');
+
+    // Two simultaneous toggles through the route, for ten fresh viewers: both
+    // answer 200 and the reaction ends where it started.
+    for (let i = 0; i < 10; i++) {
+      const session = `pair-${i}`;
+      const pair = await Promise.all([0, 1].map(() => app.inject({
+        method: 'POST', url: '/v1/playback/pb_on/reactions', payload: { emoji: 'mindblown', sessionId: session },
+      })));
+      assert.deepEqual(pair.map((res) => res.statusCode), [200, 200]);
+      const after = await app.inject({ method: 'GET', url: `/v1/playback/pb_on/reactions?sessionId=${session}` });
+      assert.deepEqual(after.json().data.userReactions, [], `pair ${i}`);
+    }
+    ok('two simultaneous toggles through the route leave the reaction off');
 
     const refusedPost = await app.inject({
       method: 'POST', url: '/v1/playback/pb_off/reactions', payload: { emoji: 'heart', sessionId: 'viewer9' },
