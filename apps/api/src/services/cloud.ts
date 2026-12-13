@@ -92,8 +92,12 @@ export function signJwt(payload: JwtClaims, secret: string): string {
   return `${data}.${sig}`;
 }
 
-/** Verify and decode a JWT. Throws on invalid/expired tokens. */
-export function verifyJwt(token: string, secret: string): JwtPayload {
+/**
+ * Verify and decode a JWT. Throws on invalid/expired tokens. `ignoreExpiration`
+ * is only for checking again, mid-request, a token that was valid when the
+ * request started: the signature and the payload are still verified.
+ */
+export function verifyJwt(token: string, secret: string, options: { ignoreExpiration?: boolean } = {}): JwtPayload {
   const parts = token.split('.');
   if (parts.length !== 3) throw new Error('Invalid token format');
 
@@ -116,7 +120,8 @@ export function verifyJwt(token: string, secret: string): JwtPayload {
   if (payload.mid !== undefined && typeof payload.mid !== 'string') {
     throw new Error('Invalid token payload');
   }
-  if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
+  if (typeof payload.exp !== 'number') throw new Error('Invalid token payload');
+  if (!options.ignoreExpiration && payload.exp < Math.floor(Date.now() / 1000)) {
     throw new Error('Token expired');
   }
 

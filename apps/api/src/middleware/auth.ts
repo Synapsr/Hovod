@@ -284,7 +284,16 @@ export async function reverifyCredential(request: FastifyRequest): Promise<void>
     if (key.keyId !== request.apiKeyId || key.orgId !== request.orgId) throw new AuthError('API key has been revoked');
     return;
   }
-  const session = await verifySession(token);
+  // Expiry was checked when the request started; this second check is about
+  // revocation, so a long upload is not thrown away because the session reached
+  // its end while the body was arriving.
+  let session: { userId: string; orgId: string; memberId: string };
+  try {
+    session = await verifySession(token, { ignoreExpiration: true });
+  } catch (err) {
+    if (err instanceof AuthError) throw err;
+    throw new AuthError((err as Error).message || 'Invalid credentials');
+  }
   if (session.userId !== request.userId || session.orgId !== request.orgId || session.memberId !== request.memberId) {
     throw new AuthError('You are no longer a member of this organization — please sign in again');
   }
@@ -324,9 +333,9 @@ function issuedForMembership(payload: JwtPayload, membership: Membership): boole
  */
 export async function verifySession(
   token: string,
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; ignoreExpiration?: boolean } = {},
 ): Promise<{ userId: string; orgId: string; memberId: string }> {
-  const payload = verifyJwt(token, env.JWT_SECRET);
+  const payload = verifyJwt(token, env.JWT_SECRET, { ignoreExpiration: options.ignoreExpiration });
 
   const state = await sessionState(payload.sub, payload.org, options);
   if (!state) throw new AuthError('Account no longer exists');
