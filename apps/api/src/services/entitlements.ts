@@ -175,7 +175,8 @@ export function isReadOnlyKey(body: unknown): boolean {
 /**
  * True when the entitlement guard must not run for this request: public routes,
  * the auth / billing / invitation flows (which are how a pending or lapsed org
- * gets back to active), org listing / creation and explicitly read-only export keys.
+ * gets back to active), org listing / creation, explicitly read-only export keys
+ * and revoking keys.
  */
 export function isEntitlementExempt(method: string, url: string, body?: unknown): boolean {
   if (isPublicRoute(url)) return true;
@@ -185,6 +186,9 @@ export function isEntitlementExempt(method: string, url: string, body?: unknown)
   if (method === 'POST' && /^\/v1\/orgs\/[^/]+\/api-keys$/.test(path)) {
     return isReadOnlyKey(body);
   }
+  // Revoking a key only removes access, so a lapsed org can still clean up
+  // (and free a slot for an export key). The route keeps its admin check.
+  if (method === 'DELETE' && /^\/v1\/orgs\/[^/]+\/api-keys\/[^/]+$/.test(path)) return true;
   // /v1/orgs GET (switcher) and POST (a new org starts its own checkout).
   if ((path === '/v1/orgs' || path === '/v1/orgs/') && (method === 'GET' || method === 'POST')) return true;
   return false;

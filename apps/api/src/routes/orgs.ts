@@ -74,6 +74,14 @@ async function countRows(table: typeof apiKeys | typeof orgMembers, orgId: strin
   return Number(row?.count ?? 0);
 }
 
+/** Keys that can still authenticate: expired keys do not count against the plan limit. */
+async function countUsableApiKeys(orgId: string): Promise<number> {
+  const [row] = await db.select({ count: sql<number>`COUNT(*)` })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.orgId, orgId), sql`(${apiKeys.expiresAt} IS NULL OR ${apiKeys.expiresAt} > ${new Date()})`));
+  return Number(row?.count ?? 0);
+}
+
 async function countPendingInvitations(orgId: string): Promise<number> {
   const [row] = await db.select({ count: sql<number>`COUNT(*)` })
     .from(orgInvitations)
@@ -237,7 +245,7 @@ export async function orgRoutes(app: FastifyInstance) {
     const [entitlement, usage, apiKeyCount, memberCount, invitationCount] = await Promise.all([
       getOrgEntitlement(request.params.orgId),
       getUsageSummary(request.params.orgId),
-      countRows(apiKeys, request.params.orgId),
+      countUsableApiKeys(request.params.orgId),
       countRows(orgMembers, request.params.orgId),
       countPendingInvitations(request.params.orgId),
     ]);
@@ -265,7 +273,7 @@ export async function orgRoutes(app: FastifyInstance) {
       throw new LimitError('subscription_required', 'subscription_required');
     }
     if (entitlement.limits) {
-      const existing = await countRows(apiKeys, request.params.orgId);
+      const existing = await countUsableApiKeys(request.params.orgId);
       if (existing >= entitlement.limits.apiKeys) {
         throw new LimitError('api_keys_limit', `API key limit reached (${entitlement.limits.apiKeys} keys on the ${entitlement.plan} plan). Revoke one or upgrade.`);
       }

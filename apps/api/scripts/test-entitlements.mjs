@@ -99,6 +99,10 @@ test('guard exemptions', () => {
   assert.equal(isEntitlementExempt('POST', '/v1/playback/x/view'), true, 'public routes are exempt');
   assert.equal(isEntitlementExempt('GET', '/assets/index-abc.js'), true, 'dashboard static files are exempt');
   assert.equal(isEntitlementExempt('POST', '/v1/analytics/events'), true);
+  // Revoking a key only removes access, so a lapsed org may still do it.
+  assert.equal(isEntitlementExempt('DELETE', '/v1/orgs/abc/api-keys/key1'), true);
+  assert.equal(isEntitlementExempt('DELETE', '/v1/orgs/abc/api-keys'), false);
+  assert.equal(isEntitlementExempt('DELETE', '/v1/orgs/abc/members/m1'), false);
 });
 
 test('only explicit read-only key creation bypasses the subscription guard', () => {
@@ -108,7 +112,8 @@ test('only explicit read-only key creation bypasses the subscription guard', () 
   for (const scopes of [undefined, null, [], 'read', ['write'], ['read', 'write'], ['read', 'read']]) {
     assert.equal(isEntitlementExempt('POST', path, { scopes }), false);
   }
-  assert.equal(isEntitlementExempt('DELETE', path + '/key', read), false);
+  // Revocation is exempt for any key (it only removes access), whatever the body says.
+  assert.equal(isEntitlementExempt('DELETE', path + '/key', read), true);
   assert.equal(isEntitlementExempt('POST', '/v1/assets', read), false);
 });
 

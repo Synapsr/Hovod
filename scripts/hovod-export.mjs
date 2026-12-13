@@ -248,7 +248,13 @@ async function exportAsset(item, options, api, auth) {
 
   const derived = !current.sourceKey;
   if (!asset?.renditions?.length) {
-    if (derived) entry.errors.push('source: no rendition available, retry after processing');
+    if (derived && current.status === 'error') {
+      // A URL import that failed before producing any output has nothing to
+      // export, and retrying the export cannot change that.
+      entry.noSource = true;
+    } else if (derived) {
+      entry.errors.push('source: no rendition available, retry after processing');
+    }
     return { entry, csv };
   }
   let hls = options.hls;

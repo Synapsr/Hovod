@@ -130,9 +130,11 @@ test('symlinked CLI reports empty catalogs and exports derived media while skipp
     id: 'imported', status: 'ready', sourceUrl: 'https://example.invalid/video', orgId: 'org',
     renditions: [{ quality: '1080p', bitrateKbps: 6000 }, { quality: '360p', bitrateKbps: 1000 }],
   });
+  // A URL import that failed before any output: nothing to export, not a failure.
+  items.push({ id: 'broken', status: 'error', sourceUrl: 'https://example.invalid/missing', orgId: 'org' });
   const summary = JSON.parse((await cli()).stdout);
   assert.equal(summary.derived, 1);
-  assert.equal(summary.noSource, 1);
+  assert.equal(summary.noSource, 2);
   assert.equal(summary.nothingExported, false);
   assert.deepEqual(summary.failures, []);
   const report = JSON.parse(await readFile(join(options.out, 'manifest.json')));
