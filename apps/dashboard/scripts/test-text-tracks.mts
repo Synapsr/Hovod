@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  chapterDraftCanSave,
   chapterDraftReducer,
+  chapterDraftUnsaved,
   cleanCueInput,
   cleanCueText,
   draftsAfterSave,
@@ -275,4 +277,61 @@ test('transcript text typed while a save runs is never shown as changed elsewher
   // A copy saved elsewhere after this one also ends the wait; saving unchanged text keeps the version.
   assert.equal(saveLanded('v3', landing), true);
   assert.equal(saveLanded('v1', { sent, from: 'v1', saved: 'v1' }), true);
+});
+
+/* ─── Undoing an edit while its save runs ────────────────── */
+
+const withoutRow = (title: string) => ({ type: 'edit' as const, update: (rows: ChapterRow[]) => rows.filter((r) => r.title !== title) });
+
+test('a chapter removed again while its save runs stays unsaved, in either landing order', () => {
+  const sent = [...v1.chapters, chapter('Removed during save', 45)];
+  const stored = { chapters: sent, version: 'v2' };
+  for (const order of [['loaded', 'saved'], ['saved', 'loaded']] as const) {
+    let state = chapterDraftReducer(initChapterDraft(v1), addRow('Removed during save', 45));
+    state = chapterDraftReducer(state, { type: 'saveStarted', chapters: sent });
+    state = chapterDraftReducer(state, withoutRow('Removed during save'));
+    assert.ok(chapterDraftUnsaved(state), `${order.join(' then ')}: the rows say what is stored now, not what will be`);
+    assert.ok(!chapterDraftCanSave(state), 'no second save while one runs');
+    for (const step of order) {
+      state = chapterDraftReducer(state, { type: step, copy: stored });
+      assert.deepEqual(titles(state), ['Sub A', 'Sub B'], `${order.join(' then ')}: after "${step}" the removal is still on screen`);
+      assert.ok(chapterDraftUnsaved(state), `${order.join(' then ')}: after "${step}" it is still unsaved`);
+    }
+    assert.equal(state.conflict, null);
+    assert.equal(state.base.version, 'v2', 'the next save goes over the copy just stored');
+    assert.ok(chapterDraftCanSave(state), 'and the removal can be saved');
+  }
+});
+
+test('a chapter save that fails after the edit was undone leaves nothing to save', () => {
+  const sent = [...v1.chapters, chapter('X', 40)];
+  let state = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
+  state = chapterDraftReducer(state, { type: 'saveStarted', chapters: sent });
+  state = chapterDraftReducer(state, withoutRow('X'));
+  state = chapterDraftReducer(state, { type: 'saveFailed' });
+  assert.ok(!chapterDraftUnsaved(state));
+  assert.ok(!chapterDraftCanSave(state));
+
+  // Undone during a save while another tab's copy came in: once the save fails, nothing of
+  // this editor is left to choose against, so their copy is shown.
+  let theirs = chapterDraftReducer(initChapterDraft(v1), addRow('X', 40));
+  theirs = chapterDraftReducer(theirs, { type: 'saveStarted', chapters: sent });
+  theirs = chapterDraftReducer(theirs, withoutRow('X'));
+  theirs = chapterDraftReducer(theirs, { type: 'loaded', copy: v2 });
+  assert.deepEqual(theirs.conflict, v2, 'during the save, the undo is a change: their copy waits');
+  theirs = chapterDraftReducer(theirs, { type: 'saveFailed' });
+  assert.equal(theirs.conflict, null);
+  assert.deepEqual(titles(theirs), ['Sub A', 'Sub B', 'Tab1 Chapter']);
+  assert.ok(!chapterDraftUnsaved(theirs));
+});
+
+test('a transcript line restored while its save runs stays a change until that save is over', () => {
+  const draft = { text: 'Line A', base: 'Line A' };
+  assert.equal(segmentState('Line A', draft), 'clean', 'no save running: nothing to save');
+  assert.equal(segmentState('Line A', draft, 'Sent line'), 'edited', 'the server is about to hold "Sent line"');
+  assert.equal(segmentState('Sent line', draft, 'Sent line'), 'edited', 'the save landed: still to save, not changed elsewhere');
+  assert.equal(segmentState('Line A', draft, 'Line A'), 'clean', 'a save of the same text changes nothing');
+  // Once the save is over the draft starts from what it stored.
+  const after = draftsAfterSave({ 0: draft }, { 0: { text: 'Sent line', base: 'Line A' } });
+  assert.equal(segmentState('Sent line', after[0]), 'edited');
 });

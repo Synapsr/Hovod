@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import type { AssetDetail, AssetPublicSettings } from '../../lib/types.js';
 import { useT } from '../../lib/i18n/index.js';
 import { Button, Card, Switch } from '../ui/index.js';
@@ -6,7 +6,7 @@ import { RichTextEditor } from '../RichTextEditor.js';
 import { DEFAULT_PUBLIC_SETTINGS, useUpdateAsset } from './data.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 import { IconImage } from './icons.js';
-import { useReportDirty } from './unsaved.js';
+import { useDescriptionDraft } from './editor-state.js';
 
 const DESCRIPTION_MAX = 2000;
 
@@ -35,36 +35,8 @@ function DescriptionCard({ asset }: { asset: AssetDetail }) {
   const { t } = useT();
   const labelId = useId();
   const update = useUpdateAsset(asset.id);
-  const saved = asset.description ?? '';
-  const [draft, setDraft] = useState(saved);
-  const [state, setState] = useState<SaveState>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const dirty = draft !== saved;
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  useReportDirty('description', dirty);
-
-  // Another tab or the settings dialog changed it: adopt it unless the user is typing.
-  useEffect(() => {
-    if (state !== 'dirty' && state !== 'saving') setDraft(saved);
-    // Only when the saved value changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved]);
-
-  const save = () => {
-    if (update.isPending) return;
-    const sent = draft;
-    setState('saving');
-    setError(null);
-    update.mutate({ description: sent }, {
-      // Text typed while the save was running is kept, and still unsaved.
-      onSuccess: () => setState(draftRef.current !== sent ? 'dirty' : 'saved'),
-      onError: (err) => {
-        setState('error');
-        setError(err instanceof Error && err.message ? err.message : null);
-      },
-    });
-  };
+  const description = useDescriptionDraft(asset.description ?? '', (text) => update.mutateAsync({ description: text }));
+  const { error } = description;
 
   return (
     <Card>
@@ -72,32 +44,25 @@ function DescriptionCard({ asset }: { asset: AssetDetail }) {
       <p className="mt-1 text-[13px] text-fg-muted">{t.videoDetail.descriptionHint}</p>
       <div className="mt-3">
         <RichTextEditor
-          value={draft}
-          onChange={(html) => {
-            setDraft(html);
-            setState((prev) => (prev === 'saving' ? prev : html !== saved ? 'dirty' : 'idle'));
-          }}
+          value={description.draft}
+          onChange={description.edit}
           placeholder={t.videoSettings.descriptionPlaceholder}
           maxLength={DESCRIPTION_MAX}
           labelledBy={labelId}
         />
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-        <SaveStatus state={state} error={error} className="mr-auto" />
-        {dirty && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={update.isPending}
-            onClick={() => {
-              setDraft(saved);
-              setState('idle');
-            }}
-          >
+        <SaveStatus
+          state={description.status}
+          error={error instanceof Error && error.message ? error.message : null}
+          className="mr-auto"
+        />
+        {description.unsaved && (
+          <Button variant="ghost" size="sm" disabled={description.saving} onClick={description.discard}>
             {t.videoDetail.discard}
           </Button>
         )}
-        <Button variant="primary" size="sm" onClick={save} disabled={!dirty} loading={update.isPending}>
+        <Button variant="primary" size="sm" onClick={description.save} disabled={!description.canSave} loading={description.saving}>
           {t.common.save}
         </Button>
       </div>

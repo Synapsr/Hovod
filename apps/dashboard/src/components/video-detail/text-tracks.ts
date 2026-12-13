@@ -45,7 +45,10 @@ export interface SegmentDraft {
  * - `stale`: the stored text changed but the draft holds no change of its own,
  *   so the stored text is shown.
  * `pending` is the text of a save still running: the stored text becoming it
- * is that save landing, not a change from elsewhere.
+ * is that save landing, not a change from elsewhere. Until it lands, a draft
+ * that says what is stored but not what is being sent (an edit undone during
+ * the save) is still a change: once the save lands, the stored text is the sent
+ * one.
  */
 export type SegmentState = 'clean' | 'edited' | 'conflict' | 'stale';
 
@@ -53,7 +56,7 @@ export function segmentState(stored: string, draft: SegmentDraft | undefined, pe
   if (!draft) return 'clean';
   const now = cleanCueText(stored);
   const mine = cleanCueText(draft.text);
-  if (mine === now) return 'clean';
+  if (mine === now) return pending !== undefined && cleanCueText(pending) !== now ? 'edited' : 'clean';
   if (now === draft.base || (pending !== undefined && now === cleanCueText(pending))) return 'edited';
   return mine === draft.base ? 'stale' : 'conflict';
 }
@@ -194,6 +197,21 @@ export function initChapterDraft(copy: ChapterCopy): ChapterDraft {
   return { rows: toChapterRows(copy.chapters), base: copy, conflict: null, reloads: 0, pending: null };
 }
 
+/**
+ * True while the rows hold something the stored chapters will not: an edit
+ * over the copy they start from, or, while a save runs, anything that differs
+ * from the list it sends (that list is what will be stored once it lands, so
+ * an edit undone during the save is still a change to save).
+ */
+export function chapterDraftUnsaved(state: ChapterDraft): boolean {
+  return !sameChapters(state.rows, state.base.chapters) || (state.pending !== null && !sameChapters(state.rows, state.pending));
+}
+
+/** Save is offered once no save is running and no newer copy waits for a choice. */
+export function chapterDraftCanSave(state: ChapterDraft): boolean {
+  return state.pending === null && state.conflict === null && !sameChapters(state.rows, state.base.chapters);
+}
+
 const replaceWith = (state: ChapterDraft, copy: ChapterCopy): ChapterDraft => ({
   ...state,
   rows: toChapterRows(copy.chapters),
@@ -213,8 +231,9 @@ export function chapterDraftReducer(state: ChapterDraft, action: ChapterDraftAct
     case 'edit': {
       const rows = action.update(state.rows);
       const { conflict } = state;
-      // Edits undone while a newer copy waits: nothing of theirs to choose against.
-      if (conflict && sameChapters(rows, state.base.chapters)) return replaceWith(state, conflict);
+      // Edits undone while a newer copy waits: nothing of theirs to choose against
+      // (during a save, undoing is itself a change against what it sends).
+      if (conflict && !state.pending && sameChapters(rows, state.base.chapters)) return replaceWith(state, conflict);
       if (conflict && sameChapters(rows, conflict.chapters)) return { ...state, rows, base: conflict, conflict: null };
       return { ...state, rows };
     }
@@ -223,15 +242,14 @@ export function chapterDraftReducer(state: ChapterDraft, action: ChapterDraftAct
       const { base, rows, pending } = state;
       const latest = state.conflict ?? base;
       if (copy.version === latest.version && sameChapterLists(copy.chapters, latest.chapters)) return state;
+      // This editor's own save: the rows stay as they are now, with whatever
+      // was changed meanwhile (an undone edit included) still to save.
+      if (pending && sameChapterLists(copy.chapters, pending)) return { ...state, base: copy, conflict: null };
       // No edit in the rows: show the newer copy.
-      if (sameChapters(rows, base.chapters)) return replaceWith(state, copy);
+      if (!chapterDraftUnsaved(state)) return replaceWith(state, copy);
       // The edits already say what is stored, or what is stored is still what
-      // they were made from (saved again unchanged), or it is this editor's save.
-      if (
-        sameChapters(rows, copy.chapters)
-        || sameChapterLists(copy.chapters, base.chapters)
-        || (pending && sameChapterLists(copy.chapters, pending))
-      ) {
+      // they were made from (saved again unchanged).
+      if (sameChapters(rows, copy.chapters) || sameChapterLists(copy.chapters, base.chapters)) {
         return { ...state, base: copy, conflict: null };
       }
       return { ...state, conflict: copy };
@@ -245,8 +263,13 @@ export function chapterDraftReducer(state: ChapterDraft, action: ChapterDraftAct
       const landed = conflict && (conflict.version === copy.version || sameChapterLists(conflict.chapters, copy.chapters));
       return { ...state, base: copy, conflict: landed ? null : conflict, pending: null };
     }
-    case 'saveFailed':
-      return { ...state, pending: null };
+    case 'saveFailed': {
+      // Nothing was stored: the rows are compared with the copy they started from again.
+      const failed = { ...state, pending: null };
+      // Edits undone during the save while a newer copy waits: nothing of theirs to choose against.
+      if (failed.conflict && sameChapters(failed.rows, failed.base.chapters)) return replaceWith(failed, failed.conflict);
+      return failed;
+    }
     case 'loadTheirs':
       return state.conflict ? replaceWith(state, state.conflict) : state;
     case 'keepMine':

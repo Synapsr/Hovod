@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import type { Chapter } from '../../lib/types.js';
 import { formatTime } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
 import { Button, IconButton, IconCircleAlert, IconPlus, IconTrash, cn } from '../ui/index.js';
-import { SaveStatus, type SaveState } from './SaveStatus.js';
+import { SaveStatus } from './SaveStatus.js';
 import { IconPlay } from './icons.js';
-import { chapterDraftReducer, initChapterDraft, newChapterRow, newChapterStart, sameChapters, startOf, type ChapterCopy, type ChapterRow } from './text-tracks.js';
-import { useReportDirty } from './unsaved.js';
+import { useChapterDraft } from './editor-state.js';
+import { newChapterRow, newChapterStart, startOf, type ChapterCopy, type ChapterRow } from './text-tracks.js';
 
 interface ChapterEditorProps {
   chapters: Chapter[];
@@ -32,32 +32,18 @@ interface ChapterEditorProps {
  */
 export function ChapterEditor({ chapters, version, durationSec, onSave, describeError, onSeek, videoRef }: ChapterEditorProps) {
   const { t } = useT();
-  const [draft, dispatch] = useReducer(chapterDraftReducer, { chapters, version }, initChapterDraft);
-  const { rows, base, conflict } = draft;
-  const [state, setState] = useState<SaveState>('idle');
-  const [error, setError] = useState<string | null>(null);
+  const editor = useChapterDraft({ chapters, version, onSave });
+  const { draft, dispatch, unsaved, canSave, status } = editor;
+  const { rows, conflict } = draft;
   /** Rows whose problems are shown: left once (blur), or all after a save attempt. */
   const [shown, setShown] = useState<ReadonlySet<number>>(() => new Set());
   const [showAll, setShowAll] = useState(false);
-  const saving = useRef(false);
-
-  useEffect(() => {
-    dispatch({ type: 'loaded', copy: { chapters, version } });
-  }, [chapters, version]);
 
   // Rows replaced by a stored copy start without problems shown.
   useEffect(() => {
     setShown(new Set());
     setShowAll(false);
   }, [draft.reloads]);
-
-  // A newer copy to choose against replaces the "save failed" message.
-  useEffect(() => {
-    if (conflict) {
-      setError(null);
-      setState((s) => (s === 'error' ? 'idle' : s));
-    }
-  }, [conflict]);
 
   const duration = durationSec ?? Infinity;
 
@@ -75,11 +61,8 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
     return out;
   }, [rows, duration, t]);
 
-  const dirty = !sameChapters(rows, base.chapters);
-  useReportDirty('chapters', dirty);
-
   const edit = (key: number, patch: Partial<ChapterRow>) => {
-    if (state === 'saved' || state === 'error') setState('idle');
+    editor.touched();
     // A retyped time no longer refers to the loaded sub-second start.
     const extra = patch.start !== undefined ? { exact: undefined } : {};
     dispatch({ type: 'edit', update: (prev) => prev.map((r) => (r.key === key ? { ...r, ...patch, ...extra } : r)) });
@@ -92,11 +75,10 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
     dispatch({ type: 'edit', update: (prev) => [...prev, newChapterRow(at)] });
   };
 
-  const save = async () => {
-    if (saving.current || conflict) return;
+  const save = () => {
+    if (!canSave) return;
     setShowAll(true);
     if (problems.size > 0) return;
-    saving.current = true;
     const sorted = rows
       .map((r) => ({ title: r.title.trim(), startTime: startOf(r)! }))
       .sort((a, b) => a.startTime - b.startTime);
@@ -104,25 +86,10 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
       ...c,
       endTime: i + 1 < sorted.length ? sorted[i + 1].startTime : durationSec ?? c.startTime,
     }));
-    setState('saving');
-    setError(null);
-    // The save's own copy may be loaded before or after it resolves: the
-    // reducer knows it either way. Rows edited meanwhile stay to save.
-    dispatch({ type: 'saveStarted', chapters: next });
-    try {
-      const saved = await onSave(next, base.version);
-      dispatch({ type: 'saved', copy: saved });
-      setState('saved');
-    } catch (err) {
-      dispatch({ type: 'saveFailed' });
-      setState('error');
-      setError(describeError(err));
-    } finally {
-      saving.current = false;
-    }
+    void editor.save(next);
   };
 
-  const status: SaveState = state === 'saving' || state === 'error' ? state : dirty ? 'dirty' : state === 'saved' ? 'saved' : 'idle';
+  const error = status === 'error' ? describeError(editor.error) : null;
   const visibleProblems = [...problems.keys()].filter((key) => showAll || shown.has(key));
 
   return (
@@ -193,7 +160,7 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
       {conflict && (
         <ChapterConflict
           chapters={conflict.chapters}
-          onLoadTheirs={() => { dispatch({ type: 'loadTheirs' }); setState('idle'); }}
+          onLoadTheirs={() => { dispatch({ type: 'loadTheirs' }); editor.setState('idle'); }}
           onKeepMine={() => dispatch({ type: 'keepMine' })}
         />
       )}
@@ -209,17 +176,12 @@ export function ChapterEditor({ chapters, version, durationSec, onSave, describe
           error={visibleProblems.length > 0 ? t.videoDetail.fixChapters : error}
           className="mr-auto"
         />
-        {dirty && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={state === 'saving'}
-            onClick={() => { dispatch({ type: 'discard' }); setState('idle'); }}
-          >
+        {unsaved && (
+          <Button variant="ghost" size="sm" disabled={editor.saving} onClick={editor.discard}>
             {t.videoDetail.discard}
           </Button>
         )}
-        <Button variant="primary" size="sm" onClick={save} disabled={!dirty || !!conflict} loading={state === 'saving'}>
+        <Button variant="primary" size="sm" onClick={save} disabled={!canSave} loading={editor.saving}>
           {t.videoDetail.saveChapters}
         </Button>
       </div>
