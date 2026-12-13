@@ -187,13 +187,14 @@ The signed-in user, their current organization, and the server's mode.
 
 ### `PATCH /v1/auth/me`
 
-Updates the signed-in user's preferences. Today only the interface language:
+Updates the signed-in user's profile: the display name, the interface language, or both. Send at least one field.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `locale` | string \| null | yes | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
+| `name` | string | no | Display name, 1 to 255 characters after trimming |
+| `locale` | string \| null | no | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
 
-**Response** `200`: `{ "data": { "user": { "id": "u1…", "locale": "pl" } } }`. The dashboard calls it when the language is changed from the account menu, and applies the saved value at sign-in on any device. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (unknown language or field), `401`.
+**Response** `200`: `{ "data": { "user": { "id": "u1…", "name": "Alex Martin", "locale": "pl" } } }`. The dashboard calls it from Settings → Account and when the language is changed from the account menu, and applies the saved language at sign-in on any device. Renaming does not sign other devices out. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (empty body, empty name, unknown language or field), `401`.
 
 ### `POST /v1/auth/switch-org`
 
@@ -201,7 +202,7 @@ Updates the signed-in user's preferences. Today only the interface language:
 
 ### `POST /v1/auth/change-password`
 
-`{ currentPassword, newPassword }` → `{ data: { success: true, token } }`. Increments `token_version`, so every other session is signed out. `401` when the current password is wrong.
+`{ currentPassword, newPassword }` → `{ data: { success: true, token } }`. Increments `token_version`, so every other session is signed out. `401 { error, code: "invalid_password" }` when the current password is wrong (the session itself stays valid).
 
 ### `POST /v1/auth/logout-all`
 

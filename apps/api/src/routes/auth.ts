@@ -13,7 +13,7 @@ import { startCheckout } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
-import { appLocaleSchema, publicLocale, setUserLocale, updateMeBody } from '../services/user-locale.js';
+import { appLocaleSchema, publicLocale, updateMeBody, updateUserProfile } from '../services/user-locale.js';
 
 const signupBody = z.object({
   email: z.string().email().max(255),
@@ -289,15 +289,15 @@ export async function authRoutes(app: FastifyInstance) {
     };
   });
 
-  /* ─── Update the current user (interface language) ──────── */
+  /* ─── Update the current user (display name, interface language) ── */
   app.patch('/v1/auth/me', async (request) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
     const body = updateMeBody.parse(request.body ?? {});
 
-    const saved = await setUserLocale(db, request.userId, body.locale);
+    const saved = await updateUserProfile(db, request.userId, body);
     if (!saved.found) throw new AppError(404, 'User not found');
 
-    return { data: { user: { id: request.userId, locale: saved.locale } } };
+    return { data: { user: { id: request.userId, name: saved.name, locale: saved.locale } } };
   });
 
   /* ─── Change password ──────────────────────────────────── */
@@ -312,7 +312,8 @@ export async function authRoutes(app: FastifyInstance) {
 
     const [user] = await db.select().from(users).where(eq(users.id, request.userId)).limit(1);
     if (!user || !verifyPassword(body.currentPassword, user.passwordHash)) {
-      throw new AppError(401, 'Current password is incorrect');
+      // The code tells the dashboard this 401 is a wrong password, not an expired session.
+      throw new AppError(401, 'Current password is incorrect', 'invalid_password');
     }
 
     // Bumping token_version invalidates every token minted before this call —

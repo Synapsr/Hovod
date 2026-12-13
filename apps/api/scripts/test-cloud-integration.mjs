@@ -130,11 +130,19 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.user.locale, 'pl'); ok('/v1/auth/me returns the saved locale');
     r = await api(port, 'POST', '/v1/auth/login', { email: 'owner@example.test', password: 'password123' });
     assert.equal(r.json.data.user.locale, 'pl'); ok('login (another device) returns the saved locale');
-    for (const body of [{ locale: 'xx' }, { locale: 'en-US' }, { locale: 'fr', name: 'x' }, {}]) {
+    for (const body of [{ locale: 'xx' }, { locale: 'en-US' }, { locale: 'fr', email: 'x@example.test' }, {}, { name: '  ' }]) {
       r = await api(port, 'PATCH', '/v1/auth/me', body, token);
       assert.equal(r.status, 400, JSON.stringify(body));
     }
-    ok('PATCH /v1/auth/me rejects unknown languages and fields → 400');
+    ok('PATCH /v1/auth/me rejects unknown languages, empty names and other fields → 400');
+    r = await api(port, 'PATCH', '/v1/auth/me', { name: '  Owner Renamed ' }, token);
+    assert.equal(r.status, 200); assert.equal(r.json.data.user.name, 'Owner Renamed'); assert.equal(r.json.data.user.locale, 'pl');
+    r = await api(port, 'GET', '/v1/auth/me', undefined, token);
+    assert.equal(r.json.data.user.name, 'Owner Renamed'); ok('PATCH /v1/auth/me { name } saves the display name (trimmed), keeps the language');
+    r = await api(port, 'POST', '/v1/auth/change-password', { currentPassword: 'wrong-password', newPassword: 'password456' }, token);
+    assert.equal(r.status, 401); assert.equal(r.json.code, 'invalid_password');
+    r = await api(port, 'GET', '/v1/auth/me', undefined, token);
+    assert.equal(r.status, 200); ok('change-password with a wrong current password → 401 { code: invalid_password }, session kept');
     r = await api(port, 'PATCH', '/v1/auth/me', { locale: 'fr' });
     assert.equal(r.status, 401); ok('PATCH /v1/auth/me without a session → 401');
     r = await api(port, 'PATCH', '/v1/auth/me', { locale: null }, token);
