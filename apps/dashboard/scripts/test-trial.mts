@@ -109,7 +109,7 @@ let vite: ViteDevServer;
 let createElement: any, renderToString: (node: unknown) => string, PlanCards: any, SubscriptionCard: any;
 
 before(async () => {
-  vite = await createServer({ root, logLevel: 'error', appType: 'custom', plugins: [deps], server: { middlewareMode: true, hmr: false } });
+  vite = await createServer({ root, logLevel: 'error', appType: 'custom', plugins: [deps], server: { middlewareMode: true, hmr: false, ws: false, watch: null } });
   ({ createElement, renderToString } = await vite.ssrLoadModule(DEPS));
   ({ PlanCards } = await vite.ssrLoadModule('/src/components/PlanCards.tsx'));
   ({ SubscriptionCard } = await vite.ssrLoadModule('/src/components/settings/SubscriptionCard.tsx'));

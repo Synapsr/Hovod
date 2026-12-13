@@ -32,7 +32,7 @@ let vite: ViteDevServer;
 let createElement: any, renderToString: (node: unknown) => string, rq: any, AssetAnalytics: any, I18nProvider: any;
 
 before(async () => {
-  vite = await createServer({ root, logLevel: 'error', appType: 'custom', plugins: [deps], server: { middlewareMode: true, hmr: false } });
+  vite = await createServer({ root, logLevel: 'error', appType: 'custom', plugins: [deps], server: { middlewareMode: true, hmr: false, ws: false, watch: null } });
   ({ createElement, renderToString, rq } = await vite.ssrLoadModule(DEPS));
   ({ AssetAnalytics } = await vite.ssrLoadModule('/src/components/AssetAnalytics.tsx'));
   ({ I18nProvider } = await vite.ssrLoadModule('/src/lib/i18n/index.ts'));
