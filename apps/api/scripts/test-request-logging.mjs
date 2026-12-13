@@ -40,3 +40,33 @@ test('request logs contain route patterns and request ids, including on errors a
   assert.equal(new Set(requests.map((log) => log.reqId)).size, 3);
   assert.equal(logs.find((log) => log.level === 50)?.reqId, requests[1].reqId);
 });
+
+test('500 logs keep diagnostics without credentials or provider payloads', async (t) => {
+  let output = '';
+  const app = createServer({ write(line) { output += line; } });
+  t.after(() => app.close());
+
+  app.get('/fail', async function databaseFailure() {
+    const message = [
+      'database unavailable', 'https://storage.example/secret-file?X-Amz-Signature=secret-signature',
+      '/invite/secret-invite', '/reset-password/secret-reset', '?key=secret-query',
+      'Bearer secret-bearer', 'mk_live_secret-key', 'eyJabc.secret-jwt.xyz',
+      'X-Amz-Signature=secret-detached', 'secret-' + 'x'.repeat(36),
+    ].join(' ');
+    const error = Object.assign(new Error(message), {
+      code: 'ECONNREFUSED', statusCode: 500, input: 'secret-input', rawPacket: 'secret-packet',
+    });
+    error.stack += '\n    at fetch (https://example.test/secret-stack:1:2)';
+    throw error;
+  });
+
+  assert.equal((await app.inject('/fail')).statusCode, 500);
+  assert.doesNotMatch(output, /secret-|example\.test|storage\.example/);
+  const logs = output.trim().split('\n').map((line) => JSON.parse(line));
+  const { err } = logs.find((log) => log.msg === 'request failed');
+  assert.equal(err.type, 'Error');
+  assert.equal(err.code, 'ECONNREFUSED');
+  assert.equal(err.statusCode, 500);
+  assert.match(err.message, /^database unavailable/);
+  assert.match(err.stack, /at .*databaseFailure .*test-request-logging\.mjs:\d+:\d+/);
+});

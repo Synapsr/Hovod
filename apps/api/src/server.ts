@@ -1,6 +1,32 @@
 import Fastify, { type FastifyLoggerOptions, type FastifyRequest } from 'fastify';
 import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 
+function redactDiagnostic(text: string): string {
+  return text
+    .replace(/\b(?!file:)[a-z][\w+.-]{0,20}:\/\/\S+|\?\S+/gi, '[URL]')
+    .replace(/\b(?:invitations|invite|reset-password)\/\S+/gi, '[URL]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+|(?:mk_live_|sk_live_|sk_test_|whsec_)[\w*-]+/g, '[REDACTED]')
+    .replace(/\b(?:x-amz-signature|signature|api[-_]?key|token)["']?\s*[:=]\s*["']?[^\s"',}]+/gi, '[REDACTED]')
+    // Invitation and password-reset tokens are 32 random bytes in base64url.
+    .replace(/(?<![\w-])[\w-]{43}(?![\w-])/g, '[REDACTED]')
+    // Preserve local JS/TS source locations in stack frames.
+    .replace(/(^|[\s"'(=:])\/\S+/g, (path, prefix) =>
+      /\.[cm]?[jt]s:\d+:\d+\)?$/.test(path) ? path : prefix + '[URL]');
+}
+
+function serializeRequestError(error: unknown) {
+  if (!(error instanceof Error)) return { type: 'Error' };
+  const { code, statusCode } = error as Error & { code?: unknown; statusCode?: unknown };
+  return {
+    type: error.constructor.name,
+    code: typeof code === 'string' ? redactDiagnostic(code) : typeof code === 'number' ? code : undefined,
+    statusCode: typeof statusCode === 'number' ? statusCode : undefined,
+    message: typeof error.message === 'string' ? redactDiagnostic(error.message) : undefined,
+    stack: typeof error.stack === 'string' ? redactDiagnostic(error.stack) : undefined,
+  };
+}
+
 export function createServer(stream?: FastifyLoggerOptions['stream']) {
   const app = Fastify({
     logger: { ...loggerOptions, stream },
@@ -18,9 +44,9 @@ export function createServer(stream?: FastifyLoggerOptions['stream']) {
         method: request.method,
         route: request.routeOptions?.url ?? 'unmatched',
       }),
-      err: (error: unknown) => ({ type: error instanceof Error ? error.constructor.name : 'Error' }),
+      err: serializeRequestError,
       // Fastify can interpolate a raw path into a warning after a double send.
-      msg: (message: string) => typeof message === 'string' && message.includes('/') ? 'Request diagnostic omitted' : message,
+      msg: (message: string) => typeof message === 'string' ? redactDiagnostic(message) : message,
     },
   }));
 
