@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../lib/api.js';
 import { useT } from '../lib/i18n/index.js';
@@ -14,6 +14,10 @@ import { OverviewTab } from '../components/video-detail/OverviewTab.js';
 import { CaptionsTab } from '../components/video-detail/CaptionsTab.js';
 import { CommentsTab } from '../components/video-detail/CommentsTab.js';
 import { DeveloperTab } from '../components/video-detail/DeveloperTab.js';
+import { DirtyReportProvider, useDirtyRegistry, useLeaveGuard } from '../components/video-detail/unsaved.js';
+
+const TAB_VALUES = ['overview', 'analytics', 'captions', 'comments', 'developer'] as const;
+type TabValue = (typeof TAB_VALUES)[number];
 
 export function VideoDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -28,6 +32,30 @@ export function VideoDetailPage() {
   const [subtitlesVersion, setSubtitlesVersion] = useState(0);
   const [posterVersion, setPosterVersion] = useState(0);
   const [thumbnailOpen, setThumbnailOpen] = useState(false);
+
+  /*
+   * The tab lives in `?tab=` and each switch is a history entry, so Back and
+   * Forward step through tabs. Unsaved edits in a tab (description, transcript,
+   * chapters) are confirmed before any switch, link, Back/Forward or close.
+   */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const tab: TabValue = TAB_VALUES.includes(rawTab as TabValue) ? (rawTab as TabValue) : 'overview';
+  const { dirty, report } = useDirtyRegistry();
+  const { guard, dialog: leaveDialog } = useLeaveGuard(dirty);
+  const changeTab = useCallback((next: string) => {
+    if (next === tab) return;
+    guard(
+      () => setSearchParams((prev) => {
+        const p = new URLSearchParams(prev);
+        if (next === 'overview') p.delete('tab');
+        else p.set('tab', next);
+        return p;
+      }),
+      // Arrow keys moved focus to the refused tab: give it back to the open one.
+      () => requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()),
+    );
+  }, [tab, guard, setSearchParams]);
 
   /** Jump the player to a moment, bringing it into view when it is scrolled away. */
   const seek = useCallback((time: number) => {
@@ -99,29 +127,32 @@ export function VideoDetailPage() {
         <DetailsCard asset={asset} />
       </div>
 
-      <Tabs param="tab" items={tabs} label={t.videoDetail.sections} className="mt-8">
-        <TabPanel value="overview" className="pt-6">
-          <OverviewTab asset={asset} onChangeThumbnail={() => setThumbnailOpen(true)} posterVersion={posterVersion} />
-        </TabPanel>
-        <TabPanel value="analytics" className="pt-6">
-          <AssetAnalytics assetId={asset.id} />
-        </TabPanel>
-        <TabPanel value="captions" className="pt-6">
-          <CaptionsTab
-            asset={asset}
-            playback={playbackQuery.data}
-            videoRef={videoRef}
-            onSeek={seek}
-            onSubtitlesChanged={() => setSubtitlesVersion(Date.now())}
-          />
-        </TabPanel>
-        <TabPanel value="comments" className="pt-6">
-          <CommentsTab asset={asset} onSeek={seek} />
-        </TabPanel>
-        <TabPanel value="developer" className="pt-6">
-          <DeveloperTab asset={asset} manifestUrl={playbackQuery.data?.manifestUrl ?? ''} />
-        </TabPanel>
-      </Tabs>
+      <DirtyReportProvider value={report}>
+        <Tabs value={tab} onValueChange={changeTab} items={tabs} label={t.videoDetail.sections} className="mt-8">
+          <TabPanel value="overview" className="pt-6">
+            <OverviewTab asset={asset} onChangeThumbnail={() => setThumbnailOpen(true)} posterVersion={posterVersion} />
+          </TabPanel>
+          <TabPanel value="analytics" className="pt-6">
+            <AssetAnalytics assetId={asset.id} />
+          </TabPanel>
+          <TabPanel value="captions" className="pt-6">
+            <CaptionsTab
+              asset={asset}
+              playback={playbackQuery.data}
+              videoRef={videoRef}
+              onSeek={seek}
+              onSubtitlesChanged={() => setSubtitlesVersion(Date.now())}
+            />
+          </TabPanel>
+          <TabPanel value="comments" className="pt-6">
+            <CommentsTab asset={asset} onSeek={seek} />
+          </TabPanel>
+          <TabPanel value="developer" className="pt-6">
+            <DeveloperTab asset={asset} manifestUrl={playbackQuery.data?.manifestUrl ?? ''} />
+          </TabPanel>
+        </Tabs>
+      </DirtyReportProvider>
+      {leaveDialog}
 
       {thumbnailOpen && (
         <ThumbnailModal

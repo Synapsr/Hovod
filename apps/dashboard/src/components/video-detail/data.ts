@@ -93,32 +93,100 @@ export function useProcessAsset(id: string) {
   });
 }
 
-/* ─── Text tracks (public files on the storage) ─────────── */
+/* ─── Text tracks (transcript, chapters) ────────────────── */
 
-/** `?v=` busts the storage cache after an edit, so the new file is read back. */
-async function fetchJson<T>(url: string, version: number): Promise<T> {
-  const res = await fetch(version ? `${url}${url.includes('?') ? '&' : '?'}v=${version}` : url);
-  if (!res.ok) throw new Error(`Request failed (${res.status})`);
-  return res.json() as Promise<T>;
-}
+/**
+ * Read through the API, so a read is always fresh (never a cached storage
+ * copy), and keyed by asset so nothing leaks from one video to another. Each
+ * read carries the stored file's `version`; a save sends it back and the API
+ * refuses it (409 `version_conflict`) when the file changed in the meantime.
+ */
+export const transcriptKey = (assetId: string) => ['transcript', assetId] as const;
+export const chaptersKey = (assetId: string) => ['chapters', assetId] as const;
 
-export function useTranscript(url: string | null | undefined, version: number) {
+export interface TranscriptData { transcript: Transcript | null; version: string | null }
+export interface ChaptersData { chapters: Chapter[]; version: string | null }
+
+const TRACK_QUERY = {
+  // Fetched again on every mount of the tab, never served stale from an earlier visit.
+  staleTime: 0,
+  // A background refetch while someone types would only be noise: the save checks the version.
+  refetchOnWindowFocus: false,
+  retry: 1,
+} as const;
+
+export function useTranscript(assetId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['transcript', url, version],
-    queryFn: () => fetchJson<Transcript>(url!, version),
-    enabled: !!url,
-    staleTime: Infinity,
-    retry: 1,
+    queryKey: transcriptKey(assetId),
+    queryFn: () => api<TranscriptData>(`/v1/assets/${assetId}/transcript`),
+    enabled,
+    ...TRACK_QUERY,
   });
 }
 
-export function useChapters(url: string | null | undefined, version: number) {
+export function useChapters(assetId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['chapters', url, version],
-    queryFn: async () => (await fetchJson<{ chapters?: Chapter[] }>(url!, version)).chapters ?? [],
-    enabled: !!url,
-    staleTime: Infinity,
-    retry: 1,
+    queryKey: chaptersKey(assetId),
+    queryFn: async () => {
+      const data = await api<ChaptersData>(`/v1/assets/${assetId}/chapters`);
+      return { chapters: Array.isArray(data.chapters) ? data.chapters : [], version: data.version ?? null };
+    },
+    enabled,
+    ...TRACK_QUERY,
+  });
+}
+
+/** True for the API's answer to a save made from an outdated copy. */
+export function isVersionConflict(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && (err.code === 'version_conflict' || err.code === 'save_in_progress');
+}
+
+/**
+ * Saves a transcript (and the subtitles made from it) from the version it was
+ * edited from. On success the cache holds what was saved and is read back
+ * fresh; on a conflict the latest copy is loaded so the edit can be redone on it.
+ */
+export function useSaveTranscript(assetId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ transcript, version }: { transcript: Transcript; version: string | null }) => {
+      const res = await api<{ version: string | null }>(`/v1/assets/${assetId}/transcript`, {
+        method: 'PATCH',
+        body: JSON.stringify({ transcript, version }),
+      });
+      return { transcript, version: res.version ?? null };
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<TranscriptData>(transcriptKey(assetId), saved);
+      void queryClient.invalidateQueries({ queryKey: transcriptKey(assetId) });
+      void queryClient.invalidateQueries({ queryKey: ['playback-info'] });
+    },
+    onError: (err) => {
+      if (isVersionConflict(err)) void queryClient.invalidateQueries({ queryKey: transcriptKey(assetId) });
+    },
+  });
+}
+
+export function useSaveChapters(assetId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ chapters, version }: { chapters: Chapter[]; version: string | null }) => {
+      const res = await api<{ version: string | null }>(`/v1/assets/${assetId}/chapters`, {
+        method: 'PATCH',
+        body: JSON.stringify({ chapters, version }),
+      });
+      return { chapters, version: res.version ?? null };
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<ChaptersData>(chaptersKey(assetId), saved);
+      void queryClient.invalidateQueries({ queryKey: chaptersKey(assetId) });
+      // The first save of a video without AI records a run: the player and the AI card read it.
+      void queryClient.invalidateQueries({ queryKey: ['playback-info'] });
+      void queryClient.invalidateQueries({ queryKey: assetKey(assetId) });
+    },
+    onError: (err) => {
+      if (isVersionConflict(err)) void queryClient.invalidateQueries({ queryKey: chaptersKey(assetId) });
+    },
   });
 }
 

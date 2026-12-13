@@ -1,7 +1,6 @@
 import { useState, type RefObject } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import type { AssetDetail, Chapter, PlaybackData, Transcript } from '../../lib/types.js';
-import { api } from '../../lib/api.js';
+import { ApiError } from '../../lib/api.js';
 import { useT } from '../../lib/i18n/index.js';
 import type { Translations } from '../../lib/i18n/index.js';
 import { useServerConfig } from '../../lib/server-config.js';
@@ -17,10 +16,9 @@ import {
   IconInfo,
   Skeleton,
   Spinner,
-  buttonClasses,
   useToast,
 } from '../ui/index.js';
-import { useChapters, useProcessAsset, useTranscript } from './data.js';
+import { isVersionConflict, useChapters, useProcessAsset, useSaveChapters, useSaveTranscript, useTranscript } from './data.js';
 import { TranscriptEditor } from './TranscriptEditor.js';
 import { ChapterEditor } from './ChapterEditor.js';
 import { IconCaptions, IconRotate } from './icons.js';
@@ -34,33 +32,73 @@ interface CaptionsTabProps {
   onSubtitlesChanged: () => void;
 }
 
+/** `?v=` so a download right after an edit never gets a cached copy. */
+function withVersion(url: string, version: string | null) {
+  return version ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}` : url;
+}
+
+function fileName(title: string, fallback: string) {
+  const base = title.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 80);
+  return `${base || fallback}.vtt`;
+}
+
 export function CaptionsTab({ asset, playback, videoRef, onSeek, onSubtitlesChanged }: CaptionsTabProps) {
   const { t } = useT();
-  const queryClient = useQueryClient();
-  const [transcriptVersion, setTranscriptVersion] = useState(0);
-  const [chaptersVersion, setChaptersVersion] = useState(0);
+  const ready = asset.status === 'ready';
   const ai = playback?.ai ?? null;
-  const transcript = useTranscript(ai?.transcriptUrl, transcriptVersion);
-  const chapters = useChapters(ai?.chaptersUrl, chaptersVersion);
+  const transcript = useTranscript(asset.id, ready && !!ai?.transcriptUrl);
+  const chapters = useChapters(asset.id, ready);
+  const saveTranscriptMutation = useSaveTranscript(asset.id);
+  const saveChaptersMutation = useSaveChapters(asset.id);
+  const [downloading, setDownloading] = useState(false);
 
-  if (asset.status !== 'ready') {
+  if (!ready) {
     return <EmptyState icon={<IconCaptions size={28} />} title={t.videoDetail.captionsWhenReady} description={t.videoDetail.captionsWhenReadyHint} />;
   }
   if (!playback) {
     return <Skeleton className="h-48 w-full" />;
   }
 
+  const describeError = (err: unknown) => {
+    if (isVersionConflict(err)) return t.videoDetail.versionConflict;
+    return err instanceof Error && err.message ? err.message : null;
+  };
+
   const saveTranscript = async (next: Transcript) => {
-    await api(`/v1/assets/${asset.id}/transcript`, { method: 'PATCH', body: JSON.stringify({ transcript: next }) });
-    queryClient.setQueryData(['transcript', ai?.transcriptUrl, transcriptVersion + 1], next);
-    setTranscriptVersion((v) => v + 1);
+    await saveTranscriptMutation.mutateAsync({ transcript: next, version: transcript.data?.version ?? null });
     onSubtitlesChanged();
   };
 
   const saveChapters = async (next: Chapter[]) => {
-    await api(`/v1/assets/${asset.id}/chapters`, { method: 'PATCH', body: JSON.stringify({ chapters: next }) });
-    queryClient.setQueryData(['chapters', ai?.chaptersUrl, chaptersVersion + 1], next);
-    setChaptersVersion((v) => v + 1);
+    await saveChaptersMutation.mutateAsync({ chapters: next, version: chapters.data?.version ?? null });
+  };
+
+  /**
+   * The subtitles file, fetched fresh and saved through a blob link: the page
+   * never navigates (a cross-origin file would otherwise open in this tab).
+   */
+  const downloadVtt = async () => {
+    if (!ai?.subtitlesUrl) return;
+    const url = withVersion(ai.subtitlesUrl, transcript.data?.version ?? null);
+    setDownloading(true);
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new ApiError(res.statusText, res.status);
+      const blob = new Blob([await res.blob()], { type: 'text/vtt' });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = fileName(asset.title, asset.id);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch {
+      // Storage without CORS: open the file in a new tab rather than leaving this page.
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -75,35 +113,43 @@ export function CaptionsTab({ asset, playback, videoRef, onSeek, onSubtitlesChan
               <p className="mt-1 text-[13px] text-fg-muted">{t.videoDetail.transcriptHint}</p>
             </div>
             {ai?.subtitlesUrl && (
-              <a href={ai.subtitlesUrl} download className={buttonClasses({ variant: 'ghost', size: 'sm' })}>
-                <IconDownload size={15} />
+              <Button variant="ghost" size="sm" icon={<IconDownload size={15} />} loading={downloading} onClick={downloadVtt}>
                 {t.videoDetail.downloadVtt}
-              </a>
+              </Button>
             )}
           </div>
           {!ai?.transcriptUrl ? (
             <p className="rounded-md border border-dashed border-border-strong px-4 py-8 text-center text-sm text-fg-subtle">{t.videoDetail.noTranscript}</p>
           ) : transcript.isPending ? (
             <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
-          ) : transcript.isError || !transcript.data ? (
+          ) : transcript.isError && !transcript.data ? (
             <LoadError onRetry={() => transcript.refetch()} />
+          ) : !transcript.data?.transcript ? (
+            <p className="rounded-md border border-dashed border-border-strong px-4 py-8 text-center text-sm text-fg-subtle">{t.videoDetail.noTranscript}</p>
           ) : (
-            <TranscriptEditor transcript={transcript.data} onSave={saveTranscript} onSeek={onSeek} videoRef={videoRef} />
+            <TranscriptEditor
+              transcript={transcript.data.transcript}
+              onSave={saveTranscript}
+              describeError={describeError}
+              onSeek={onSeek}
+              videoRef={videoRef}
+            />
           )}
         </Card>
 
         <Card className="h-fit">
           <h2 className="text-base font-bold tracking-[-0.02em] text-fg">{t.videoDetail.chaptersTitle}</h2>
           <p className="mb-3 mt-1 text-[13px] text-fg-muted">{t.videoDetail.chaptersHint}</p>
-          {ai?.chaptersUrl && chapters.isPending ? (
+          {chapters.isPending ? (
             <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
-          ) : ai?.chaptersUrl && (chapters.isError || !chapters.data) ? (
+          ) : chapters.isError && !chapters.data ? (
             <LoadError onRetry={() => chapters.refetch()} />
           ) : (
             <ChapterEditor
-              chapters={chapters.data ?? []}
+              chapters={chapters.data?.chapters ?? []}
               durationSec={asset.durationSec}
               onSave={saveChapters}
+              describeError={describeError}
               onSeek={onSeek}
               videoRef={videoRef}
             />

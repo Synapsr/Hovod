@@ -6,7 +6,7 @@ import { useT } from '../lib/i18n/index.js';
 import type { Translations } from '../lib/i18n/index.js';
 import { Badge, Checkbox, CopyField, IconChevronRight, Input, Modal, ModalBody, Switch, TabPanel, Tabs, buttonClasses } from './ui/index.js';
 import { videoAspect } from './video-detail/media.js';
-import { parseTimecode } from './video-detail/ChapterEditor.js';
+import { parseTimecode } from './video-detail/text-tracks.js';
 import { DEFAULT_PUBLIC_SETTINGS } from './video-detail/data.js';
 import { IconExternalLink } from './video-detail/icons.js';
 

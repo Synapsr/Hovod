@@ -154,9 +154,14 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
             {t.thumbnailModal.resetToAuto}
           </Button>
         ) : <span />}
-        <Button variant="primary" onClick={handleUpload} loading={busy === 'upload'} disabled={!file || busy === 'reset'}>
-          {t.thumbnailModal.setThumbnail}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy !== null}>
+            {t.common.cancel}
+          </Button>
+          <Button variant="primary" onClick={handleUpload} loading={busy === 'upload'} disabled={!file || busy === 'reset'}>
+            {t.thumbnailModal.setThumbnail}
+          </Button>
+        </div>
       </ModalFooter>
     </Modal>
   );

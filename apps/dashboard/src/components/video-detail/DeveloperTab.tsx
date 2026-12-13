@@ -101,6 +101,8 @@ function MetadataEditor({ asset }: { asset: AssetDetail }) {
   const full = entries.length >= METADATA_MAX_KEYS;
 
   const save = (next: Record<string, string>, after?: () => void) => {
+    // One save at a time: a quick double Enter must not send two requests.
+    if (update.isPending) return;
     setState('saving');
     setError(null);
     update.mutate({ metadata: next }, {
@@ -125,8 +127,9 @@ function MetadataEditor({ asset }: { asset: AssetDetail }) {
     }
     setFormError('');
     save({ ...(asset.customMetadata ?? {}), [k]: v }, () => {
-      setKey('');
-      setValue('');
+      // Cleared only if they still hold what was saved.
+      setKey((cur) => (cur.trim() === k ? '' : cur));
+      setValue((cur) => (cur.trim() === v ? '' : cur));
     });
   };
 

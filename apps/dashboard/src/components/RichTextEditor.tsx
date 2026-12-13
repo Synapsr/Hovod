@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -102,8 +102,23 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength, labell
     editor?.commands.focus();
   }, [editor]);
 
-  const applyLink = useCallback((e: FormEvent) => {
-    e.preventDefault();
+  // Escape inside the link bar closes only the bar. Caught on `window` in the
+  // capture phase, i.e. before the document-level listener that closes the
+  // dialog the editor may sit in.
+  const linkBarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!linkOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !linkBarRef.current?.contains(document.activeElement)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeLink();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [linkOpen, closeLink]);
+
+  const applyLink = useCallback(() => {
     if (!editor) return;
     if (!linkDraft.trim()) {
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
@@ -186,20 +201,25 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength, labell
       </div>
 
       {linkOpen && (
-        <form id={linkId} onSubmit={applyLink} className="flex flex-wrap items-center gap-2 px-2 py-2 border-b border-border-strong/40">
+        // Not a <form>: the editor often sits inside one (the settings dialog), and
+        // a nested form would submit the page natively.
+        <div ref={linkBarRef} id={linkId} role="group" aria-label={t.richText.link} className="flex flex-wrap items-center gap-2 px-2 py-2 border-b border-border-strong/40">
           <input
             type="text"
             inputMode="url"
             value={linkDraft}
             onChange={(e) => { setLinkDraft(e.target.value); setLinkError(false); }}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLink(); } }}
+            onKeyDown={(e) => {
+              // Enter applies the link without submitting an enclosing form.
+              if (e.key === 'Enter') { e.preventDefault(); applyLink(); }
+            }}
             placeholder="https://"
             aria-label={t.richText.linkAddress}
             aria-invalid={linkError || undefined}
             autoFocus
             className="h-8 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2.5 text-sm text-fg placeholder:text-fg-faint aria-[invalid=true]:border-danger"
           />
-          <button type="submit" className="h-8 rounded-md bg-accent px-3 text-[13px] font-semibold text-accent-foreground hover:bg-accent-hover">
+          <button type="button" onClick={applyLink} className="h-8 rounded-md bg-accent px-3 text-[13px] font-semibold text-accent-foreground hover:bg-accent-hover">
             {t.richText.applyLink}
           </button>
           {editor.isActive('link') && (
@@ -215,7 +235,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength, labell
             {t.common.cancel}
           </button>
           {linkError && <p role="alert" className="basis-full text-xs font-semibold text-danger">{t.richText.invalidLink}</p>}
-        </form>
+        </div>
       )}
 
       {/* Editor */}

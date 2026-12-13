@@ -86,6 +86,11 @@ export default {
   unsavedChanges: 'Unsaved changes',
   saved: 'Saved',
   saveFailed: 'Could not save',
+  versionConflict: 'This was changed somewhere else since you opened it. The latest version is loaded and your edits are kept: check them and save again.',
+  leaveTitle: 'Discard unsaved changes?',
+  leaveDescription: 'Some edits on this page are not saved yet. If you leave, they are lost.',
+  leaveConfirm: 'Discard changes',
+  leaveCancel: 'Keep editing',
   discard: 'Discard',
   // Captions and chapters
   captionsWhenReady: 'Captions and chapters come after processing',

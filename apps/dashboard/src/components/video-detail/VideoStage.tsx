@@ -102,14 +102,20 @@ function StageFrame({ children, tone = 'neutral', className }: { children: React
 function StatusPanel({ asset }: { asset: AssetDetail }) {
   const { t } = useT();
   const { config } = useServerConfig();
+  const { settings } = useSettings();
   const process = useProcessAsset(asset.id);
   const processError = process.error instanceof ApiError && process.error.status === 409
     ? t.videoDetail.processConflict
     : process.error instanceof Error ? process.error.message || t.videoDetail.retryFailed : null;
 
   const start = () => {
-    // Same defaults as the upload page: every AI step when the server offers AI.
-    process.mutate(config?.aiAvailable ? { aiOptions: { transcription: true, subtitles: true, chapters: true } } : undefined);
+    // The organization's AI defaults (Settings), when the server offers AI.
+    const aiOptions = {
+      transcription: settings.aiAutoTranscribe || settings.aiAutoChapter,
+      subtitles: settings.aiAutoTranscribe,
+      chapters: settings.aiAutoChapter,
+    };
+    process.mutate(config?.aiAvailable ? { aiOptions } : undefined);
   };
 
   if (asset.status === 'uploaded') {

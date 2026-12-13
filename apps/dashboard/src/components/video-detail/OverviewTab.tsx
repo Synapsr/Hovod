@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { AssetDetail, AssetPublicSettings } from '../../lib/types.js';
 import { useT } from '../../lib/i18n/index.js';
 import { Button, Card, Switch } from '../ui/index.js';
@@ -6,6 +6,7 @@ import { RichTextEditor } from '../RichTextEditor.js';
 import { DEFAULT_PUBLIC_SETTINGS, useUpdateAsset } from './data.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 import { IconImage } from './icons.js';
+import { useReportDirty } from './unsaved.js';
 
 const DESCRIPTION_MAX = 2000;
 
@@ -39,6 +40,9 @@ function DescriptionCard({ asset }: { asset: AssetDetail }) {
   const [state, setState] = useState<SaveState>('idle');
   const [error, setError] = useState<string | null>(null);
   const dirty = draft !== saved;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  useReportDirty('description', dirty);
 
   // Another tab or the settings dialog changed it: adopt it unless the user is typing.
   useEffect(() => {
@@ -48,10 +52,13 @@ function DescriptionCard({ asset }: { asset: AssetDetail }) {
   }, [saved]);
 
   const save = () => {
+    if (update.isPending) return;
+    const sent = draft;
     setState('saving');
     setError(null);
-    update.mutate({ description: draft }, {
-      onSuccess: () => setState('saved'),
+    update.mutate({ description: sent }, {
+      // Text typed while the save was running is kept, and still unsaved.
+      onSuccess: () => setState(draftRef.current !== sent ? 'dirty' : 'saved'),
       onError: (err) => {
         setState('error');
         setError(err instanceof Error && err.message ? err.message : null);
@@ -68,7 +75,7 @@ function DescriptionCard({ asset }: { asset: AssetDetail }) {
           value={draft}
           onChange={(html) => {
             setDraft(html);
-            setState(html !== saved ? 'dirty' : 'idle');
+            setState((prev) => (prev === 'saving' ? prev : html !== saved ? 'dirty' : 'idle'));
           }}
           placeholder={t.videoSettings.descriptionPlaceholder}
           maxLength={DESCRIPTION_MAX}
