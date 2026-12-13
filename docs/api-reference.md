@@ -152,12 +152,13 @@ Public. What this deployment can do — used by the dashboard to decide which UI
     "cloud": false,
     "plans": [],
     "emailEnabled": false,
-    "registrationEnabled": true
+    "registrationEnabled": true,
+    "mcp": { "enabled": true, "url": "https://app.hovod.dev/mcp" }
   }
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`.
 
 ---
 

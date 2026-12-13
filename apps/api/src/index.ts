@@ -5,7 +5,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable } from './env.js';
+import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable, mcpEnabled } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
 import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
@@ -28,6 +28,7 @@ import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
+import { mcpRoutes, mcpCorsOptions, isInternalRequest, MCP_URL } from './mcp/index.js';
 
 const app = Fastify({
   logger: loggerOptions,
@@ -106,10 +107,15 @@ app.register(rateLimit, {
   keyGenerator: (request) => request.ip,
 });
 
-app.register(cors, {
+const defaultCorsOptions = {
   origin: corsReflectsAnyOrigin ? true : corsOrigins,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key'],
+};
+
+app.register(cors, {
+  // The MCP endpoint follows its own origin allow-list (MCP_ALLOWED_ORIGINS); everything else keeps CORS_ORIGIN.
+  delegator: (request, callback) => callback(null, mcpCorsOptions(request.url) ?? defaultCorsOptions),
 });
 
 registerErrorHandler(app);
@@ -152,6 +158,8 @@ app.after(() => {
   app.addHook('onRequest', async (request, reply) => {
     // Static dashboard assets are not part of the API budget.
     if (!request.url.startsWith('/v1/')) return;
+    // In-process calls of the MCP tools: assistants share a few vendor IPs; the per-org limiter still counts them.
+    if (isInternalRequest(request)) return;
     const result = await ipLimiter(request).catch((): { isAllowed: boolean; ttl?: number } => ({ isAllowed: true }));
     if (result.isAllowed) return;
     reply.header('retry-after', String(Math.max(1, Math.ceil((result.ttl ?? 60_000) / 1000))));
@@ -176,6 +184,7 @@ app.register(authRoutes);
 app.register(orgRoutes);
 app.register(invitationRoutes);
 app.register(commentRoutes);
+app.register(mcpRoutes);
 
 /* ─── Billing routes (cloud mode only — no Stripe client is ever created otherwise) ── */
 
@@ -236,6 +245,7 @@ const start = async () => {
     ['S3',        env.S3_ENDPOINT],
     ['Mode',      isCloud ? 'cloud (Stripe, plan limits)' : 'self-host (unlimited)'],
     ['Email',     emailEnabled ? 'Resend' : 'disabled'],
+    ['MCP',       mcpEnabled ? MCP_URL : 'disabled'],
   ];
   const maxVal = Math.max(...lines.map(([, v]) => v.length));
   const w = maxVal + 14; // label(10) + padding

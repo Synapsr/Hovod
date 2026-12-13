@@ -107,6 +107,15 @@ Leave `HOVOD_CLOUD` unset for a self-hosted install: there are no plans, no limi
 
 The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI quotas of the plan and writes usage counters.
 
+### AI assistants (MCP)
+
+AI assistants (hosted chat assistants, code editors, CLIs) connect to `APP_URL` followed by `/mcp`, so `APP_URL` must be the public address of the deployment. Read by the API only.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp`. `false` removes it, and `GET /v1/config` reports `mcp.enabled: false` |
+| `MCP_ALLOWED_ORIGINS` | *(empty)* | Browser origins allowed to call `/mcp` besides `APP_URL`'s own origin, comma-separated (for example a browser-based MCP client). `*` turns the Origin check off. Clients that send no `Origin` header (hosted assistants, code editors, CLIs) are not affected |
+
 ### Dashboard (Build-time)
 
 | Variable | Default | Description |
