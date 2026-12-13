@@ -63,14 +63,14 @@ export function MembersPage() {
             {(new Intl.PluralRules(locale).select(count) === 'one' ? m.oneMember : m.subtitle).replace('{count}', fmt.integer(count))}
           </p>}
         </div>
-        {canManage && <Button variant="primary" icon={<IconPlus />} disabled={full}
+        {canManage && <Button variant="primary" icon={<IconPlus />} disabled={full || (limit != null && seats == null)}
           onClick={() => setAction({ type: 'create' })}>{m.inviteMember}</Button>}
       </header>
       {limit != null && (canView
         ? seats != null && plan(seats)
         : <QueryBlock query={usage} error={t.common.failedToLoad}>{data => plan(data.usage.members + data.usage.pendingInvitations)}</QueryBlock>)}
       <QueryBlock query={members} error={m.failedLoad}>{list => list.length
-        ? <MemberList members={list} actor={canManage ? role : 'member'} />
+        ? <MemberList members={list} actor={canManage ? role : 'member'} afterRemove={() => heading.current?.focus()} />
         : <EmptyState title={m.noMembers} icon={<IconUsers />} />}
       </QueryBlock>
 
@@ -99,8 +99,10 @@ export function MembersPage() {
                       </time>
                     </div>
                     {canManage && <div className="flex flex-wrap gap-2">
-                      {link && <Button size="sm" onClick={() => setAction({ type: 'link', invite: link })}>{m.inviteLink}</Button>}
-                      {canResend && <Button size="sm" onClick={() => setAction({ type: 'resend', invite })}>
+                      {link && <Button size="sm" aria-label={`${m.inviteLink} ${invite.email}`}
+                        onClick={() => setAction({ type: 'link', invite: link })}>{m.inviteLink}</Button>}
+                      {canResend && <Button size="sm" aria-label={`${emailEnabled ? m.resend : m.replaceLink} ${invite.email}`}
+                        onClick={() => setAction({ type: 'resend', invite })}>
                         {emailEnabled ? m.resend : m.replaceLink}
                       </Button>}
                       <Button variant="ghost" size="sm" className="text-danger!"
@@ -132,8 +134,9 @@ export function MembersPage() {
           } catch {
             throw new Error(m.failedRevokeInvite);
           }
+          await refresh();
           setRevoke(null);
-          void refresh();
+          heading.current?.focus();
         }} />}
     </div>
   );

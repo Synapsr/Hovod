@@ -36,7 +36,7 @@ export default {
   days: '{count} days',
   year: '{count} year',
   custom: 'Custom date',
-  dateHint: 'Choose a future date. Access ends at midnight at the start of that day, local time.',
+  dateHint: 'Choose a date from tomorrow until {max}. Access ends at midnight at the start of that day, local time.',
   quickstart: 'List videos with curl',
   copyCurl: 'Copy curl',
   reference: 'API reference',

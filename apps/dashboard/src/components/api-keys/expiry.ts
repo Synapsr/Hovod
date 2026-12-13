@@ -20,6 +20,22 @@ export function tomorrow(now: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
+/**
+ * Last day a custom expiry may use. Keys store it as a database TIMESTAMP,
+ * which ends on 19 January 2038 (UTC); the day before is safe in every time zone.
+ */
+export const MAX_EXPIRY_DATE = '2038-01-18';
+
+/** A custom expiry: a real YYYY-MM-DD date from tomorrow through MAX_EXPIRY_DATE. */
+export function isValidCustomDate(custom: string, now = new Date()) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(custom);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return false;
+  return custom >= tomorrow(now) && custom <= MAX_EXPIRY_DATE;
+}
+
 export function expiryStatus(expiresAt: string | null, now: number) {
   if (!expiresAt) return 'never';
   const remaining = Date.parse(expiresAt) - now;

@@ -65,7 +65,11 @@ export function ApiKeysPage() {
         {canManage && <Button ref={opener} variant="primary" icon={<IconPlus />} disabled={full || !query.isSuccess}
           onClick={() => setCreating(true)}>{k.createKey}</Button>}
       </header>
-      {!me && <Button onClick={refetch}>{t.common.retry}</Button>}
+      {!me && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm text-fg-muted">
+          {t.common.failedToLoad}<Button size="sm" onClick={refetch}>{t.common.retry}</Button>
+        </div>
+      )}
       {role === 'member' && (
         <p className="flex items-start gap-2 rounded-lg border border-info-border bg-info-subtle p-3 text-sm text-info">
           <IconInfo className="mt-0.5 shrink-0" size={16} />{k.readOnly}
@@ -76,7 +80,8 @@ export function ApiKeysPage() {
           {limit != null && <PlanUsage count={active} limit={limit} label={limit === 1 ? k.oneKeyUsed : k.keysUsed}
             warning={k.keyLimitReached} testId="api-keys-limit" />}
           {!keys.length ? (
-            <EmptyState icon={<IconKey size={26} />} title={k.noKeys} description={canManage ? k.noKeysHint : undefined} />
+            <EmptyState icon={<IconKey size={26} />} title={k.noKeys} description={canManage ? k.noKeysHint : undefined}
+              action={canManage && !full ? <Button variant="primary" icon={<IconPlus />} onClick={() => setCreating(true)}>{k.createKey}</Button> : undefined} />
           ) : (
             <div className="xl:rounded-lg xl:border xl:border-border">
               <table className="block w-full text-start text-sm xl:table">
@@ -89,7 +94,8 @@ export function ApiKeysPage() {
                 </thead>
                 <tbody className="grid gap-3 md:grid-cols-2 xl:table-row-group">
                   {keys.map(key => {
-                    const write = !key.scopes?.length || key.scopes.includes('write');
+                    // NULL is a legacy full-access key; any list needs an explicit write scope.
+                    const write = key.scopes == null || key.scopes.includes('write');
                     const cells = [
                       [k.prefix, <code className="font-mono text-xs">{key.keyPrefix}…</code>],
                       [k.scope, <Badge tone={write ? 'accent' : 'neutral'}>{write ? k.write : k.read}</Badge>],

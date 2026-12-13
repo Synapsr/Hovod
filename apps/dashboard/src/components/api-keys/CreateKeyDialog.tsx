@@ -6,13 +6,14 @@ import {
   Button, ConfirmDialog, CopyField, IconArrowUpRight, IconCopy, Input, Modal, ModalBody,
   ModalFooter, Select, buttonClasses, copyText,
 } from '../ui/index.js';
-import { expiryDate, tomorrow } from './expiry.js';
+import { MAX_EXPIRY_DATE, expiryDate, isValidCustomDate, tomorrow } from './expiry.js';
 
 export function CreateKeyDialog({ url, readOnly, onCreated, onClose }: {
   url: string; readOnly: boolean; onCreated: () => void; onClose: () => void;
 }) {
   const { t, fmt } = useT();
   const k = t.apiKeys;
+  const dateHint = k.dateHint.replace('{max}', fmt.date(`${MAX_EXPIRY_DATE}T00:00:00`, { dateStyle: 'long' }));
   const [preset, setPreset] = useState('never');
   const [secret, setSecret] = useState('');
   const [pending, setPending] = useState(false);
@@ -28,7 +29,7 @@ export function CreateKeyDialog({ url, readOnly, onCreated, onClose }: {
     const name = String(fields.get('name')).trim();
     if (!name) return setError(k.createKeyDesc);
     const custom = String(fields.get('date'));
-    if (preset === 'custom' && custom < tomorrow(new Date())) return setError(k.dateHint);
+    if (preset === 'custom' && !isValidCustomDate(custom)) return setError(dateHint);
     const scopes = fields.get('scope') === 'write' ? ['read', 'write'] : ['read'];
     setPending(true);
     setError('');
@@ -60,7 +61,7 @@ export function CreateKeyDialog({ url, readOnly, onCreated, onClose }: {
             <option value="year">{k.year.replace('{count}', fmt.integer(1))}</option>
             <option value="custom">{k.custom}</option>
           </Select>
-          {preset === 'custom' && <Input label={k.custom} name="date" type="date" min={tomorrow(new Date())} required hint={k.dateHint} />}
+          {preset === 'custom' && <Input label={k.custom} name="date" type="date" min={tomorrow(new Date())} max={MAX_EXPIRY_DATE} required hint={dateHint} />}
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         </ModalBody>
         <ModalFooter>
@@ -71,7 +72,7 @@ export function CreateKeyDialog({ url, readOnly, onCreated, onClose }: {
     </Modal>
   );
 
-  const endpoint = new URL(`${API_BASE}/v1/assets`, window.location.origin);
+  const endpoint = new URL(`${API_BASE.replace(/\/+$/, '')}/v1/assets`, window.location.origin);
   const command = `curl -H "X-Api-Key: ${secret}" "${endpoint}"`;
   const finish = () => copied ? onClose() : setConfirm(true);
   return (

@@ -16,7 +16,11 @@ export function RoleBadge({ role }: { role: string }) {
   return <Badge>{m.member}</Badge>;
 }
 
-export function MemberList({ members, actor }: { members: OrgMember[]; actor: string }) {
+export function MemberList({ members, actor, afterRemove }: {
+  members: OrgMember[]; actor: string;
+  /** Where focus goes once the removed row is gone. */
+  afterRemove?: () => void;
+}) {
   const { t, fmt } = useT();
   const m = t.members;
   const user = getUser();
@@ -83,8 +87,9 @@ export function MemberList({ members, actor }: { members: OrgMember[]; actor: st
             throw new Error(m.failedRemove);
           }
           void client.invalidateQueries({ queryKey: ['api-keys', user?.org] });
+          await refresh();
           setTarget(null);
-          void refresh();
+          afterRemove?.();
         }} />}
     </>
   );

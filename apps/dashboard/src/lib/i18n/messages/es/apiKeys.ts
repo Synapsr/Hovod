@@ -38,7 +38,7 @@ const apiKeys: Messages<'apiKeys'> = {
   days: '{count} días',
   year: '{count} año',
   custom: 'Fecha personalizada',
-  dateHint: 'Elige una fecha futura. El acceso termina a medianoche al inicio de ese día, hora local.',
+  dateHint: 'Elige una fecha entre mañana y el {max}. El acceso termina a medianoche al inicio de ese día, hora local.',
   quickstart: 'Listar vídeos con curl',
   copyCurl: 'Copiar comando',
   reference: 'Referencia de la API',
