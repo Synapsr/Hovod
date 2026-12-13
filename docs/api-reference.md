@@ -365,7 +365,7 @@ In cloud mode this is where the storage / encoding pre-checks run (`402`).
 
 ### `GET /v1/assets` — list
 
-One page of the organization's assets, newest first (`created_at DESC, id DESC`), keyset-paginated.
+One keyset-paginated page of the organization's assets, newest first by default.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -374,16 +374,21 @@ One page of the organization's assets, newest first (`created_at DESC, id DESC`)
 | `sourceType` | string | — | `upload` or `url` |
 | `metadata.<key>` | string | — | Exact, case-sensitive match on a custom metadata key/value. Up to 10 filters, nonempty keys ≤255 characters, values ≤255 characters. Multiple keys must all match |
 | `limit` | number | `50` | 1–200 |
-| `cursor` | string | — | Opaque `nextCursor` from the previous page |
+| `sort` | string | `-created_at` | `created_at`, `title` or `duration` in ascending order. Prefix with `-` for descending order |
+| `include` | string | — | `counts`, `views` or both as a comma-separated list |
+| `cursor` | string | — | Opaque `nextCursor` from the previous page. An empty value requests the first page |
 | `fields` | string | `default` | `full` also returns `description`, `metadata`, `customMetadata` and `publicSettings` |
 
 ```bash
+curl "http://localhost:3000/v1/assets?include=counts,views&sort=-duration&status=ready" -H "Authorization: Bearer $TOKEN"
 curl "http://localhost:3000/v1/assets?limit=50&q=launch" -H "Authorization: Bearer $TOKEN"
 curl "http://localhost:3000/v1/assets?limit=50&q=launch&cursor=WyIyMDI2…" -H "Authorization: Bearer $TOKEN"
 curl "http://localhost:3000/v1/assets?status=ready,error&metadata.genre=documentary" -H "Authorization: Bearer $TOKEN"
 ```
 
-Filters combine with AND, except the statuses within `status`, which combine with OR. `metadata.<key>` queries the `customMetadata` supplied at asset creation or update; it does not filter the system `metadata` field. Keys containing dots are literal keys, not nested JSON paths. URL-encode keys and values as needed. Repeat the same filters when requesting the next page with `cursor`; use `fields=full` if the response should include the custom metadata.
+Filters combine with AND, except the statuses within `status`, which combine with OR. `metadata.<key>` queries the `customMetadata` supplied at asset creation or update; it does not filter the system `metadata` field. Keys containing dots are literal keys, not nested JSON paths. URL-encode keys and values as needed. Use `fields=full` to include custom metadata in the response.
+
+Repeat the same filters and sort when requesting the next page with `cursor`. Ties use the asset ID in the same direction. Unknown durations come last in both directions. Title order follows the database collation and can differ between MySQL and MariaDB. Digits in titles sort as text, so “Episode 10” can precede “Episode 2”. Sorting by title or duration requires sorting the matching rows on each request. Results reflect live data, so changes to a sort key between requests can move an asset across the page boundary.
 
 **Response** `200`
 
@@ -415,7 +420,11 @@ Filters combine with AND, except the statuses within `status`, which combine wit
 
 `pagination.total` is present only when no filter (`q`, `status`, `sourceType`, `metadata.<key>`) is applied. `nextCursor` is `null` on the last page. A request with no pagination parameter still returns a page — it never dumps the whole library.
 
-**Errors**: `400` for an invalid `cursor`, a `limit` outside 1–200, an empty or unknown `status` / unknown `sourceType`, or metadata filters exceeding the write limits. Repeating `status` or a metadata parameter (for example `metadata.genre=a&metadata.genre=b`) is also invalid; use comma-separated values only for `status`.
+With `include=counts`, the response also contains a top-level object such as `"counts": {"all":128,"ready":109,"processing":12,"error":2,"waiting":5}`. Counts cover the organization and respect `q`, `sourceType` and metadata filters. They ignore `status`, the cursor and the page size. Processing combines `uploaded`, `queued` and `processing`. Waiting counts `created`. Legacy rows with status `deleted` count only toward `counts.all`, so it can exceed the sum of the four buckets. Migration `0010_assets_org_status` adds a covering index on `(org_id, status)` for the grouped count without additional filters.
+
+With `include=views`, each asset also has a numeric `views30d`, including zero. A view is a session started within the last 30 days with at least one second watched or a playback position of at least one second. Views are computed only for the current page and cannot be used for sorting.
+
+**Errors**: `400` for an unknown `sort` or `include` value, an invalid cursor or one from a different sort, a `limit` outside 1–200, an empty or unknown `status` / unknown `sourceType`, or metadata filters exceeding the write limits. Repeating `status` or a metadata parameter (for example `metadata.genre=a&metadata.genre=b`) is also invalid; use comma-separated values for `status` and `include`.
 
 ### `GET /v1/assets/:id` — detail
 

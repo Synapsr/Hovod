@@ -405,7 +405,7 @@ export interface OverviewAnalyticsResult {
 }
 
 /** Sessions that count as a view. */
-const VIEW_COND = '(s.watched_sec >= 1 OR s.max_position_sec >= 1)';
+export const VIEW_COND = '(s.watched_sec >= 1 OR s.max_position_sec >= 1)';
 const WATCH_FRACTION = 'LEAST(1, s.max_position_sec / s.duration_sec)';
 
 interface Scope {

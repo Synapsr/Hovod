@@ -3,7 +3,7 @@ import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
@@ -13,7 +13,7 @@ import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
-import { findAssetOrFail, withAssetWrite, publicAsset, sourceArchive, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
+import { findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey } from '../services/asset.js';
 import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
 import { sourceDownload } from '../services/source-download.js';
 import { dispatchWebhook } from '../services/webhooks.js';
@@ -24,7 +24,8 @@ import { getOrgEntitlement } from '../services/entitlements.js';
 import { assertCanStartEncoding } from '../services/usage.js';
 import { BODY_LIMITS, PayloadTooLargeError, assertContentLengthWithin, formatBytes, streamWithLimit, useRawBufferParser } from '../services/body-limit.js';
 import { inspectImage } from '../services/image-sniff.js';
-import { LIST_DEFAULT_LIMIT, parseAssetListQuery, metadataFilterConditions, hasAssetListFilters } from '../services/asset-list.js';
+import { parseAssetListQuery } from '../services/asset-list.js';
+import { listAssets } from '../services/asset-page.js';
 
 const customMetadataSchema = z.record(
   z.string().min(1).max(METADATA_LIMITS.MAX_KEY_LENGTH),
@@ -44,34 +45,6 @@ const importAssetBody = z.object({
     'Only http and https URLs are allowed',
   ),
 });
-
-/* ─── List query ─────────────────────────────────────────── */
-
-/** Columns returned by the list endpoint — the heavy JSON/TEXT columns are opt-in. */
-const LIST_COLUMNS = {
-  id: assets.id,
-  orgId: assets.orgId,
-  status: assets.status,
-  sourceType: assets.sourceType,
-  sourceKey: assets.sourceKey,
-  sourceArchive,
-  sourceUrl: assets.sourceUrl,
-  title: assets.title,
-  playbackId: assets.playbackId,
-  customThumbnailKey: assets.customThumbnailKey,
-  durationSec: assets.durationSec,
-  errorMessage: assets.errorMessage,
-  createdAt: assets.createdAt,
-  updatedAt: assets.updatedAt,
-};
-
-const LIST_COLUMNS_FULL = {
-  ...LIST_COLUMNS,
-  description: assets.description,
-  metadata: assets.metadata,
-  customMetadata: assets.customMetadata,
-  publicSettings: assets.publicSettings,
-};
 
 /** Transcripts and chapter lists are far bigger than the 1 MB global JSON limit. */
 const TEXT_TRACK_BODY_LIMIT = 10 * 1024 * 1024;
@@ -103,73 +76,8 @@ export async function assetRoutes(app: FastifyInstance) {
     return { data: { id, playbackId, status: ASSET_STATUS.CREATED } };
   });
 
-  /**
-   * List assets — keyset pagination on `(created_at DESC, id DESC)`.
-   *
-   * A request without any pagination parameter still gets a page (capped at
-   * LIST_MAX_LIMIT) plus the `pagination` block, so older clients that only read
-   * `data` keep working while no longer being able to pull an unbounded library
-   * in a single query.
-   */
   app.get<{ Querystring: Record<string, unknown> }>('/v1/assets', async (request) => {
-    const query = parseAssetListQuery(request.query);
-    const limit = query.limit ?? LIST_DEFAULT_LIMIT;
-
-    const conditions = [eq(assets.orgId, request.orgId!)];
-    if (query.status) conditions.push(inArray(assets.status, query.status));
-    if (query.sourceType) conditions.push(eq(assets.sourceType, query.sourceType));
-    if (query.q) conditions.push(like(assets.title, `%${escapeLikePattern(query.q)}%`));
-    conditions.push(...metadataFilterConditions(query.metadataFilters));
-
-    if (query.cursor) {
-      const cursor = decodeCursor(query.cursor);
-      if (!cursor) throw new AppError(400, 'Invalid cursor');
-      const cursorDate = new Date(cursor.createdAt);
-      conditions.push(
-        or(
-          lt(assets.createdAt, cursorDate),
-          and(eq(assets.createdAt, cursorDate), lt(assets.id, cursor.id)),
-        )!,
-      );
-    }
-
-    const columns = query.fields === 'full' ? LIST_COLUMNS_FULL : LIST_COLUMNS;
-    const rows = await db
-      .select(columns)
-      .from(assets)
-      .where(and(...conditions))
-      .orderBy(desc(assets.createdAt), desc(assets.id))
-      .limit(limit + 1);
-
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    const last = page[page.length - 1];
-
-    // A COUNT over the whole org is only cheap while no filter narrows it down.
-    let total: number | undefined;
-    if (!hasAssetListFilters(query)) {
-      const [row] = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(assets)
-        .where(eq(assets.orgId, request.orgId!));
-      total = Number(row?.count ?? 0);
-    }
-
-    return {
-      data: page.map((a) => ({
-        ...publicAsset(a),
-        thumbnailUrl: getThumbnailUrl(a.id, a.status, a.customThumbnailKey),
-        hasCustomThumbnail: !!a.customThumbnailKey,
-      })),
-      pagination: {
-        limit,
-        hasMore,
-        nextCursor: hasMore && last
-          ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
-          : null,
-        ...(total === undefined ? {} : { total }),
-      },
-    };
+    return listAssets(db, request.orgId!, parseAssetListQuery(request.query));
   });
 
   /* Get asset by ID */

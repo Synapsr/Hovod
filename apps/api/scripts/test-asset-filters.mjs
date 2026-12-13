@@ -172,3 +172,13 @@ test('SQL metadata filters compose with org isolation, status CSV and keyset pag
     await pool.end();
   }
 });
+
+test('list sort and optional expansions are validated', () => {
+  assert.equal(parseAssetListQuery({}).sort, '-created_at');
+  assert.deepEqual(parseAssetListQuery({ include: 'counts,views' }).include, ['counts', 'views']);
+  for (const input of [
+    { sort: 'newest' }, { sort: '--title' }, { sort: ['title', 'duration'] },
+    { include: '' }, { include: 'counts,unknown' }, { include: ['counts', 'views'] },
+    { sort: 'views' }, { sort: '-views' }, { cursor: 'bad!' },
+  ]) assert.throws(() => parseAssetListQuery(input), { name: 'ZodError' });
+});

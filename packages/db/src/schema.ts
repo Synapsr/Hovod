@@ -58,6 +58,7 @@ export const assets = mysqlTable('assets', {
 }, (table) => ({
   statusIdx: index('idx_assets_status').on(table.status),
   orgIdIdx: index('idx_assets_org_id').on(table.orgId),
+  orgStatusIdx: index('idx_assets_org_status').on(table.orgId, table.status),
 }));
 
 export const renditions = mysqlTable('renditions', {
