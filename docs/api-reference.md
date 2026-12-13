@@ -212,7 +212,7 @@ The signed-in user, their current organization, and the server's mode.
       "id": "o1…", "name": "Acme", "slug": "acme", "role": "owner",
       "plan": null, "subscriptionStatus": null, "currentPeriodEnd": null,
       "cancelAtPeriodEnd": false, "graceUntil": null, "entitlement": "selfhost",
-      "trial": null, "trialAvailable": false
+      "trial": null, "trialAvailable": false, "billingCurrency": null
     },
     "cloud": false,
     "limits": null,
@@ -234,7 +234,7 @@ Updates the signed-in user's profile: the display name, the interface language, 
 
 **Response** `200`: `{ "data": { "user": { "id": "u1…", "name": "Alex Martin", "locale": "pl" } } }`. The dashboard calls it from Settings → Account and when the language is changed from the account menu, and applies the saved language at sign-in on any device. Renaming does not sign other devices out. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (empty body, empty name, unknown language or field), `401`.
 
-Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when a customer of the owner already had a subscription — the paywall then gets `409` `trial_unavailable` instead of a paid Checkout).
+Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when a customer of the owner already had a subscription — the paywall then gets `409` `trial_unavailable` instead of a paid Checkout). `org.billingCurrency` is the currency Stripe locked the organization's billing account to (lowercase, e.g. `eur`, after a first subscription), for a `pending` or `readonly` organization: Checkout charges no other, so the paywall shows the plans in it. `null` when nothing is locked, for any other organization, or when Stripe cannot be reached (read at most once an hour per billing account).
 
 ### `POST /v1/auth/switch-org`
 
@@ -842,7 +842,7 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 | `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first: it must belong to that organization and its current price must be `plan`'s, otherwise the organization is refreshed from Stripe and the answer is `409` `plan_changed` (confirm again). `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |
 | `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
-Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
+Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `org.billingCurrency`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 
 ---
 

@@ -5,7 +5,7 @@ import { DEFAULT_PLAN, resolvePlans, toPlanId } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { isLoggedIn, logout } from '../lib/auth.js';
 import { paywallTrialDays } from '../lib/trial.js';
-import { billedInCurrency, offerCurrency, plansInCurrency, readSignupIntent } from '../lib/signup-intent.js';
+import { readSignupIntent, resolveOffer } from '../lib/signup-intent.js';
 import { AuthError, AuthShell, authLinkClass } from '../components/AuthShell.js';
 import { PlanCards } from '../components/PlanCards.js';
 import { buttonClasses } from '../components/ui/index.js';
@@ -21,12 +21,14 @@ export function BillingCancelPage() {
   const [error, setError] = useState('');
   const [intent] = useState(readSignupIntent);
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  // One currency for every plan, as on the sign-up page and the paywall.
-  const shownPlans = useMemo(() => plansInCurrency(plans, intent.currency), [plans, intent.currency]);
-  const billedIn = billedInCurrency(shownPlans, intent.currency);
   const [selected, setSelected] = useState<PlanId>(() => toPlanId(searchParams.get('plan')) ?? intent.plan ?? DEFAULT_PLAN);
   const signedIn = isLoggedIn();
-  const { data: me } = useMe(signedIn);
+  const { data: me, isLoading: meLoading } = useMe(signedIn);
+  // As on the paywall: the billing account's locked currency, else the link's.
+  const lockedCurrency = me?.org.billingCurrency ?? null;
+  const offer = useMemo(() => resolveOffer(plans, intent.currency, lockedCurrency), [plans, intent.currency, lockedCurrency]);
+  const shownPlans = offer.plans;
+  const billedIn = offer.billedIn;
   // As on the paywall: the trial is promised only while this org can still get it,
   // and a refusal re-words the offer so the next click knowingly opens a paid Checkout.
   const [trialLost, setTrialLost] = useState(false);
@@ -36,7 +38,7 @@ export function BillingCancelPage() {
   const restart = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate({ plan, expectTrial: !!trialDays, currency: offerCurrency(plans, intent.currency) });
+    checkout.mutate({ plan, expectTrial: !!trialDays, currency: offer.currency });
   };
 
   if (!cloud && !isLoading) {
@@ -71,7 +73,7 @@ export function BillingCancelPage() {
             onSelect={restart}
             ctaLabel={trialDays ? t.plans.startTrial : t.billing.retryCheckout}
             pendingPlan={checkout.isPending ? checkout.variables?.plan ?? null : null}
-            disabled={checkout.isPending}
+            disabled={checkout.isPending || meLoading}
             trialDays={trialDays}
           />
           {billedIn && (

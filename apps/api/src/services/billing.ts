@@ -220,6 +220,34 @@ async function customerState(customerId: string): Promise<CustomerState> {
   }
 }
 
+/** A locked currency never changes for a customer; an unlocked one may lock at its first subscription. */
+const LOCKED_CURRENCY_TTL_MS = 60 * 60 * 1000;
+const UNLOCKED_CURRENCY_TTL_MS = 5 * 60 * 1000;
+const lockedCurrencyCache = new Map<string, { at: number; currency: string | null }>();
+
+/**
+ * The currency Stripe locked the customer to, for the paywall to show the
+ * offers in the currency Checkout will charge ({@link checkoutCurrency}).
+ * Cached per customer, and never an error: Stripe unreachable answers the last
+ * known value, or `null` (the page then shows its usual currency).
+ */
+export async function lockedCustomerCurrency(customerId: string | null | undefined): Promise<string | null> {
+  if (!customerId) return null;
+  const cached = lockedCurrencyCache.get(customerId);
+  if (cached && Date.now() - cached.at < (cached.currency ? LOCKED_CURRENCY_TTL_MS : UNLOCKED_CURRENCY_TTL_MS)) {
+    return cached.currency;
+  }
+  try {
+    const state = await customerState(customerId);
+    const currency = state.exists ? state.currency : null;
+    if (lockedCurrencyCache.size > 10_000) lockedCurrencyCache.clear();
+    lockedCurrencyCache.set(customerId, { at: Date.now(), currency });
+    return currency;
+  } catch {
+    return cached?.currency ?? null;
+  }
+}
+
 /** Where a signup came from (the site's signup link), kept on the Stripe customer. */
 export interface SignupAttribution {
   src?: string;

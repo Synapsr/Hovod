@@ -9,7 +9,7 @@ import { env, isCloud, appUrl, emailEnabled, trialDays } from '../env.js';
 import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
 import { invalidateTokenVersion } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
-import { startCheckout, trialEligibleInDb } from '../services/billing.js';
+import { lockedCustomerCurrency, startCheckout, trialEligibleInDb } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
@@ -122,6 +122,7 @@ export async function describeOrgForUser(orgId: string, role: string) {
     cancelAtPeriodEnd: organizations.cancelAtPeriodEnd,
     graceUntil: organizations.graceUntil,
     ownerId: organizations.ownerId,
+    stripeCustomerId: organizations.stripeCustomerId,
   }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
   if (!org) return null;
   const entitlement = await getOrgEntitlement(orgId);
@@ -140,6 +141,7 @@ export async function describeOrgForUser(orgId: string, role: string) {
       trial: entitlement.trial,
     },
     ownerId: org.ownerId,
+    stripeCustomerId: org.stripeCustomerId,
     entitlement,
   };
 }
@@ -311,10 +313,18 @@ export async function authRoutes(app: FastifyInstance) {
     const trialAvailable = described.entitlement.mode === ENTITLEMENT_MODE.PENDING && trialDays > 0
       && await trialEligibleInDb(request.orgId!, [described.ownerId, request.userId]);
 
+    // The currency Stripe locked the org's billing account to: the paywall shows
+    // the offers in it, since Checkout can charge no other. Only asked (cached)
+    // for an org that can open Checkout, never for a running subscription.
+    const mode = described.entitlement.mode;
+    const billingCurrency = isCloud && (mode === ENTITLEMENT_MODE.PENDING || mode === ENTITLEMENT_MODE.READONLY)
+      ? await lockedCustomerCurrency(described.stripeCustomerId)
+      : null;
+
     return {
       data: {
         user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale), emailVerified: !!user.emailVerifiedAt },
-        org: { ...described.org, trialAvailable },
+        org: { ...described.org, trialAvailable, billingCurrency },
         cloud: isCloud,
         limits: described.entitlement.limits,
         usage,

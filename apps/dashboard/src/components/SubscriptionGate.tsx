@@ -8,7 +8,7 @@ import { resolvePlans, DEFAULT_PLAN } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
 import { logout } from '../lib/auth.js';
-import { billedInCurrency, offerCurrency, plansInCurrency, readSignupIntent } from '../lib/signup-intent.js';
+import { readSignupIntent, resolveOffer } from '../lib/signup-intent.js';
 import { Button, IconLogOut, Modal, Spinner as KitSpinner } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
 import { HovodLogo } from './HovodLogo.js';
@@ -126,10 +126,13 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const { me } = useSubscription();
   const [error, setError] = useState('');
   const plans = useMemo(() => resolvePlans(config?.plans), [config]);
-  // The currency the site's signup link asked for, when every plan's price supports it.
+  // The currency Stripe locked the billing account to, else the one the site's
+  // signup link asked for when every plan's price supports it.
   const [intent] = useState(readSignupIntent);
-  const shownPlans = useMemo(() => plansInCurrency(plans, intent.currency), [plans, intent.currency]);
-  const billedIn = billedInCurrency(shownPlans, intent.currency);
+  const lockedCurrency = me?.org.billingCurrency ?? null;
+  const offer = useMemo(() => resolveOffer(plans, intent.currency, lockedCurrency), [plans, intent.currency, lockedCurrency]);
+  const shownPlans = offer.plans;
+  const billedIn = offer.billedIn;
   // Set when the server refused the promised trial: the offer is re-worded and the
   // next click opens a paid Checkout knowingly.
   const [trialLost, setTrialLost] = useState(false);
@@ -141,7 +144,7 @@ export function Paywall({ title, body }: { title?: string; body?: string }) {
   const start = (plan: PlanId) => {
     setSelected(plan);
     setError('');
-    checkout.mutate({ plan, expectTrial: !!trialDays, currency: offerCurrency(plans, intent.currency) });
+    checkout.mutate({ plan, expectTrial: !!trialDays, currency: offer.currency });
   };
 
   return (

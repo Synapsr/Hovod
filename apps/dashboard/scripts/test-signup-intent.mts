@@ -21,6 +21,7 @@ import {
   plansInCurrency,
   readSignupIntent,
   rememberSignupIntent,
+  resolveOffer,
   signupAttribution,
 } from '../src/lib/signup-intent.js';
 import { resetCommand, shellArg } from '../src/lib/reset-command.js';
@@ -88,6 +89,46 @@ test('a "billed in" note names the shown currency only when the link asked for a
   assert.equal(billedInCurrency([pro, business], undefined), null);
   // Plans in different currencies: no single currency to name.
   assert.equal(billedInCurrency([pro, { ...business, currency: 'eur' }], 'gbp'), null);
+});
+
+test('a billing account locked to a currency is offered in it, whatever the link asked for', () => {
+  const euroBusiness: PlanInfo = { ...business, currencies: { usd: 99, eur: 92 } };
+  // Locked to EUR, no link currency: both plans in EUR, Checkout asked for EUR, the note names it.
+  let offer = resolveOffer([pro, euroBusiness], undefined, 'eur');
+  assert.deepEqual(offer.plans.map((p) => [p.currency, p.amount]), [['eur', 27], ['eur', 92]]);
+  assert.equal(offer.currency, 'eur');
+  assert.equal(offer.billedIn, 'EUR');
+  // The link asked for USD: the lock still wins, and the note says so.
+  offer = resolveOffer([pro, euroBusiness], 'usd', 'EUR');
+  assert.deepEqual(offer.plans.map((p) => p.currency), ['eur', 'eur']);
+  assert.equal(offer.currency, 'eur');
+  assert.equal(offer.billedIn, 'EUR');
+  // The link asked for the locked currency: nothing to point out.
+  assert.equal(resolveOffer([pro, euroBusiness], 'eur', 'eur').billedIn, null);
+  // Locked to USD (the prices' own) while the link asks for EUR: shown and charged in USD.
+  offer = resolveOffer([pro, euroBusiness], 'eur', 'usd');
+  assert.deepEqual(offer.plans.map((p) => [p.currency, p.amount]), [['usd', 29], ['usd', 99]]);
+  assert.equal(offer.currency, 'usd');
+  assert.equal(offer.billedIn, 'USD');
+  assert.equal(resolveOffer([pro, euroBusiness], undefined, 'usd').billedIn, null);
+  // A plan whose price lacks the locked currency is shown in its own, as Checkout charges it.
+  offer = resolveOffer([pro, business], undefined, 'eur');
+  assert.deepEqual(offer.plans.map((p) => [p.currency, p.amount]), [['eur', 27], ['usd', 99]]);
+  assert.equal(offer.billedIn, null);
+});
+
+test('without a locked currency the offer follows the link, as before', () => {
+  const euroBusiness: PlanInfo = { ...business, currencies: { usd: 99, eur: 92 } };
+  for (const locked of [null, undefined, '']) {
+    const offer = resolveOffer([pro, euroBusiness], 'eur', locked);
+    assert.deepEqual(offer.plans.map((p) => p.currency), ['eur', 'eur']);
+    assert.equal(offer.currency, 'eur');
+    assert.equal(offer.billedIn, null);
+  }
+  const mixed = resolveOffer([pro, business], 'eur', null);
+  assert.deepEqual(mixed.plans.map((p) => p.currency), ['usd', 'usd']);
+  assert.equal(mixed.currency, undefined);
+  assert.equal(mixed.billedIn, 'USD');
 });
 
 test('the tab keeps plan, currency and attribution, never the language', () => {

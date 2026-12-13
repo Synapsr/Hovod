@@ -1032,6 +1032,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     ok('/v1/auth/me → entitlement:pending, plan:pro, limits of pro');
     assert.equal(r.json.data.org.trialAvailable, true); assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.usage.period, 'month');
     ok('/v1/auth/me (pending, never subscribed) → trialAvailable:true, trial:null');
+    assert.equal(r.json.data.org.billingCurrency, null);
+    ok('/v1/auth/me (pending, no billing account yet) → billingCurrency:null');
     const orgId = r.json.data.org.id;
     r = await api(port, 'GET', '/v1/assets', undefined, token);
     assert.equal(r.status, 200); ok('GET /v1/assets allowed while pending');

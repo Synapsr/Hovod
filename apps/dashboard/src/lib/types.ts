@@ -223,6 +223,8 @@ export interface MeOrg {
   trial?: { endsAt: string | null } | null;
   /** The paywall's checkout would start with the free trial (pending orgs only). */
   trialAvailable?: boolean;
+  /** Currency Stripe locked the billing account to (lowercase): Checkout charges no other. */
+  billingCurrency?: string | null;
 }
 
 export interface MeUsage {

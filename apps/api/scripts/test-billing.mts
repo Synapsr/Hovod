@@ -79,6 +79,10 @@ const customerByKey = new Map<string, { id: string }>();
 /** The next customers.retrieve() of `id` waits for `release` (a slow Stripe answer), then answers as Stripe does then. */
 let customerGate: { id: string; reached: () => void; release: Promise<void> } | null = null;
 const missing = (what: string, id: string) => Object.assign(new Error(`No such ${what}: ${id}`), { code: 'resource_missing', statusCode: 404 });
+/** customers.retrieve() calls, per id. */
+const customerRetrieves = new Map<string, number>();
+/** Customer ids whose retrieve() fails with a transient error. */
+const failingCustomers = new Set<string>();
 const fakeStripe = {
   subscriptions: {
     retrieve: async (id: string) => {
@@ -144,6 +148,8 @@ const fakeStripe = {
   },
   customers: {
     retrieve: async (id: string) => {
+      customerRetrieves.set(id, (customerRetrieves.get(id) ?? 0) + 1);
+      if (failingCustomers.has(id)) throw transient();
       if (customerGate?.id === id) {
         const gate = customerGate;
         customerGate = null;
@@ -614,7 +620,7 @@ const { registerErrorHandler } = await import('../src/middleware/error-handler.j
 const { billingRoutes } = await import('../src/routes/billing.js');
 const { orgRoutes } = await import('../src/routes/orgs.js');
 const { invitationRoutes } = await import('../src/routes/invitations.js');
-const { hashToken } = await import('../src/routes/auth.js');
+const { hashToken, authRoutes } = await import('../src/routes/auth.js');
 const { orgMembers, orgInvitations } = await import('@hovod/db');
 const app = Fastify();
 registerErrorHandler(app);
@@ -633,6 +639,7 @@ app.addHook('onRequest', async (request) => {
 await app.register(billingRoutes);
 await app.register(orgRoutes);
 await app.register(invitationRoutes);
+await app.register(authRoutes);
 await app.ready();
 
 await db.insert(users).values([
@@ -1249,6 +1256,66 @@ const lockedEur121 = await billing.startCheckout(org121, 'pro', contact121, { tr
 assert.notEqual(lockedEur121.url, locked121.url);
 assert.equal(sessionByUrl(lockedEur121.url).params.currency, 'eur');
 ok('a customer locked to a currency gets Checkout in that currency, whatever the link asked for');
+
+// The paywall shows the offers in the currency Checkout will charge: /v1/auth/me
+// carries the locked currency of the org's billing account, read once and cached.
+const meOf = async (n: string) => {
+  const res = await app.inject({ method: 'GET', url: '/v1/auth/me', headers: { 'x-user': `bt_u${n}`, 'x-org': `bt_o${n}` } });
+  assert.equal(res.statusCode, 200, res.body);
+  return res.json().data.org as { entitlement: string; billingCurrency: string | null };
+};
+await db.insert(users).values([
+  { id: 'bt_u122', email: 'cur122@example.test', passwordHash: 'h' },
+  { id: 'bt_u123', email: 'cur123@example.test', passwordHash: 'h' },
+  { id: 'bt_u124', email: 'cur124@example.test', passwordHash: 'h' },
+  { id: 'bt_u125', email: 'cur125@example.test', passwordHash: 'h' },
+]);
+customers.set('cus_bt122', { id: 'cus_bt122', currency: 'eur' });
+customers.set('cus_bt123', { id: 'cus_bt123', currency: 'eur' });
+customers.set('cus_bt124', { id: 'cus_bt124', currency: null });
+customers.set('cus_bt125', { id: 'cus_bt125', currency: 'EUR' });
+await db.insert(organizations).values([
+  // Subscribed in EUR, canceled: read-only, may open a new Checkout.
+  { id: 'bt_o122', name: 'Canceled EUR', slug: 'bt-o122', ownerId: 'bt_u122', plan: 'pro', stripeCustomerId: 'cus_bt122', subscriptionStatus: 'canceled' },
+  // A running subscription: no Checkout to price, Stripe is not asked.
+  { id: 'bt_o123', name: 'Active EUR', slug: 'bt-o123', ownerId: 'bt_u123', plan: 'pro', stripeCustomerId: 'cus_bt123', subscriptionStatus: 'active', activatedAt: NOW },
+  // A billing account never charged yet: nothing locked.
+  { id: 'bt_o124', name: 'Unlocked', slug: 'bt-o124', ownerId: 'bt_u124', plan: 'pro', stripeCustomerId: 'cus_bt124' },
+  // Pending, locked (Stripe's casing is not trusted).
+  { id: 'bt_o125', name: 'Pending EUR', slug: 'bt-o125', ownerId: 'bt_u125', plan: 'pro', stripeCustomerId: 'cus_bt125' },
+]);
+await db.insert(orgMembers).values(['122', '123', '124', '125'].map((n) => ({ id: `bt_m${n}`, orgId: `bt_o${n}`, userId: `bt_u${n}`, role: 'owner' })));
+
+let me122 = await meOf('122');
+assert.equal(me122.entitlement, 'readonly');
+assert.equal(me122.billingCurrency, 'eur');
+const me125 = await meOf('125');
+assert.equal(me125.entitlement, 'pending');
+assert.equal(me125.billingCurrency, 'eur');
+assert.equal((await meOf('124')).billingCurrency, null);
+assert.equal((await meOf('123')).billingCurrency, null);
+assert.equal(customerRetrieves.get('cus_bt123') ?? 0, 0);
+ok('/v1/auth/me names the currency a canceled or pending org is locked to; an active org never asks Stripe');
+
+const reads122 = customerRetrieves.get('cus_bt122');
+for (let i = 0; i < 5; i++) await meOf('122');
+assert.equal(customerRetrieves.get('cus_bt122'), reads122);
+failingCustomers.add('cus_bt124');
+assert.equal((await meOf('124')).billingCurrency, null);
+failingCustomers.delete('cus_bt124');
+// Stripe unreachable on a cold cache: no currency, never an error.
+failingCustomers.add('cus_bt_cold');
+assert.equal(await billing.lockedCustomerCurrency('cus_bt_cold'), null);
+failingCustomers.delete('cus_bt_cold');
+assert.equal(await billing.lockedCustomerCurrency('cus_bt_gone'), null);
+assert.equal(await billing.lockedCustomerCurrency(null), null);
+ok('the locked currency is cached per billing account; a Stripe failure or a missing account gives none, never a failed /me');
+
+// The paywall's offer and the Checkout it opens agree: the locked EUR wins over the link's USD.
+const org122 = { id: 'bt_o122', name: 'Canceled EUR', stripeCustomerId: 'cus_bt122', ownerId: 'bt_u122' };
+const s122 = await billing.startCheckout(org122, 'pro', { email: 'cur122@example.test', userId: 'bt_u122' }, { trialDays: 0, currency: 'usd' });
+assert.equal(sessionByUrl(s122.url).params.currency, me122.billingCurrency);
+ok('the currency /v1/auth/me shows is the one Checkout charges');
 
 assert.equal(billing.fromStripeAmount(2900, 'usd'), 29);
 assert.equal(billing.fromStripeAmount(2900, 'EUR'), 29);

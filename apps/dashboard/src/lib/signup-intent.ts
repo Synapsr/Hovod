@@ -98,6 +98,38 @@ export function billedInCurrency(shownPlans: readonly PlanInfo[], currency: stri
   return code && code !== currency.toLowerCase() ? code.toUpperCase() : null;
 }
 
+/** What a plan picker shows, and the currency it asks Checkout for. */
+export interface Offer {
+  plans: PlanInfo[];
+  /** Passed to Checkout; `undefined` lets it use each price's own currency. */
+  currency: string | undefined;
+  /** For the "Prices are in {currency}" note, or `null`. */
+  billedIn: string | null;
+}
+
+/**
+ * The offer for an organization whose billing account Stripe may have locked to
+ * a currency (`locked`, from `/v1/auth/me`). Checkout can charge such an account
+ * in no other currency, so the locked one wins over the link's `cur`: each plan
+ * is shown in it when its price supports it, otherwise in its own, exactly as
+ * the server picks the Checkout currency. Without a lock, as `plansInCurrency`.
+ */
+export function resolveOffer(
+  plans: readonly PlanInfo[],
+  requested: string | null | undefined,
+  locked: string | null | undefined,
+): Offer {
+  const lockedCode = locked?.trim().toLowerCase();
+  if (!lockedCode) {
+    const shown = plansInCurrency(plans, requested);
+    return { plans: shown, currency: offerCurrency(plans, requested), billedIn: billedInCurrency(shown, requested) };
+  }
+  const shown = plans.map((plan) => planInCurrency(plan, lockedCode));
+  // Named when it is not what the link asked for (without a link: not the prices' own currency).
+  const expected = requested ?? plans[0]?.currency;
+  return { plans: shown, currency: lockedCode, billedIn: billedInCurrency(shown, expected) };
+}
+
 /** Longest organization name the API accepts. */
 export const ORG_NAME_MAX = 255;
 
