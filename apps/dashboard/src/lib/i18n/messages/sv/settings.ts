@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Nuvarande lösenord',
   currentPasswordRequired: 'Ange ditt nuvarande lösenord',
   newPassword: 'Nytt lösenord',
-  newPasswordHint: 'Minst {count} tecken.',
+  newPasswordHint: {
+    one: 'Minst {count} tecken.',
+    other: 'Minst {count} tecken.',
+  },
   confirmPassword: 'Bekräfta nytt lösenord',
-  passwordTooShort: 'Använd minst {count} tecken.',
-  passwordTooLong: 'Använd högst {count} tecken.',
+  passwordTooShort: {
+    one: 'Använd minst {count} tecken.',
+    other: 'Använd minst {count} tecken.',
+  },
+  passwordTooLong: {
+    one: 'Använd högst {count} tecken.',
+    other: 'Använd högst {count} tecken.',
+  },
   passwordMismatch: 'Lösenorden stämmer inte överens.',
   wrongCurrentPassword: 'Det nuvarande lösenordet är fel.',
   tooManyAttempts: 'För många försök. Vänta en minut och försök sedan igen.',

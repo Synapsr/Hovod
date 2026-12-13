@@ -5,19 +5,37 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/md.',
   exclTax: 'ekskl. moms',
-  featureEncoding: '{n} kodningsminutter pr. måned',
-  featureAi: '{n} AI-minutter pr. måned (transskriptioner, undertekster, kapitler)',
-  featureStorage: '{n} GB lagerplads',
-  featureMembers: '{n} teammedlemmer',
-  featureApiKeys: '{n} API-nøgler',
+  featureEncoding: {
+    one: '{count} kodningsminut pr. måned',
+    other: '{count} kodningsminutter pr. måned',
+  },
+  featureAi: {
+    one: '{count} AI-minut pr. måned (transskriptioner, undertekster, kapitler)',
+    other: '{count} AI-minutter pr. måned (transskriptioner, undertekster, kapitler)',
+  },
+  featureStorage: {
+    one: '{count} GB lagerplads',
+    other: '{count} GB lagerplads',
+  },
+  featureMembers: {
+    one: '{count} teammedlem',
+    other: '{count} teammedlemmer',
+  },
+  featureApiKeys: {
+    one: '{count} API-nøgle',
+    other: '{count} API-nøgler',
+  },
   featureViews: 'Ubegrænsede visninger og båndbredde',
-  featureStreaming: 'Adaptiv HLS-streaming op til 1080p, afspiller og offentlige sider',
+  featureStreaming: 'Adaptiv HLS-streaming op til 8K, afspiller og offentlige sider',
   featurePriority: 'Prioriteret support',
   mostPopular: 'Mest populær',
   selectPlan: 'Vælg',
   choosePlan: 'Vælg et abonnement',
   selected: 'Valgt',
-  trialLine: '{days} dages gratis prøveperiode · kort påkrævet · opsig når som helst',
+  trialLine: {
+    one: '{count} dags gratis prøveperiode · kort påkrævet · opsig når som helst',
+    other: '{count} dages gratis prøveperiode · kort påkrævet · opsig når som helst',
+  },
   startTrial: 'Start gratis prøveperiode',
 };
 

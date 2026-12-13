@@ -5,19 +5,37 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/maand',
   exclTax: 'excl. btw',
-  featureEncoding: '{n} coderingsminuten per maand',
-  featureAi: '{n} AI-minuten per maand (transcripten, ondertitels, hoofdstukken)',
-  featureStorage: '{n} GB opslag',
-  featureMembers: '{n} teamleden',
-  featureApiKeys: '{n} API-sleutels',
+  featureEncoding: {
+    one: '{count} coderingsminuut per maand',
+    other: '{count} coderingsminuten per maand',
+  },
+  featureAi: {
+    one: '{count} AI-minuut per maand (transcripten, ondertitels, hoofdstukken)',
+    other: '{count} AI-minuten per maand (transcripten, ondertitels, hoofdstukken)',
+  },
+  featureStorage: {
+    one: '{count} GB opslag',
+    other: '{count} GB opslag',
+  },
+  featureMembers: {
+    one: '{count} teamlid',
+    other: '{count} teamleden',
+  },
+  featureApiKeys: {
+    one: '{count} API-sleutel',
+    other: '{count} API-sleutels',
+  },
   featureViews: 'Onbeperkte weergaven en bandbreedte',
-  featureStreaming: 'Adaptieve HLS-streaming tot 1080p, speler en openbare pagina’s',
+  featureStreaming: 'Adaptieve HLS-streaming tot 8K, speler en openbare pagina’s',
   featurePriority: 'Ondersteuning met voorrang',
   mostPopular: 'Meest gekozen',
   selectPlan: 'Kiezen',
   choosePlan: 'Kies een abonnement',
   selected: 'Gekozen',
-  trialLine: '{days} dagen gratis proberen · creditcard vereist · altijd opzegbaar',
+  trialLine: {
+    one: '{count} dag gratis proberen · creditcard vereist · altijd opzegbaar',
+    other: '{count} dagen gratis proberen · creditcard vereist · altijd opzegbaar',
+  },
   startTrial: 'Gratis proefperiode starten',
 };
 

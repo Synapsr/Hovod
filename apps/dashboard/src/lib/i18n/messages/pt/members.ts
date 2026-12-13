@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Membros',
-  subtitle: '{count} membros nesta organização',
+  subtitle: {
+    one: '{count} membro nesta organização',
+    other: '{count} membros nesta organização',
+  },
   member: 'Membro',
   role: 'Função',
   joined: 'Aderiu',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Não foi possível criar o convite.',
   failedRevokeInvite: 'Não foi possível revogar o convite',
   failedLoadInvitations: 'Não foi possível carregar os convites',
-  oneMember: '{count} membro nesta organização',
   noMembers: 'Ainda não há membros',
-  seats: '{count} de {limit} lugares usados, incluindo convites pendentes',
-  oneSeat: '{count} de {limit} lugar usado',
+  seats: {
+    one: '{used} de {count} lugar usado',
+    other: '{used} de {count} lugares usados, incluindo convites pendentes',
+  },
   memberHint: 'Enviar e gerir vídeos, ver estatísticas e os detalhes das chaves de API.',
   adminHint: 'Também convidar e remover membros e gerir chaves de API.',
   linkCreated: 'Ligação de convite criada',

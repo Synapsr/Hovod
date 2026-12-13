@@ -5,19 +5,37 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/mês',
   exclTax: 's/ IVA',
-  featureEncoding: '{n} minutos de codificação por mês',
-  featureAi: '{n} minutos de IA por mês (transcrições, legendas, capítulos)',
-  featureStorage: '{n} GB de armazenamento',
-  featureMembers: '{n} membros da equipa',
-  featureApiKeys: '{n} chaves de API',
+  featureEncoding: {
+    one: '{count} minuto de codificação por mês',
+    other: '{count} minutos de codificação por mês',
+  },
+  featureAi: {
+    one: '{count} minuto de IA por mês (transcrições, legendas, capítulos)',
+    other: '{count} minutos de IA por mês (transcrições, legendas, capítulos)',
+  },
+  featureStorage: {
+    one: '{count} GB de armazenamento',
+    other: '{count} GB de armazenamento',
+  },
+  featureMembers: {
+    one: '{count} membro da equipa',
+    other: '{count} membros da equipa',
+  },
+  featureApiKeys: {
+    one: '{count} chave de API',
+    other: '{count} chaves de API',
+  },
   featureViews: 'Visualizações e largura de banda ilimitadas',
-  featureStreaming: 'Streaming HLS adaptativo até 1080p, leitor e páginas públicas',
+  featureStreaming: 'Streaming HLS adaptativo até 8K, leitor e páginas públicas',
   featurePriority: 'Suporte prioritário',
   mostPopular: 'O mais popular',
   selectPlan: 'Escolher',
   choosePlan: 'Escolha um plano',
   selected: 'Selecionado',
-  trialLine: 'Avaliação gratuita de {days} dias · cartão obrigatório · cancele quando quiser',
+  trialLine: {
+    one: 'Avaliação gratuita de {count} dia · cartão obrigatório · cancele quando quiser',
+    other: 'Avaliação gratuita de {count} dias · cartão obrigatório · cancele quando quiser',
+  },
   startTrial: 'Iniciar avaliação gratuita',
 };
 

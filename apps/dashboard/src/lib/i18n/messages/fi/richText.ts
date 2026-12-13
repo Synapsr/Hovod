@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Käytä',
   removeLink: 'Poista linkki',
   invalidLink: 'Anna verkko-osoite (https://…) tai sähköpostilinkki (mailto:…).',
-  charactersLeft: '{count} merkkiä jäljellä',
+  charactersLeft: {
+    one: '{count} merkki jäljellä',
+    other: '{count} merkkiä jäljellä',
+  },
 };
 
 export default richText;

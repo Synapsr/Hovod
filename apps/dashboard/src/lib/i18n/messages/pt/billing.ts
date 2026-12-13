@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Documentação de alojamento próprio',
   trialEndsOn: 'A avaliação gratuita termina a {date} e depois começa o seu plano',
   trialUsage: 'As quotas da avaliação gratuita contam para toda a avaliação. As quotas do seu plano aplicam-se quando este começar.',
-  trialLeft: 'Avaliação gratuita · faltam {n} dias',
-  trialLeftOne: 'Avaliação gratuita · falta 1 dia',
+  trialLeft: {
+    one: 'Avaliação gratuita · falta {count} dia',
+    other: 'Avaliação gratuita · faltam {count} dias',
+  },
   trialLeftToday: 'Avaliação gratuita · termina hoje',
   trialLeftTitle: 'A sua avaliação gratuita termina a {date}. Até lá aplicam-se quotas reduzidas.',
   endTrialNow: 'Iniciar já a minha subscrição',

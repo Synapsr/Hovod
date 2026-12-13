@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Använd',
   removeLink: 'Ta bort länk',
   invalidLink: 'Ange en webbadress (https://…) eller en e-postlänk (mailto:…).',
-  charactersLeft: '{count} tecken kvar',
+  charactersLeft: {
+    one: '{count} tecken kvar',
+    other: '{count} tecken kvar',
+  },
 };
 
 export default richText;

@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Huidig wachtwoord',
   currentPasswordRequired: 'Voer je huidige wachtwoord in',
   newPassword: 'Nieuw wachtwoord',
-  newPasswordHint: 'Minimaal {count} tekens.',
+  newPasswordHint: {
+    one: 'Minimaal {count} teken.',
+    other: 'Minimaal {count} tekens.',
+  },
   confirmPassword: 'Nieuw wachtwoord bevestigen',
-  passwordTooShort: 'Gebruik minimaal {count} tekens.',
-  passwordTooLong: 'Gebruik maximaal {count} tekens.',
+  passwordTooShort: {
+    one: 'Gebruik minimaal {count} teken.',
+    other: 'Gebruik minimaal {count} tekens.',
+  },
+  passwordTooLong: {
+    one: 'Gebruik maximaal {count} teken.',
+    other: 'Gebruik maximaal {count} tekens.',
+  },
   passwordMismatch: 'De twee wachtwoorden komen niet overeen.',
   wrongCurrentPassword: 'Het huidige wachtwoord is onjuist.',
   tooManyAttempts: 'Te veel pogingen. Wacht een minuut en probeer het dan opnieuw.',

@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Nykyinen salasana',
   currentPasswordRequired: 'Anna nykyinen salasanasi',
   newPassword: 'Uusi salasana',
-  newPasswordHint: 'Vähintään {count} merkkiä.',
+  newPasswordHint: {
+    one: 'Vähintään {count} merkki.',
+    other: 'Vähintään {count} merkkiä.',
+  },
   confirmPassword: 'Vahvista uusi salasana',
-  passwordTooShort: 'Käytä vähintään {count} merkkiä.',
-  passwordTooLong: 'Käytä enintään {count} merkkiä.',
+  passwordTooShort: {
+    one: 'Salasanassa on oltava vähintään {count} merkki.',
+    other: 'Salasanassa on oltava vähintään {count} merkkiä.',
+  },
+  passwordTooLong: {
+    one: 'Salasanassa saa olla enintään {count} merkki.',
+    other: 'Salasanassa saa olla enintään {count} merkkiä.',
+  },
   passwordMismatch: 'Salasanat eivät täsmää.',
   wrongCurrentPassword: 'Nykyinen salasana on väärä.',
   tooManyAttempts: 'Liian monta yritystä. Odota minuutti ja yritä sitten uudelleen.',

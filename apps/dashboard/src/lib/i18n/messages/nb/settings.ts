@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Nåværende passord',
   currentPasswordRequired: 'Skriv inn det nåværende passordet ditt',
   newPassword: 'Nytt passord',
-  newPasswordHint: 'Minst {count} tegn.',
+  newPasswordHint: {
+    one: 'Minst {count} tegn.',
+    other: 'Minst {count} tegn.',
+  },
   confirmPassword: 'Bekreft nytt passord',
-  passwordTooShort: 'Bruk minst {count} tegn.',
-  passwordTooLong: 'Bruk høyst {count} tegn.',
+  passwordTooShort: {
+    one: 'Bruk minst {count} tegn.',
+    other: 'Bruk minst {count} tegn.',
+  },
+  passwordTooLong: {
+    one: 'Bruk høyst {count} tegn.',
+    other: 'Bruk høyst {count} tegn.',
+  },
   passwordMismatch: 'Passordene er ikke like.',
   wrongCurrentPassword: 'Det nåværende passordet er feil.',
   tooManyAttempts: 'For mange forsøk. Vent et minutt og prøv igjen.',

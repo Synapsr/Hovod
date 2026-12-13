@@ -2,8 +2,10 @@ import type { Messages } from '../../types.js';
 
 const comments: Messages<'comments'> = {
   title: 'Kommentit',
-  count_one: '{count} kommentti',
-  count_other: '{count} kommenttia',
+  count: {
+    one: '{count} kommentti',
+    other: '{count} kommenttia',
+  },
   sort: 'Lajittele kommentit',
   sortNewest: 'Uusimmat ensin',
   sortOldest: 'Vanhimmat ensin',
@@ -24,9 +26,14 @@ const comments: Messages<'comments'> = {
   name: 'Nimi',
   email: 'Sähköposti',
   invalidEmail: 'Anna kelvollinen sähköpostiosoite.',
-  markers_one: '{count} kommentti tässä',
-  markers_other: '{count} kommenttia tässä',
-  subset: 'Näytetään {shown} uusinta kommenttia (yhteensä {total}). Lajittelu koskee näitä.',
+  markers: {
+    one: '{count} kommentti tässä',
+    other: '{count} kommenttia tässä',
+  },
+  subset: {
+    one: 'Näytetään {shown} uusinta kommenttia (yhteensä {count}). Lajittelu koskee näitä.',
+    other: 'Näytetään {shown} uusinta kommenttia (yhteensä {count}). Lajittelu koskee näitä.',
+  },
 };
 
 export default comments;

@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Oman palvelimen dokumentaatio',
   trialEndsOn: 'Ilmainen kokeilu päättyy {date}, minkä jälkeen pakettisi alkaa',
   trialUsage: 'Kokeilun kiintiöt koskevat koko kokeilujaksoa. Paketin kiintiöt tulevat voimaan, kun paketti alkaa.',
-  trialLeft: 'Ilmainen kokeilu · {n} päivää jäljellä',
-  trialLeftOne: 'Ilmainen kokeilu · 1 päivä jäljellä',
+  trialLeft: {
+    one: 'Ilmainen kokeilu · {count} päivä jäljellä',
+    other: 'Ilmainen kokeilu · {count} päivää jäljellä',
+  },
   trialLeftToday: 'Ilmainen kokeilu · päättyy tänään',
   trialLeftTitle: 'Ilmainen kokeilusi päättyy {date}. Siihen asti voimassa ovat pienemmät kiintiöt.',
   endTrialNow: 'Aloita tilaukseni nyt',

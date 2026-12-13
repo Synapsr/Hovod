@@ -12,7 +12,10 @@ const richText: Messages<'richText'> = {
   applyLink: 'Anvend',
   removeLink: 'Fjern link',
   invalidLink: 'Angiv en webadresse (https://…) eller et e-maillink (mailto:…).',
-  charactersLeft: '{count} tegn tilbage',
+  charactersLeft: {
+    one: '{count} tegn tilbage',
+    other: '{count} tegn tilbage',
+  },
 };
 
 export default richText;

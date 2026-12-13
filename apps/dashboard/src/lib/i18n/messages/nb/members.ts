@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Medlemmer',
-  subtitle: '{count} medlemmer i denne organisasjonen',
+  subtitle: {
+    one: '{count} medlem i denne organisasjonen',
+    other: '{count} medlemmer i denne organisasjonen',
+  },
   member: 'Medlem',
   role: 'Rolle',
   joined: 'Ble med',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Kunne ikke opprette invitasjonen.',
   failedRevokeInvite: 'Kunne ikke tilbakekalle invitasjonen',
   failedLoadInvitations: 'Kunne ikke laste inn invitasjonene',
-  oneMember: '{count} medlem i denne organisasjonen',
   noMembers: 'Ingen medlemmer ennå',
-  seats: '{count} av {limit} plasser brukt, inkludert ventende invitasjoner',
-  oneSeat: '{count} av {limit} plass brukt',
+  seats: {
+    one: '{used} av {count} plass brukt',
+    other: '{used} av {count} plasser brukt, inkludert ventende invitasjoner',
+  },
   memberHint: 'Laste opp og administrere videoer, se analyse og se detaljer om API-nøkler.',
   adminHint: 'Også invitere og fjerne medlemmer og administrere API-nøkler.',
   linkCreated: 'Invitasjonslenken er opprettet',

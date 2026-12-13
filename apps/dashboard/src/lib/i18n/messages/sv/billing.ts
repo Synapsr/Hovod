@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Dokumentation för egen drift',
   trialEndsOn: 'Den gratis provperioden slutar {date}, sedan börjar din plan',
   trialUsage: 'Provperiodens kvoter gäller för hela provperioden. Planens kvoter gäller när den börjar.',
-  trialLeft: 'Gratis provperiod · {n} dagar kvar',
-  trialLeftOne: 'Gratis provperiod · 1 dag kvar',
+  trialLeft: {
+    one: 'Gratis provperiod · {count} dag kvar',
+    other: 'Gratis provperiod · {count} dagar kvar',
+  },
   trialLeftToday: 'Gratis provperiod · slutar i dag',
   trialLeftTitle: 'Din gratis provperiod slutar {date}. Fram till dess gäller reducerade kvoter.',
   endTrialNow: 'Starta min prenumeration nu',

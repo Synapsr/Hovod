@@ -5,19 +5,37 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/mese',
   exclTax: 'IVA esclusa',
-  featureEncoding: '{n} minuti di codifica al mese',
-  featureAi: '{n} minuti di IA al mese (trascrizioni, sottotitoli, capitoli)',
-  featureStorage: '{n} GB di spazio',
-  featureMembers: '{n} membri del team',
-  featureApiKeys: '{n} chiavi API',
+  featureEncoding: {
+    one: '{count} minuto di codifica al mese',
+    other: '{count} minuti di codifica al mese',
+  },
+  featureAi: {
+    one: '{count} minuto di IA al mese (trascrizioni, sottotitoli, capitoli)',
+    other: '{count} minuti di IA al mese (trascrizioni, sottotitoli, capitoli)',
+  },
+  featureStorage: {
+    one: '{count} GB di spazio',
+    other: '{count} GB di spazio',
+  },
+  featureMembers: {
+    one: '{count} membro del team',
+    other: '{count} membri del team',
+  },
+  featureApiKeys: {
+    one: '{count} chiave API',
+    other: '{count} chiavi API',
+  },
   featureViews: 'Visualizzazioni e banda illimitate',
-  featureStreaming: 'Streaming HLS adattivo fino a 1080p, player e pagine pubbliche',
+  featureStreaming: 'Streaming HLS adattivo fino a 8K, player e pagine pubbliche',
   featurePriority: 'Assistenza prioritaria',
   mostPopular: 'Il più scelto',
   selectPlan: 'Scegli',
   choosePlan: 'Scegli un piano',
   selected: 'Selezionato',
-  trialLine: 'Prova gratuita di {days} giorni · carta richiesta · annulli quando vuoi',
+  trialLine: {
+    one: 'Prova gratuita di {count} giorno · carta richiesta · annulli quando vuoi',
+    other: 'Prova gratuita di {count} giorni · carta richiesta · annulli quando vuoi',
+  },
   startTrial: 'Inizia la prova gratuita',
 };
 

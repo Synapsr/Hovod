@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Jäsenet',
-  subtitle: 'Organisaatiossa on {count} jäsentä',
+  subtitle: {
+    one: 'Organisaatiossa on {count} jäsen',
+    other: 'Organisaatiossa on {count} jäsentä',
+  },
   member: 'Jäsen',
   role: 'Rooli',
   joined: 'Liittynyt',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Kutsua ei voitu luoda.',
   failedRevokeInvite: 'Kutsua ei voitu peruuttaa',
   failedLoadInvitations: 'Kutsuja ei voitu ladata',
-  oneMember: 'Organisaatiossa on {count} jäsen',
   noMembers: 'Ei vielä jäseniä',
-  seats: '{count}/{limit} paikkaa käytössä, odottavat kutsut mukaan lukien',
-  oneSeat: '{count}/{limit} paikka käytössä',
+  seats: {
+    one: '{used}/{count} paikka käytössä',
+    other: '{used}/{count} paikkaa käytössä, odottavat kutsut mukaan lukien',
+  },
   memberHint: 'Videoiden lähetys ja hallinta, analytiikan katselu ja API-avainten tietojen näkeminen.',
   adminHint: 'Lisäksi jäsenten kutsuminen ja poistaminen sekä API-avainten hallinta.',
   linkCreated: 'Kutsulinkki luotu',

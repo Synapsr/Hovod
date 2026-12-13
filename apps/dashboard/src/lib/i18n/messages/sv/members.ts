@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Medlemmar',
-  subtitle: '{count} medlemmar i organisationen',
+  subtitle: {
+    one: '{count} medlem i organisationen',
+    other: '{count} medlemmar i organisationen',
+  },
   member: 'Medlem',
   role: 'Roll',
   joined: 'Gick med',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Det gick inte att skapa inbjudan.',
   failedRevokeInvite: 'Det gick inte att återkalla inbjudan',
   failedLoadInvitations: 'Det gick inte att läsa in inbjudningarna',
-  oneMember: '{count} medlem i organisationen',
   noMembers: 'Inga medlemmar ännu',
-  seats: '{count} av {limit} platser används, inklusive väntande inbjudningar',
-  oneSeat: '{count} av {limit} plats används',
+  seats: {
+    one: '{used} av {count} plats används',
+    other: '{used} av {count} platser används, inklusive väntande inbjudningar',
+  },
   memberHint: 'Ladda upp och hantera videor, se statistik och se information om API-nycklar.',
   adminHint: 'Även bjuda in och ta bort medlemmar och hantera API-nycklar.',
   linkCreated: 'Inbjudningslänken har skapats',

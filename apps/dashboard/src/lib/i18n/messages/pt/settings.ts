@@ -105,10 +105,19 @@ const settings: Messages<'settings'> = {
   currentPassword: 'Palavra-passe atual',
   currentPasswordRequired: 'Introduza a palavra-passe atual',
   newPassword: 'Nova palavra-passe',
-  newPasswordHint: 'Pelo menos {count} caracteres.',
+  newPasswordHint: {
+    one: 'Pelo menos {count} carácter.',
+    other: 'Pelo menos {count} caracteres.',
+  },
   confirmPassword: 'Confirmar nova palavra-passe',
-  passwordTooShort: 'Use pelo menos {count} caracteres.',
-  passwordTooLong: 'Use no máximo {count} caracteres.',
+  passwordTooShort: {
+    one: 'Use pelo menos {count} carácter.',
+    other: 'Use pelo menos {count} caracteres.',
+  },
+  passwordTooLong: {
+    one: 'Use no máximo {count} carácter.',
+    other: 'Use no máximo {count} caracteres.',
+  },
   passwordMismatch: 'As duas palavras-passe não coincidem.',
   wrongCurrentPassword: 'A palavra-passe atual está incorreta.',
   tooManyAttempts: 'Demasiadas tentativas. Aguarde um minuto e tente novamente.',

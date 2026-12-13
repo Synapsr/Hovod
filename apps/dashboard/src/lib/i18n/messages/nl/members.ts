@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Leden',
-  subtitle: '{count} leden in deze organisatie',
+  subtitle: {
+    one: '{count} lid in deze organisatie',
+    other: '{count} leden in deze organisatie',
+  },
   member: 'Lid',
   role: 'Rol',
   joined: 'Lid sinds',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'De uitnodiging kon niet worden aangemaakt.',
   failedRevokeInvite: 'De uitnodiging kon niet worden ingetrokken',
   failedLoadInvitations: 'Uitnodigingen konden niet worden geladen',
-  oneMember: '{count} lid in deze organisatie',
   noMembers: 'Nog geen leden',
-  seats: '{count} van {limit} plaatsen gebruikt, inclusief openstaande uitnodigingen',
-  oneSeat: '{count} van {limit} plaats gebruikt',
+  seats: {
+    one: '{used} van {count} plaats gebruikt',
+    other: '{used} van {count} plaatsen gebruikt, inclusief openstaande uitnodigingen',
+  },
   memberHint: 'Video’s uploaden en beheren, statistieken bekijken en details van API-sleutels zien.',
   adminHint: 'Ook leden uitnodigen en verwijderen en API-sleutels beheren.',
   linkCreated: 'Uitnodigingslink aangemaakt',
