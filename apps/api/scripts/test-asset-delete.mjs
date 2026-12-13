@@ -3,11 +3,12 @@ import test from 'node:test';
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Worker } from 'bullmq';
 import Fastify from 'fastify';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { DeleteObjectsCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
-import { aiJobs, AI_JOB_STATUS, assets, ASSET_STATUS, ID_LENGTH } from '@hovod/db';
+import { aiJobs, AI_JOB_STATUS, assets, ASSET_STATUS, ID_LENGTH, jobs, JOB_STATUS, JOB_TYPE } from '@hovod/db';
 
 // Requires a migrated test database, an idle Redis queue and a test bucket.
 test('DELETE protects busy assets, keeps failed deletions retryable and aborts multipart uploads', {
@@ -54,9 +55,25 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   assert.equal(busy.json().code, 'asset_busy');
 
   await db.update(assets).set({ status: ASSET_STATUS.READY }).where(eq(assets.id, id));
-  const job = await transcodeQueue.add('transcode', { assetId: id }, { jobId: transcodeJobId(id), delay: 600_000 });
-  assert.equal((await remove()).statusCode, 409);
-  await job.remove();
+  const worker = new Worker(transcodeQueue.name, null, { connection: { url: process.env.REDIS_URL }, autorun: false });
+  try {
+    await transcodeQueue.add('transcode', { assetId: id }, { jobId: transcodeJobId(id) });
+    const active = await worker.getNextJob('test-token');
+    assert.equal(active.id, transcodeJobId(id));
+    assert.equal((await remove()).statusCode, 409);
+    // Simulate a worker taking the job between getState and the atomic removal.
+    const state = t.mock.method(active, 'getState', async () => 'waiting');
+    const lookup = t.mock.method(transcodeQueue, 'getJob', async () => active);
+    const raced = await remove();
+    lookup.mock.restore();
+    state.mock.restore();
+    assert.equal(raced.statusCode, 409, raced.body);
+    assert.equal(raced.json().code, 'asset_busy');
+    await active.moveToCompleted('ok', 'test-token', false);
+    await active.remove();
+  } finally {
+    await worker.close();
+  }
 
   await db.insert(aiJobs).values({ id: nanoid(ID_LENGTH.AI_JOB), assetId: id, status: AI_JOB_STATUS.PROCESSING });
   assert.equal((await remove()).statusCode, 409);
@@ -73,13 +90,21 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
 
   const signed = await app.inject({ method: 'POST', url: url + '/upload-url' });
   assert.equal(signed.statusCode, 200, signed.body);
+  assert.equal(new URL(signed.json().data.uploadUrl).searchParams.get('X-Amz-Expires'), '900');
+  const ttl = await (await transcodeQueue.client).ttl('hovod:upload-put:' + id);
+  assert.ok(ttl > 0 && ttl <= 900);
   assert.equal((await remove()).statusCode, 409);
   await s3Client.send(new PutObjectCommand({ Bucket, Key: signed.json().data.sourceKey, Body: 'source' }));
   const confirmed = await app.inject({ method: 'POST', url: url + '/upload-complete' });
   assert.equal(confirmed.statusCode, 200, confirmed.body);
 
-  await db.update(assets).set({ status: ASSET_STATUS.PROCESSING, updatedAt: new Date(Date.now() - 300_000) })
-    .where(eq(assets.id, id));
+  const processAsset = () => app.inject({ method: 'POST', url: url + '/process' });
+  const queued = await processAsset();
+  assert.equal(queued.statusCode, 200, queued.body);
+  const jobId = queued.json().data.jobId;
+  const job = await transcodeQueue.getJob(transcodeJobId(id));
+  await job.remove();
+  await transcodeQueue.add('transcode', { assetId: id, jobId }, { jobId: transcodeJobId(id), delay: 600_000 });
   await s3Client.send(new PutObjectCommand({ Bucket, Key, Body: 'poster' }));
   const send = s3Client.send.bind(s3Client);
   const mock = t.mock.method(s3Client, 'send', async command => command instanceof DeleteObjectsCommand && command.input.Delete.Objects.some(o => o.Key === Key)
@@ -91,14 +116,57 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   assert.match(failed.json().error, /1 object/);
   assert.equal((await app.inject({ url })).statusCode, 200);
 
+  assert.equal(await transcodeQueue.getJob(transcodeJobId(id)), undefined);
+  const [cancelled] = await db.select().from(jobs).where(eq(jobs.id, jobId));
+  assert.equal(cancelled.status, JOB_STATUS.FAILED);
+  assert.match(cancelled.errorMessage, /cancelled/);
+  assert.equal((await app.inject({ url })).json().data.status, ASSET_STATUS.ERROR);
+
   const upload = await app.inject({ method: 'POST', url: url + '/multipart/create' });
   assert.equal(upload.statusCode, 200, upload.body);
+  const waiting = await processAsset();
+  assert.equal(waiting.statusCode, 200, waiting.body);
+  assert.equal(await transcodeQueue.getJobState(transcodeJobId(id)), 'waiting');
+
+  const writes = [
+    { method: 'PATCH', url: url + '/chapters', payload: { chapters: [] } },
+    { method: 'PATCH', url: url + '/transcript', payload: { transcript: { language: 'en', text: '', duration: 0, segments: [] } } },
+    { method: 'PUT', url: url + '/thumbnail', headers: { 'content-type': 'image/png' }, payload: 'image' },
+    { method: 'POST', url: url + '/process' },
+    { method: 'POST', url: url + '/multipart/create' },
+    { method: 'POST', url: url + '/upload-url' },
+  ];
+  const concurrent = [];
+  const duringCleanup = t.mock.method(s3Client, 'send', async command => {
+    if (command instanceof ListMultipartUploadsCommand) {
+      // The row must be available to other transactions during storage calls.
+      await db.transaction(tx => tx.execute(sql`SELECT id FROM assets WHERE id = ${id} FOR UPDATE NOWAIT`));
+      for (const write of writes) concurrent.push((await app.inject(write)).statusCode);
+    }
+    return send(command);
+  });
   const result = await remove();
+  duringCleanup.mock.restore();
   assert.equal(result.statusCode, 200, result.body);
   assert.equal(result.json().data.deleted, true);
+  assert.deepEqual(concurrent, writes.map(() => 409));
+  for (const write of writes) assert.equal((await app.inject(write)).statusCode, 404);
+  assert.equal(await transcodeQueue.getJob(transcodeJobId(id)), undefined);
   assert.equal((await app.inject({ url })).statusCode, 404);
-  await assert.rejects(access(source), { code: 'ENOENT' });
+  await assert.rejects(access(join(dir, id)), { code: 'ENOENT' });
   assert.equal((await send(new ListObjectsV2Command({ Bucket, Prefix: Key }))).KeyCount, 0);
   const uploads = await send(new ListMultipartUploadsCommand({ Bucket, Prefix: upload.json().data.key }));
   assert.equal(uploads.Uploads?.length ?? 0, 0);
+
+  // An old prioritized job used the SQL id. A missing queue entry must
+  // likewise never strand an asset that was queued but never started.
+  for (const legacy of [true, false]) {
+    const jobId = nanoid(ID_LENGTH.JOB);
+    await db.insert(assets).values({ id, orgId, title: 'Queued', playbackId: nanoid(ID_LENGTH.PLAYBACK), status: ASSET_STATUS.QUEUED });
+    await db.insert(jobs).values({ id: jobId, assetId: id, status: JOB_STATUS.QUEUED, type: JOB_TYPE.TRANSCODE });
+    if (legacy) await transcodeQueue.add('transcode', { assetId: id, jobId }, { jobId, priority: 1 });
+    const deleted = await remove();
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.equal(await transcodeQueue.getJob(jobId), undefined);
+  }
 });

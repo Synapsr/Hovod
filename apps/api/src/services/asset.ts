@@ -1,9 +1,10 @@
 import { eq, and } from 'drizzle-orm';
 import { assets } from '@hovod/db';
 import { S3_PATHS } from '@hovod/db';
-import { db } from '../db.js';
+import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
+import { db, pool } from '../db.js';
 import { env, appUrl } from '../env.js';
-import { NotFoundError } from '../middleware/error-handler.js';
+import { AppError, NotFoundError } from '../middleware/error-handler.js';
 
 /**
  * Find an asset by ID inside an organization, or throw NotFoundError.
@@ -16,18 +17,49 @@ import { NotFoundError } from '../middleware/error-handler.js';
 export async function findAssetOrFail(
   id: string,
   orgId: string | undefined,
-  lockIn?: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  executor: Pick<MySql2Database, 'select'> = db,
 ) {
   if (!orgId) throw new NotFoundError('Asset not found');
 
-  const query = (lockIn ?? db)
+  const [asset] = await executor
     .select()
     .from(assets)
     .where(and(eq(assets.id, id), eq(assets.orgId, orgId)))
     .limit(1);
-  const [asset] = await (lockIn ? query.for('update') : query);
   if (!asset) throw new NotFoundError('Asset not found');
   return asset;
+}
+
+/**
+ * Serialize delete, enqueue and file publication across API replicas. A named
+ * lock leaves the asset row free for foreign keys (e.g. new playback sessions)
+ * during storage calls. Use the same connection for all SQL inside the callback.
+ */
+export async function withAssetWrite<T>(
+  request: { params: { id: string }; orgId?: string },
+  write: (asset: typeof assets.$inferSelect, connection: MySql2Database) => Promise<T>,
+): Promise<T> {
+  // Use the canonical id even when the database collation ignores case.
+  const { id } = await findAssetOrFail(request.params.id, request.orgId);
+  const name = `hovod:asset:${id}`;
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.query('SELECT GET_LOCK(?, 0) AS acquired', [name]);
+    if ((rows as { acquired: number }[])[0].acquired !== 1) {
+      throw new AppError(409, 'Another asset operation is in progress. Retry shortly.', 'asset_busy');
+    }
+    const connection = drizzle(conn);
+    const asset = await findAssetOrFail(id, request.orgId, connection);
+    return await write(asset, connection);
+  } finally {
+    try {
+      await conn.query('SELECT RELEASE_LOCK(?)', [name]);
+      conn.release();
+    } catch {
+      // Never return a session that may still hold a lock to the pool.
+      conn.destroy();
+    }
+  }
 }
 
 export function getThumbnailUrl(assetId: string, status: string, customThumbnailKey?: string | null): string | null {

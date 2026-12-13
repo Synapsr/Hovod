@@ -44,6 +44,7 @@ List endpoints add a `pagination` block next to `data`:
 | `413` | Request body too large |
 | `429` | Rate limit exceeded (see `Retry-After`) |
 | `500` | Internal server error |
+| `502` | Storage operation failed |
 
 ### 402 error codes
 
@@ -407,13 +408,13 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete** is irreversible. The API aborts pending multipart uploads for the exact source key, deletes objects under `sources/{id}/` and `playback/{id}/`, and removes the local source file if present. Only then does it delete the row (cascading to renditions, jobs and playback sessions) and emit `asset.deleted`. There is no trash.
+**Hard delete** is irreversible. The API cancels waiting, prioritized and delayed jobs (including retries), attempts to abort pending multipart uploads for the exact source key, deletes objects under `sources/{id}/` and `playback/{id}/`, and removes the local source file if present. Only then does it delete the row (cascading to renditions, jobs and playback sessions) and emit `asset.deleted`. There is no trash.
 
-- **409** (`asset_busy`) — retry after processing finishes, including background work after `ready` and scheduled retries. If the queue job is missing, recent processing records block deletion for two minutes to allow for enqueueing. Finished jobs and older orphaned records do not block deletion.
-- **409** (`asset_busy`) also applies to an unconfirmed signed PUT until confirmation or URL expiry (one hour), and to a direct upload while the asset is `created` and the local file was written within the last hour.
-- **502** (`asset_delete_incomplete`) — storage cleanup failed. The API attempts each failed key up to three times in total. For persistent per-key errors the message includes the remaining count and server logs identify the keys. The row stays available for another DELETE. Files already removed are not restored and playback may be incomplete.
+- **409** (`asset_busy`) — a worker is active, including background work after `ready`, or claimed the job during cancellation. After a worker crash, restart a worker so BullMQ can recover stalled jobs. When the queue entry is missing, recent processing records are protected for two minutes in case Redis lost data.
+- **409** (`asset_busy`) also applies during a concurrent file write or deletion, to an unconfirmed signed PUT until confirmation or expiry (15 minutes), and to a direct upload while the asset is `created` and the local file was written within the last hour.
+- **502** (`asset_delete_incomplete`) — storage cleanup failed. The API attempts each failed key up to three times in total. For persistent per-key errors the message includes the remaining count and server logs identify the keys. The row stays available for another DELETE. Cancelled jobs stay cancelled and their records show `failed` with a cancellation message. Files already removed are not restored and playback may be incomplete.
 
-Storage credentials must allow multipart listing and abort as well as object listing and deletion. Deletion does not revoke previously issued PUT URLs or purge CDN caches.
+Storage credentials must allow object listing and deletion. If multipart listing returns `AccessDenied` or `NotImplemented`, the API logs a warning and continues. Configure a bucket lifecycle rule to expire unfinished uploads. Object retention can prevent deletion until it expires. Deletion does not revoke previously issued PUT URLs or purge CDN caches.
 
 ```json
 { "data": { "id": "a1b2c3d4e5f6", "deleted": true } }
@@ -433,7 +434,7 @@ PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
 POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
 ```
 
-The URL is valid for 1 hour. `upload-complete` `HEAD`s the object before promoting the asset, so a failed upload answers `400` instead of queueing a broken job.
+The URL is valid for 15 minutes. `upload-complete` `HEAD`s the object before promoting the asset, so a failed upload answers `400` instead of queueing a broken job.
 
 ### 2. S3 multipart (large, resumable)
 

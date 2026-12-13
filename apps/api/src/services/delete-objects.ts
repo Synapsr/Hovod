@@ -53,13 +53,18 @@ export async function deleteObjects(client: S3Client, bucket: string, prefixes: 
 }
 
 /** Prefix matching alone would also abort uploads for keys such as input.mp4.bak. */
-export async function abortSourceUploads(client: S3Client, bucket: string, key: string): Promise<void> {
+export async function abortSourceUploads(client: S3Client, bucket: string, key: string, warn: (err: Error) => void): Promise<void> {
   let keyMarker: string | undefined;
   let uploadMarker: string | undefined;
   for (;;) {
     const page = await client.send(new ListMultipartUploadsCommand({
       Bucket: bucket, Prefix: key, KeyMarker: keyMarker, UploadIdMarker: uploadMarker,
-    }));
+    })).catch((err: unknown) => {
+      if (!(err instanceof Error && ['AccessDenied', 'NotImplemented'].includes(err.name))) throw err;
+      warn(err);
+      return null;
+    });
+    if (!page) return;
     for (const upload of page.Uploads ?? []) {
       if (upload.Key !== key) continue;
       if (!upload.UploadId) throw new Error('Missing multipart upload id');

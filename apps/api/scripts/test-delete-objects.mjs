@@ -81,7 +81,7 @@ test('aborts only exact source uploads across pages and tolerates an already clo
       return {};
     },
   };
-  await abortSourceUploads(client, 'bucket', key);
+  await abortSourceUploads(client, 'bucket', key, assert.fail);
   assert.deepEqual(aborted, ['one', 'two']);
 });
 
@@ -89,8 +89,20 @@ test('abort failures are propagated', async () => {
   const client = {
     async send(command) {
       if (command instanceof ListMultipartUploadsCommand) return { Uploads: [{ Key: 'source', UploadId: 'id' }] };
-      throw new Error('AccessDenied');
+      throw Object.assign(new Error('AccessDenied'), { name: 'AccessDenied' });
     },
   };
-  await assert.rejects(abortSourceUploads(client, 'bucket', 'source'), /AccessDenied/);
+  await assert.rejects(abortSourceUploads(client, 'bucket', 'source', assert.fail), /AccessDenied/);
+});
+
+test('only unsupported or denied multipart listings are skipped with a warning', async () => {
+  for (const name of ['AccessDenied', 'NotImplemented', 'SlowDown']) {
+    const err = Object.assign(new Error(name), { name });
+    const client = { async send() { throw err; } };
+    const warnings = [];
+    const result = abortSourceUploads(client, 'bucket', 'source', error => warnings.push(error));
+    if (name === 'SlowDown') await assert.rejects(result, err);
+    else await result;
+    assert.deepEqual(warnings, name === 'SlowDown' ? [] : [err]);
+  }
 });
