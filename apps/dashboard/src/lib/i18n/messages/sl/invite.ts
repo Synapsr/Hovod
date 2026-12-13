@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'To povabilo ni veljavno ali je poteklo.',
   loading: 'Nalaganje povabila...',
   failedAccept: 'Povabila ni bilo mogoče sprejeti',
+  passwordHint: '{email} že ima račun Hovod. Za pridružitev vnesite geslo tega računa.',
+  passwordOf: 'Geslo za {email}',
+  wrongPassword: 'Napačno geslo za ta račun.',
+  otherAccount: 'Trenutni račun: {current}. Ob sprejemu bo ta brskalnik prijavljen z računom {invited}.',
+  loadFailed: 'Povabila ni bilo mogoče naložiti. Preverite povezavo in poskusite znova.',
 };
 
 export default invite;

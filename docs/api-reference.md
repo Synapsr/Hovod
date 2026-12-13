@@ -164,7 +164,7 @@ Public. What this deployment can do — used by the dashboard to decide which UI
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, priced from Stripe when it answers (`amount`, `currency`, and `currencies`: every currency the price can be charged in, from its `currency_options`, with the monthly amount in each), and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
 
 ---
 
@@ -182,6 +182,8 @@ Creates a user, an organization and the owner membership in one transaction.
 | `orgName` | string | no | Defaults to `name` |
 | `plan` | `pro` \| `business` | cloud only | **Required in cloud mode**, ignored in self-host |
 | `locale` | string | no | Interface language saved on the account (see `PATCH /v1/auth/me`) |
+| `currency` | string | no | Cloud only. ISO 4217 code asked for by the signup link. Passed to Checkout only when the plan's Stripe price supports it (one of its `currency_options`); otherwise Checkout uses the price's own currency. A malformed value is ignored |
+| `attribution` | `{ src?, placement? }` | no | Cloud only. Where the signup came from (letters, digits, `_`, `.`, `-`, up to 64 characters each), stored as `signup_src` / `signup_placement` metadata on the new Stripe customer. A malformed value is ignored |
 
 **Response** `201`
 
@@ -192,7 +194,7 @@ Creates a user, an organization and the owner membership in one transaction.
 
 In cloud mode the response also carries `checkoutUrl`: the organization stays `pending` until the Stripe subscription is active (or trialing), and the client should redirect there. The Checkout starts with the free trial when one is configured and the owner never used or reserved one (one trial per owner, across all their organizations). The response's `trial` says whether it does.
 
-**Errors**: `400` (no plan in cloud mode), `403` (`REGISTRATION_ENABLED=false`, or the email domain is not in `REGISTRATION_ALLOWED_DOMAINS`), `409` (email already registered).
+**Errors**: `400` (no plan in cloud mode), `403` (`REGISTRATION_ENABLED=false`, or the email domain is not in `REGISTRATION_ALLOWED_DOMAINS`), `409` `email_taken` (email already registered, including when two signups for the same address race: the dashboard offers to sign in instead, which is also how a pending account finishes its checkout).
 
 ### `POST /v1/auth/login`
 
@@ -210,7 +212,7 @@ The signed-in user, their current organization, and the server's mode.
       "id": "o1…", "name": "Acme", "slug": "acme", "role": "owner",
       "plan": null, "subscriptionStatus": null, "currentPeriodEnd": null,
       "cancelAtPeriodEnd": false, "graceUntil": null, "entitlement": "selfhost",
-      "trial": null, "trialAvailable": false
+      "trial": null, "trialAvailable": false, "billingCurrency": null
     },
     "cloud": false,
     "limits": null,
@@ -232,7 +234,7 @@ Updates the signed-in user's profile: the display name, the interface language, 
 
 **Response** `200`: `{ "data": { "user": { "id": "u1…", "name": "Alex Martin", "locale": "pl" } } }`. The dashboard calls it from Settings → Account and when the language is changed from the account menu, and applies the saved language at sign-in on any device. Renaming does not sign other devices out. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (empty body, empty name, unknown language or field), `401`.
 
-Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when a customer of the owner already had a subscription — the paywall then gets `409` `trial_unavailable` instead of a paid Checkout).
+Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when a customer of the owner already had a subscription — the paywall then gets `409` `trial_unavailable` instead of a paid Checkout). `org.billingCurrency` is the currency Stripe locked the organization's billing account to (lowercase, e.g. `eur`, after a first subscription), for a `pending` or `readonly` organization: Checkout charges no other, so the paywall shows the plans in it. `null` when nothing is locked, for any other organization, or when Stripe cannot be reached (read at most once an hour per billing account).
 
 ### `POST /v1/auth/switch-org`
 
@@ -359,8 +361,8 @@ The invitation lasts 7 days and replaces any open invitation for the same addres
 
 `{ password?, name?, locale? }`.
 
-- **New account** (`requiresSignup: true`): `password` is required; the account is created with the invited address, already marked verified, and with `locale` as its interface language when given. → `201`
-- **Existing account**: possessing the link is not enough — send either a valid `Authorization: Bearer` token of that account (on any of its organizations; checked like any authenticated request, so a token revoked by a removal or a sign-out does not count) or its `password`. → `200`, `401` with `code: "password_required"` otherwise.
+- **New account** (`requiresSignup: true`): `password` is required, at least 8 characters (`400` `password_too_short`); the account is created with the invited address, already marked verified, and with `locale` as its interface language when given. → `201`
+- **Existing account**: possessing the link is not enough — send either a valid `Authorization: Bearer` token of that account (on any of its organizations; checked like any authenticated request, so a token revoked by a removal or a sign-out does not count) or its `password`. → `200`, `401` with `code: "password_required"` otherwise (also for a wrong password of any length).
 
 ```json
 { "data": { "token": "eyJ…", "created": true,
@@ -834,13 +836,13 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
-| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial? }` → `{ checkoutUrl, url, trial }`. The paywall's retry path. One authorized Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first — and only once Stripe confirms it, otherwise `502` `stripe_unavailable` and the open session is kept (retry). `409` `already_subscribed` when the org is `active`, `trialing` or `past_due`, or its session was paid and is being confirmed — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
+| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial?, currency? }` → `{ checkoutUrl, url, trial }`. `currency` as for signup: used only when the plan's price supports it, and never for a Stripe customer already locked to another currency (an earlier subscription), which gets its own. An open session is handed out again only in that effective currency (the price's own when none applies). The paywall's retry path. One authorized Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first — and only once Stripe confirms it, otherwise `502` `stripe_unavailable` and the open session is kept (retry). `409` `already_subscribed` when the org is `active`, `trialing` or `past_due`, or its session was paid and is being confirmed — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
 | `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan, trial }`. Called on the Checkout return so activation does not wait for the webhook. Only the organization's current Checkout session may replace a live subscription; a superseded session is answered with the current state. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
 | `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first: it must belong to that organization and its current price must be `plan`'s, otherwise the organization is refreshed from Stripe and the answer is `409` `plan_changed` (confirm again). `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |
 | `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
-Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
+Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `org.billingCurrency`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 
 ---
 

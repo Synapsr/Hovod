@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Vérifiez votre boîte mail',
   sentBody: 'Si un compte existe pour {email}, un lien de réinitialisation est en route.',
   noEmailTitle: 'L’e-mail n’est pas configuré sur ce serveur',
-  noEmailHint: 'Un administrateur peut générer un lien à usage unique depuis le serveur avec : node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'La commande affiche un lien à usage unique valable une heure. Hovod lancé depuis les sources ? Utilisez node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Choisissez un nouveau mot de passe',
   newPassword: 'Nouveau mot de passe',
   confirmPassword: 'Confirmer le mot de passe',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Vous pouvez maintenant vous connecter avec votre nouveau mot de passe.',
   invalidToken: 'Ce lien de réinitialisation est invalide ou a expiré.',
   backToSignIn: 'Retour à la connexion',
+  noEmailBody: 'Ce serveur ne peut pas envoyer d’e-mails : le lien de réinitialisation doit venir de son administrateur, qui peut le créer avec cette commande :',
+  noEmailYourEmail: 'Votre e-mail (complète la commande)',
+  noEmailCommand: 'Commande pour l’administrateur du serveur',
+  sentHelp: 'Rien après quelques minutes ? Vérifiez vos courriers indésirables ou essayez une autre adresse.',
+  tryAnotherEmail: 'Utiliser une autre adresse',
+  resetBody: 'Choisissez un nouveau mot de passe pour votre compte Hovod.',
+  requestNewLink: 'Demander un nouveau lien',
 };
 
 export default password;

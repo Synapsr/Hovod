@@ -305,6 +305,18 @@ await resetDb('hovod_it_selfhost');
     const token = r.json.data.token;
     ok('signup → 201 { token } and no checkoutUrl');
 
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'owner@example.test', password: 'password123', name: 'Again' });
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'email_taken');
+    ok('signing up again with the same email → 409 { code: email_taken }');
+
+    {
+      const racing = await Promise.all([1, 2, 3, 4].map((n) =>
+        api(port, 'POST', '/v1/auth/signup', { email: 'race@example.test', password: 'password123', name: `Race ${n}` })));
+      assert.deepEqual(racing.map((x) => x.status).sort(), [201, 409, 409, 409]);
+      for (const x of racing.filter((y) => y.status === 409)) assert.equal(x.json.code, 'email_taken');
+      ok('concurrent signups with one email → one 201, the others 409 { code: email_taken }');
+    }
+
     r = await api(port, 'GET', '/v1/auth/me', undefined, token);
     assert.equal(r.status, 200);
     assert.equal(r.json.data.cloud, false); assert.equal(r.json.data.limits, null);
@@ -393,6 +405,9 @@ await resetDb('hovod_it_selfhost');
     ok('GET /v1/invitations/:token (public) → { orgName, email, requiresSignup:true }');
     r = await api(port, 'POST', `/v1/invitations/${inviteToken}/accept`, {});
     assert.equal(r.status, 400); ok('accept without password for a new account → 400');
+    r = await api(port, 'POST', `/v1/invitations/${inviteToken}/accept`, { password: 'short', name: 'Invitee' });
+    assert.equal(r.status, 400); assert.equal(r.json.code, 'password_too_short');
+    ok('accept with a password under 8 characters for a new account → 400 password_too_short');
     r = await api(port, 'POST', `/v1/invitations/${inviteToken}/accept`, { password: 'password123', name: 'Invitee' });
     assert.equal(r.status, 201); assert.ok(r.json.data.token); assert.equal(r.json.data.org.id, orgId);
     const inviteeToken = r.json.data.token;
@@ -478,6 +493,9 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.requiresSignup, false);
     r = await api(port, 'POST', `/v1/invitations/${t2}/accept`, {});
     assert.equal(r.status, 401); ok('existing account: accept without credentials → 401');
+    r = await api(port, 'POST', `/v1/invitations/${t2}/accept`, { password: 'short' });
+    assert.equal(r.status, 401); assert.equal(r.json.code, 'password_required');
+    ok('existing account: a short wrong password → 401 like any wrong password');
     r = await api(port, 'POST', `/v1/invitations/${t2}/accept`, {}, thirdToken);
     assert.equal(r.status, 200); assert.ok(r.json.data.token); ok('existing account: accept with its session → 200 { token }');
 
@@ -1014,6 +1032,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     ok('/v1/auth/me → entitlement:pending, plan:pro, limits of pro');
     assert.equal(r.json.data.org.trialAvailable, true); assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.usage.period, 'month');
     ok('/v1/auth/me (pending, never subscribed) → trialAvailable:true, trial:null');
+    assert.equal(r.json.data.org.billingCurrency, null);
+    ok('/v1/auth/me (pending, no billing account yet) → billingCurrency:null');
     const orgId = r.json.data.org.id;
     r = await api(port, 'GET', '/v1/assets', undefined, token);
     assert.equal(r.status, 200); ok('GET /v1/assets allowed while pending');

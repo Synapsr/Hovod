@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Проверете пощата си',
   sentBody: 'Ако съществува профил за {email}, връзката за нулиране вече пътува.',
   noEmailTitle: 'Имейлът не е конфигуриран на този сървър',
-  noEmailHint: 'Администратор може да изведе еднократна връзка за нулиране от сървъра с: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Командата извежда еднократна връзка, валидна един час. Стартирате Hovod от изходния код? Използвайте node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Изберете нова парола',
   newPassword: 'Нова парола',
   confirmPassword: 'Потвърждаване на паролата',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Вече можете да влезете с новата си парола.',
   invalidToken: 'Тази връзка за нулиране е невалидна или е изтекла.',
   backToSignIn: 'Назад към входа',
+  noEmailBody: 'Този сървър не може да изпраща имейли, затова връзката за нулиране трябва да дойде от неговия администратор. Той може да я създаде с тази команда:',
+  noEmailYourEmail: 'Вашият имейл (попълва командата)',
+  noEmailCommand: 'Команда за администратора на сървъра',
+  sentHelp: 'Нищо след няколко минути? Проверете папката за спам или опитайте с друг адрес.',
+  tryAnotherEmail: 'Използване на друг имейл',
+  resetBody: 'Изберете нова парола за профила си в Hovod.',
+  requestNewLink: 'Заявяване на нова връзка',
 };
 
 export default password;

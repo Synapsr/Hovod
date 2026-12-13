@@ -64,6 +64,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Obciąż kartę i rozpocznij',
   endTrialPaymentPending: 'Pierwsza płatność nie przeszła. Otwórz rozliczenia, aby zaktualizować kartę lub potwierdzić płatność.',
   trialUnavailable: 'Bezpłatny okres próbny nie jest już dostępny dla tego konta. Wybierz plan ponownie, aby przejść do płatnej subskrypcji.',
+  paywallOrg: 'Organizacja: {org}',
+  goToDashboard: 'Przejdź do panelu',
+  cancelAccountKept: 'Twoje konto i organizacja zostały zachowane.',
+  signInToRestart: 'Zaloguj się, aby wznowić płatność',
+  pricesIn: 'Ceny podano w walucie rozliczenia: {currency}.',
 };
 
 export default billing;

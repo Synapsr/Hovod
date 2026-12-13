@@ -24,7 +24,7 @@ export default {
     other: '{count} API keys',
   },
   featureViews: 'Unlimited views and bandwidth',
-  featureStreaming: 'Adaptive HLS streaming up to 1080p, player and public pages',
+  featureStreaming: 'Adaptive HLS streaming up to 8K, player and public pages',
   featurePriority: 'Priority support',
   mostPopular: 'Most popular',
   selectPlan: 'Select',

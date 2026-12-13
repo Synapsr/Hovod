@@ -26,7 +26,7 @@ const plans: Messages<'plans'> = {
     other: '{count} API-Schlüssel',
   },
   featureViews: 'Unbegrenzte Views und Bandbreite',
-  featureStreaming: 'Adaptives HLS-Streaming bis 1080p, Player und öffentliche Seiten',
+  featureStreaming: 'Adaptives HLS-Streaming bis 8K, Player und öffentliche Seiten',
   featurePriority: 'Priorisierter Support',
   mostPopular: 'Am beliebtesten',
   selectPlan: 'Auswählen',

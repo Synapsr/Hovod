@@ -9,4 +9,9 @@ export default {
   invalid: 'This invitation is invalid or has expired.',
   loading: 'Loading invitation...',
   failedAccept: 'Failed to accept the invitation',
+  passwordHint: '{email} already has a Hovod account. Enter its password to join.',
+  passwordOf: 'Password for {email}',
+  wrongPassword: 'Incorrect password for this account.',
+  otherAccount: 'You are signed in as {current}. Accepting signs this browser in as {invited}.',
+  loadFailed: 'The invitation could not be loaded. Check your connection and try again.',
 };

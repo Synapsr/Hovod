@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Addebita e inizia ora',
   endTrialPaymentPending: 'Il primo pagamento non è andato a buon fine. Apri la fatturazione per aggiornare la carta o confermare il pagamento.',
   trialUnavailable: 'La prova gratuita non è più disponibile per questo account. Scegli di nuovo un piano per continuare con un abbonamento a pagamento.',
+  paywallOrg: 'Organizzazione: {org}',
+  goToDashboard: 'Vai alla dashboard',
+  cancelAccountKept: 'Il tuo account e la tua organizzazione sono stati salvati.',
+  signInToRestart: 'Accedi per riavviare il pagamento',
+  pricesIn: 'I prezzi sono in {currency}, la valuta di fatturazione.',
 };
 
 export default billing;

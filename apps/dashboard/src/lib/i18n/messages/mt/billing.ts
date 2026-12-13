@@ -65,6 +65,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Ħallas u ibda issa',
   endTrialPaymentPending: 'L-ewwel ħlas falla. Iftaħ il-kontijiet biex taġġorna l-kard jew tikkonferma l-ħlas.',
   trialUnavailable: 'Il-prova bla ħlas m’għadhiex disponibbli għal dan il-kont. Erġa’ agħżel pjan biex tkompli b’abbonament bi ħlas.',
+  paywallOrg: 'Organizzazzjoni: {org}',
+  goToDashboard: 'Mur fil-pannell',
+  cancelAccountKept: 'Il-kont u l-organizzazzjoni tiegħek huma salvati.',
+  signInToRestart: 'Idħol biex terġa’ tibda l-ħlas',
+  pricesIn: 'Il-prezzijiet huma f’{currency}, il-munita tal-fatturazzjoni.',
 };
 
 export default billing;

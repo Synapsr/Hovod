@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Tämä kutsu on virheellinen tai vanhentunut.',
   loading: 'Ladataan kutsua...',
   failedAccept: 'Kutsua ei voitu hyväksyä',
+  passwordHint: 'Osoitteella {email} on jo Hovod-tili. Liity antamalla tilin salasana.',
+  passwordOf: 'Tilin {email} salasana',
+  wrongPassword: 'Väärä salasana tälle tilille.',
+  otherAccount: 'Olet kirjautuneena tilillä {current}. Hyväksyminen kirjaa tämän selaimen tilille {invited}.',
+  loadFailed: 'Kutsun lataaminen epäonnistui. Tarkista yhteys ja yritä uudelleen.',
 };
 
 export default invite;

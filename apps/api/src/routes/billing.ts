@@ -19,12 +19,13 @@ import {
 } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
+import { checkoutCurrencyField } from './auth.js';
 import { users } from '@hovod/db';
 
 /**
  * Billing routes — registered only in cloud mode (`HOVOD_CLOUD=true`).
  *
- *   POST /v1/billing/checkout { plan, expectTrial? } → { checkoutUrl, trial }  (409 already_subscribed / trial_unavailable)
+ *   POST /v1/billing/checkout { plan, expectTrial?, currency? } → { checkoutUrl, trial }  (409 already_subscribed / trial_unavailable)
  *   POST /v1/billing/sync { sessionId }    → { status, entitlement }  (Checkout return, beats the webhook)
  *   POST /v1/billing/portal                → { url }
  *   POST /v1/billing/orgs/:orgId/end-trial { plan } → { status, entitlement, plan, trial, paymentPending }
@@ -36,6 +37,8 @@ const checkoutBody = z.object({
   plan: z.enum([PLAN.PRO, PLAN.BUSINESS]),
   /** The paywall promised a free trial: refuse (409 trial_unavailable) rather than open a paid Checkout. */
   expectTrial: z.boolean().optional(),
+  /** Currency the visitor asked for at signup; used only when the plan's price supports it. */
+  currency: checkoutCurrencyField,
 });
 const endTrialBody = z.object({
   /** The plan the confirmation showed — refused when the org's plan changed meanwhile. */
@@ -86,7 +89,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!me) throw new AppError(401, 'Account not found');
 
     // Also records the chosen plan, in the same locked decision as the session.
-    const checkout = await startCheckout(org, body.plan, { email: me.email, name: me.name, userId: request.userId }, { expectTrial: body.expectTrial });
+    const checkout = await startCheckout(org, body.plan, { email: me.email, name: me.name, userId: request.userId }, { expectTrial: body.expectTrial, currency: body.currency });
 
     return { data: { checkoutUrl: checkout.url, url: checkout.url, trial: checkout.trial } };
   });

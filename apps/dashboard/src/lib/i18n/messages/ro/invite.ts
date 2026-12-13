@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Această invitație nu este validă sau a expirat.',
   loading: 'Se încarcă invitația...',
   failedAccept: 'Invitația nu a putut fi acceptată',
+  passwordHint: '{email} are deja un cont Hovod. Introduceți parola acestui cont pentru a vă alătura.',
+  passwordOf: 'Parola pentru {email}',
+  wrongPassword: 'Parolă incorectă pentru acest cont.',
+  otherAccount: 'Contul conectat acum: {current}. Dacă acceptați, acest browser va fi conectat cu contul {invited}.',
+  loadFailed: 'Invitația nu a putut fi încărcată. Verificați conexiunea și încercați din nou.',
 };
 
 export default invite;

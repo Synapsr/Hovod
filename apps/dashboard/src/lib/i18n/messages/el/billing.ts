@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Χρέωση και έναρξη τώρα',
   endTrialPaymentPending: 'Η πρώτη πληρωμή απέτυχε. Ανοίξτε τη χρέωση για ενημέρωση κάρτας ή επιβεβαίωση πληρωμής.',
   trialUnavailable: 'Η δωρεάν δοκιμή δεν είναι πλέον διαθέσιμη για τον λογαριασμό. Επιλέξτε ξανά πρόγραμμα για συνδρομή επί πληρωμή.',
+  paywallOrg: 'Οργανισμός: {org}',
+  goToDashboard: 'Μετάβαση στον πίνακα',
+  cancelAccountKept: 'Ο λογαριασμός και ο οργανισμός σας έχουν αποθηκευτεί.',
+  signInToRestart: 'Συνδεθείτε για να ξεκινήσετε ξανά την πληρωμή',
+  pricesIn: 'Οι τιμές είναι σε {currency}, το νόμισμα χρέωσής σας.',
 };
 
 export default billing;

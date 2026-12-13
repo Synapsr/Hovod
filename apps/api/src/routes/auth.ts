@@ -9,11 +9,18 @@ import { env, isCloud, appUrl, emailEnabled, trialDays } from '../env.js';
 import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
 import { invalidateTokenVersion } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
-import { startCheckout, trialEligibleInDb } from '../services/billing.js';
+import { lockedCustomerCurrency, startCheckout, trialEligibleInDb } from '../services/billing.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
+import { dbErrno } from '../oauth/retry.js';
 import { appLocaleSchema, publicLocale, updateMeBody, updateUserProfile } from '../services/user-locale.js';
+
+const ER_DUP_ENTRY = 1062;
+
+/** A malformed currency or attribution tag is dropped, never a reason to refuse a signup. */
+export const checkoutCurrencyField = z.string().regex(/^[A-Za-z]{3}$/).optional().catch(undefined);
+const attributionTag = z.string().regex(/^[\w.-]{1,64}$/).optional().catch(undefined);
 
 const signupBody = z.object({
   email: z.string().email().max(255),
@@ -24,6 +31,10 @@ const signupBody = z.object({
   plan: z.enum([PLAN.PRO, PLAN.BUSINESS]).optional(),
   /** Interface language the visitor signed up in; saved on the account. */
   locale: appLocaleSchema.optional(),
+  /** Cloud only — currency asked for by the site's signup link; used only when the plan's price supports it. */
+  currency: checkoutCurrencyField,
+  /** Cloud only — where the signup came from (the site's `src` / `placement`), kept on the billing account. */
+  attribution: z.object({ src: attributionTag, placement: attributionTag }).optional().catch(undefined),
 });
 
 const loginBody = z.object({
@@ -111,6 +122,7 @@ export async function describeOrgForUser(orgId: string, role: string) {
     cancelAtPeriodEnd: organizations.cancelAtPeriodEnd,
     graceUntil: organizations.graceUntil,
     ownerId: organizations.ownerId,
+    stripeCustomerId: organizations.stripeCustomerId,
   }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
   if (!org) return null;
   const entitlement = await getOrgEntitlement(orgId);
@@ -129,6 +141,7 @@ export async function describeOrgForUser(orgId: string, role: string) {
       trial: entitlement.trial,
     },
     ownerId: org.ownerId,
+    stripeCustomerId: org.stripeCustomerId,
     entitlement,
   };
 }
@@ -156,8 +169,10 @@ export async function authRoutes(app: FastifyInstance) {
     if (isCloud && !plan) throw new AppError(400, 'Choose a plan (pro or business) to sign up');
 
     // Check if email already exists
+    const emailTaken = () => new AppError(409, 'An account with this email already exists', 'email_taken');
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
-    if (existing) throw new AppError(409, 'An account with this email already exists');
+    // The code lets the signup page offer to sign in instead (and finish a pending checkout there).
+    if (existing) throw emailTaken();
 
     const userId = nanoid(ID_LENGTH.USER);
     const orgId = nanoid(ID_LENGTH.ORG);
@@ -165,29 +180,38 @@ export async function authRoutes(app: FastifyInstance) {
     const orgName = body.orgName?.trim() || body.name;
     const slug = await uniqueSlug(slugFromEmail(body.email));
 
-    // User + org + owner membership are one unit of work.
-    await db.transaction(async (tx) => {
-      await tx.insert(users).values({
-        id: userId,
-        email: body.email,
-        passwordHash: hashPassword(body.password),
-        name: body.name,
-        locale: body.locale ?? null,
+    // User + org + owner membership are one unit of work. Two signups racing
+    // past the check above meet on the unique email: the loser gets the same 409.
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(users).values({
+          id: userId,
+          email: body.email,
+          passwordHash: hashPassword(body.password),
+          name: body.name,
+          locale: body.locale ?? null,
+        });
+        await tx.insert(organizations).values({
+          id: orgId,
+          name: orgName,
+          slug,
+          ownerId: userId,
+          plan,
+        });
+        await tx.insert(orgMembers).values({
+          id: memberId,
+          orgId,
+          userId,
+          role: ORG_ROLE.OWNER,
+        });
       });
-      await tx.insert(organizations).values({
-        id: orgId,
-        name: orgName,
-        slug,
-        ownerId: userId,
-        plan,
-      });
-      await tx.insert(orgMembers).values({
-        id: memberId,
-        orgId,
-        userId,
-        role: ORG_ROLE.OWNER,
-      });
-    });
+    } catch (err) {
+      if (dbErrno(err) === ER_DUP_ENTRY) {
+        const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
+        if (taken) throw emailTaken();
+      }
+      throw err;
+    }
 
     const token = signJwt({ sub: userId, org: orgId, mid: memberId, tv: 0 }, env.JWT_SECRET);
     const base = { token, user: { id: userId, email: body.email, name: body.name }, org: { id: orgId, slug, name: orgName } };
@@ -202,7 +226,8 @@ export async function authRoutes(app: FastifyInstance) {
     const checkout = await startCheckout(
       { id: orgId, name: orgName, stripeCustomerId: null, ownerId: userId },
       plan!,
-      { email: body.email, name: body.name, userId },
+      { email: body.email, name: body.name, userId, attribution: body.attribution },
+      { currency: body.currency },
     );
 
     reply.code(201);
@@ -288,10 +313,18 @@ export async function authRoutes(app: FastifyInstance) {
     const trialAvailable = described.entitlement.mode === ENTITLEMENT_MODE.PENDING && trialDays > 0
       && await trialEligibleInDb(request.orgId!, [described.ownerId, request.userId]);
 
+    // The currency Stripe locked the org's billing account to: the paywall shows
+    // the offers in it, since Checkout can charge no other. Only asked (cached)
+    // for an org that can open Checkout, never for a running subscription.
+    const mode = described.entitlement.mode;
+    const billingCurrency = isCloud && (mode === ENTITLEMENT_MODE.PENDING || mode === ENTITLEMENT_MODE.READONLY)
+      ? await lockedCustomerCurrency(described.stripeCustomerId)
+      : null;
+
     return {
       data: {
         user: { id: user.id, email: user.email, name: user.name, locale: publicLocale(user.locale), emailVerified: !!user.emailVerifiedAt },
-        org: { ...described.org, trialAvailable },
+        org: { ...described.org, trialAvailable, billingCurrency },
         cloud: isCloud,
         limits: described.entitlement.limits,
         usage,

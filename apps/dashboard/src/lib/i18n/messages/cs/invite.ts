@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Tato pozvánka je neplatná nebo vypršela.',
   loading: 'Načítání pozvánky...',
   failedAccept: 'Nepodařilo se přijmout pozvánku',
+  passwordHint: '{email} už má účet Hovod. Zadejte jeho heslo a připojte se.',
+  passwordOf: 'Heslo pro {email}',
+  wrongPassword: 'Nesprávné heslo k tomuto účtu.',
+  otherAccount: 'Jste přihlášeni jako {current}. Přijetím se tento prohlížeč přihlásí jako {invited}.',
+  loadFailed: 'Pozvánku se nepodařilo načíst. Zkontrolujte připojení a zkuste to znovu.',
 };
 
 export default invite;

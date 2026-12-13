@@ -63,6 +63,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Sumokėti ir pradėti dabar',
   endTrialPaymentPending: 'Pirmas mokėjimas nepavyko. Atsiskaitymų skiltyje atnaujinkite kortelę arba patvirtinkite mokėjimą.',
   trialUnavailable: 'Šiai paskyrai nemokamas bandymas nebepasiekiamas. Norėdami tęsti su mokama prenumerata, vėl pasirinkite planą.',
+  paywallOrg: 'Organizacija: {org}',
+  goToDashboard: 'Eiti į valdymo skydelį',
+  cancelAccountKept: 'Jūsų paskyra ir organizacija išsaugotos.',
+  signInToRestart: 'Prisijungti ir mokėti iš naujo',
+  pricesIn: 'Kainos nurodytos valiuta {currency}, kuria jums bus išrašomos sąskaitos.',
 };
 
 export default billing;

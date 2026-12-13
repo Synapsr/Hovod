@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Preverite svoj nabiralnik',
   sentBody: 'Če za {email} obstaja račun, je povezava za ponastavitev na poti.',
   noEmailTitle: 'E-pošta na tem strežniku ni nastavljena',
-  noEmailHint: 'Skrbnik lahko na strežniku izpiše enkratno povezavo za ponastavitev z ukazom: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Ukaz izpiše enkratno povezavo, ki velja eno uro. Hovod poganjate iz izvorne kode? Uporabite node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Izberite novo geslo',
   newPassword: 'Novo geslo',
   confirmPassword: 'Potrdite geslo',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Zdaj se lahko prijavite z novim geslom.',
   invalidToken: 'Ta povezava za ponastavitev ni veljavna ali je potekla.',
   backToSignIn: 'Nazaj na prijavo',
+  noEmailBody: 'Ta strežnik ne more pošiljati e-pošte, zato mora povezavo za ponastavitev zagotoviti njegov skrbnik. Ustvari jo lahko s tem ukazom:',
+  noEmailYourEmail: 'Vaš e-poštni naslov (vstavi se v ukaz)',
+  noEmailCommand: 'Ukaz za skrbnika strežnika',
+  sentHelp: 'Po nekaj minutah ni ničesar? Preverite mapo z neželeno pošto ali poskusite drug naslov.',
+  tryAnotherEmail: 'Uporabi drug e-poštni naslov',
+  resetBody: 'Izberite novo geslo za svoj račun Hovod.',
+  requestNewLink: 'Zahtevaj novo povezavo',
 };
 
 export default password;

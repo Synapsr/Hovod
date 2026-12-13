@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Controlla la posta',
   sentBody: 'Se esiste un account per {email}, un link di reimpostazione è in arrivo.',
   noEmailTitle: "L'email non è configurata su questo server",
-  noEmailHint: 'Un amministratore può generare un link di reimpostazione monouso dal server con: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: "Il comando stampa un link monouso valido per un'ora. Esegui Hovod dai sorgenti? Usa node apps/api/dist/cli.js reset-password <email>.",
   resetTitle: 'Scegli una nuova password',
   newPassword: 'Nuova password',
   confirmPassword: 'Conferma password',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Ora puoi accedere con la nuova password.',
   invalidToken: 'Questo link di reimpostazione non è valido o è scaduto.',
   backToSignIn: "Torna all'accesso",
+  noEmailBody: 'Questo server non può inviare email, quindi il link di reimpostazione deve arrivare dal suo amministratore, che può crearlo con questo comando:',
+  noEmailYourEmail: 'La tua email (completa il comando)',
+  noEmailCommand: "Comando per l'amministratore del server",
+  sentHelp: 'Nulla dopo qualche minuto? Controlla la cartella spam o prova un altro indirizzo.',
+  tryAnotherEmail: "Usa un'altra email",
+  resetBody: 'Scegli una nuova password per il tuo account Hovod.',
+  requestNewLink: 'Richiedi un nuovo link',
 };
 
 export default password;

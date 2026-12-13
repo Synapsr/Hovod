@@ -64,6 +64,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Zaračunaj in začni zdaj',
   endTrialPaymentPending: 'Prvo plačilo ni uspelo. Odprite obračunavanje za posodobitev kartice ali potrditev plačila.',
   trialUnavailable: 'Brezplačni preizkus za ta račun ni več na voljo. Ponovno izberite paket za nadaljevanje s plačljivo naročnino.',
+  paywallOrg: 'Organizacija: {org}',
+  goToDashboard: 'Pojdi na nadzorno ploščo',
+  cancelAccountKept: 'Vaš račun in organizacija sta shranjena.',
+  signInToRestart: 'Prijavite se in znova začnite plačilo',
+  pricesIn: 'Cene so v valuti {currency}, v kateri vam bomo izstavili račun.',
 };
 
 export default billing;

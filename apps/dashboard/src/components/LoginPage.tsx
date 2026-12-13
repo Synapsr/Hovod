@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { isLoggedIn, setToken } from '../lib/auth.js';
 import { isLocale, useT } from '../lib/i18n/index.js';
-import { AuthError, AuthField, AuthShell, AuthSubmit } from './AuthShell.js';
+import { intentQuery, readSignupIntent } from '../lib/signup-intent.js';
+import { AuthError, AuthField, AuthNotice, AuthShell, AuthSubmit, PasswordField, authLinkClass } from './AuthShell.js';
 
 /** Only allow same-origin, absolute in-app paths from ?from= (no open redirect). */
 export function safeRedirect(from: string | null): string {
@@ -13,11 +14,22 @@ export function safeRedirect(from: string | null): string {
   return from;
 }
 
+/** Router state the sign-up page passes when the email already has an account. */
+export interface LoginState {
+  email?: string;
+  /** The account exists but its subscription was never paid: say what signing in is for. */
+  finishCheckout?: boolean;
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
-  const target = safeRedirect(searchParams.get('from'));
-  const [email, setEmail] = useState('');
+  // Rendered in place of a protected page (no redirect happened): come back to that page.
+  const here = location.pathname === '/login' ? null : location.pathname + location.search;
+  const target = safeRedirect(searchParams.get('from') ?? here);
+  const state = (location.state ?? {}) as LoginState;
+  const [email, setEmail] = useState(state.email ?? '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -53,13 +65,15 @@ export function LoginPage() {
       footer={
         <>
           {t.auth.noAccount}{' '}
-          <Link to="/signup" className="text-accent-text hover:text-accent-hover transition-colors font-medium">
+          {/* The plan and currency the site link asked for go along to sign-up. */}
+          <Link to={`/signup${intentQuery(readSignupIntent())}`} className={authLinkClass}>
             {t.auth.signUp}
           </Link>
         </>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-3">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {state.finishCheckout && <AuthNotice>{t.auth.signInToFinish}</AuthNotice>}
         <AuthField
           id="email"
           label={t.auth.email}
@@ -68,29 +82,32 @@ export function LoginPage() {
           onChange={(e) => setEmail(e.target.value)}
           required
           autoComplete="email"
+          inputMode="email"
+          autoFocus={!state.email}
           placeholder={t.auth.emailPlaceholder}
         />
-        <AuthField
-          id="password"
-          label={t.auth.password}
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-          minLength={8}
-          autoComplete="current-password"
-          placeholder={t.auth.yourPassword}
-        />
-
-        <div className="text-right">
-          <Link to="/forgot-password" className="text-xs text-fg-subtle hover:text-fg-secondary transition-colors">
-            {t.auth.forgotPassword}
-          </Link>
+        <div>
+          <PasswordField
+            id="password"
+            label={t.auth.password}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={8}
+            autoComplete="current-password"
+            autoFocus={!!state.email}
+            placeholder={t.auth.yourPassword}
+          />
+          <div className="mt-2 text-right">
+            <Link to="/forgot-password" className="text-[13px] font-semibold text-fg-muted hover:text-fg underline-offset-4 hover:underline rounded-sm">
+              {t.auth.forgotPassword}
+            </Link>
+          </div>
         </div>
 
         {error && <AuthError message={error} />}
 
-        <AuthSubmit disabled={loading}>{loading ? t.auth.signingIn : t.auth.signIn}</AuthSubmit>
+        <AuthSubmit loading={loading}>{loading ? t.auth.signingIn : t.auth.signIn}</AuthSubmit>
       </form>
     </AuthShell>
   );

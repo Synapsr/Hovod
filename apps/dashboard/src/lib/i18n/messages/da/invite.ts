@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'Invitationen er ugyldig eller udløbet.',
   loading: 'Indlæser invitation...',
   failedAccept: 'Invitationen kunne ikke accepteres',
+  passwordHint: '{email} har allerede en Hovod-konto. Angiv kontoens adgangskode for at deltage.',
+  passwordOf: 'Adgangskode til {email}',
+  wrongPassword: 'Forkert adgangskode til denne konto.',
+  otherAccount: 'Du er logget ind som {current}. Hvis du accepterer, logges denne browser ind som {invited}.',
+  loadFailed: 'Invitationen kunne ikke indlæses. Tjek din forbindelse, og prøv igen.',
 };
 
 export default invite;

@@ -63,6 +63,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Naplati i pokreni odmah',
   endTrialPaymentPending: 'Prvo plaćanje nije prošlo. Otvorite naplatu kako biste ažurirali karticu ili potvrdili plaćanje.',
   trialUnavailable: 'Besplatno probno razdoblje više nije dostupno za ovaj račun. Ponovno odaberite paket za nastavak s plaćenom pretplatom.',
+  paywallOrg: 'Organizacija: {org}',
+  goToDashboard: 'Idi na nadzornu ploču',
+  cancelAccountKept: 'Vaš račun i organizacija su spremljeni.',
+  signInToRestart: 'Prijavite se za ponovno pokretanje plaćanja',
+  pricesIn: 'Cijene su u valuti {currency}, u kojoj će vam se naplaćivati.',
 };
 
 export default billing;

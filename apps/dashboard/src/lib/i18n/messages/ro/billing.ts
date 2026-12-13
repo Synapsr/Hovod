@@ -63,6 +63,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Debitează și începe acum',
   endTrialPaymentPending: 'Prima plată nu a reușit. Deschideți facturarea pentru a actualiza cardul sau a confirma plata.',
   trialUnavailable: 'Perioada de probă gratuită nu mai este disponibilă pentru acest cont. Alegeți din nou un plan pentru a continua cu un abonament plătit.',
+  paywallOrg: 'Organizație: {org}',
+  goToDashboard: 'Mergi la panoul de control',
+  cancelAccountKept: 'Contul și organizația dvs. au fost păstrate.',
+  signInToRestart: 'Autentificați-vă pentru a relua plata',
+  pricesIn: 'Prețurile sunt în {currency}, moneda de facturare.',
 };
 
 export default billing;

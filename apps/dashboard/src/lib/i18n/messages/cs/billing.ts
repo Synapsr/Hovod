@@ -63,6 +63,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Zaplatit a spustit nyní',
   endTrialPaymentPending: 'První platba neprošla. Otevřete fakturaci pro aktualizaci karty nebo potvrzení platby.',
   trialUnavailable: 'Zkušební období zdarma již pro tento účet není dostupné. Vyberte tarif znovu a pokračujte s placeným předplatným.',
+  paywallOrg: 'Organizace: {org}',
+  goToDashboard: 'Přejít do přehledu',
+  cancelAccountKept: 'Váš účet i organizace zůstávají uložené.',
+  signInToRestart: 'Přihlásit se a znovu zahájit platbu',
+  pricesIn: 'Ceny jsou v měně {currency}, ve které vám budeme účtovat.',
 };
 
 export default billing;

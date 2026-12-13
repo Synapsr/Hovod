@@ -62,6 +62,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Belasten und jetzt starten',
   endTrialPaymentPending: 'Die erste Zahlung ist nicht durchgegangen. Öffnen Sie die Abrechnung, um die Karte zu aktualisieren oder die Zahlung zu bestätigen.',
   trialUnavailable: 'Die kostenlose Testphase ist für dieses Konto nicht mehr verfügbar. Wählen Sie erneut einen Tarif, um mit einem kostenpflichtigen Abonnement fortzufahren.',
+  paywallOrg: 'Organisation: {org}',
+  goToDashboard: 'Zum Dashboard',
+  cancelAccountKept: 'Ihr Konto und Ihre Organisation bleiben erhalten.',
+  signInToRestart: 'Anmelden, um den Checkout neu zu starten',
+  pricesIn: 'Die Preise sind in {currency} angegeben, der Abrechnungswährung.',
 };
 
 export default billing;

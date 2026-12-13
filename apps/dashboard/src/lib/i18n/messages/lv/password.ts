@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Pārbaudiet iesūtni',
   sentBody: 'Ja adresei {email} ir konts, uz to tiks nosūtīta atiestatīšanas saite.',
   noEmailTitle: 'Šajā serverī e-pasts nav konfigurēts',
-  noEmailHint: 'Administrators serverī var parādīt vienreizēju atiestatīšanas saiti ar komandu: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Komanda parāda vienreizēju saiti, kas derīga vienu stundu. Palaižat Hovod no pirmkoda? Izmantojiet node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Izvēlieties jaunu paroli',
   newPassword: 'Jaunā parole',
   confirmPassword: 'Apstipriniet paroli',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Tagad varat pierakstīties ar jauno paroli.',
   invalidToken: 'Atiestatīšanas saite nav derīga vai ir beidzies tās termiņš.',
   backToSignIn: 'Atpakaļ uz pierakstīšanos',
+  noEmailBody: 'Šis serveris nevar sūtīt e-pastus, tāpēc atiestatīšanas saite jāsaņem no tā administratora. Administrators to var izveidot ar šo komandu:',
+  noEmailYourEmail: 'Jūsu e-pasts (tiek ievietots komandā)',
+  noEmailCommand: 'Komanda servera administratoram',
+  sentHelp: 'Pēc dažām minūtēm nekas nav pienācis? Pārbaudiet surogātpasta mapi vai izmēģiniet citu adresi.',
+  tryAnotherEmail: 'Izmantot citu e-pastu',
+  resetBody: 'Izvēlieties jaunu paroli savam Hovod kontam.',
+  requestNewLink: 'Pieprasīt jaunu saiti',
 };
 
 export default password;

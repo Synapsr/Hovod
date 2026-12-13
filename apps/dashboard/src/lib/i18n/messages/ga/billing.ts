@@ -65,6 +65,11 @@ const billing: Messages<'billing'> = {
   endTrialConfirmButton: 'Íoc agus tosaigh anois',
   endTrialPaymentPending: 'Theip ar an gcéad íocaíocht. Oscail an bhilleáil chun an cárta a nuashonrú nó an íocaíocht a dheimhniú.',
   trialUnavailable: 'Níl an triail saor in aisce ar fáil don chuntas seo a thuilleadh. Roghnaigh plean arís chun leanúint le síntiús íoctha.',
+  paywallOrg: 'Eagraíocht: {org}',
+  goToDashboard: 'Téigh chuig an deais',
+  cancelAccountKept: 'Tá do chuntas agus d’eagraíocht sábháilte.',
+  signInToRestart: 'Sínigh isteach chun an íocaíocht a atosú',
+  pricesIn: 'Tá na praghsanna in {currency}, an t-airgeadra billeála.',
 };
 
 export default billing;

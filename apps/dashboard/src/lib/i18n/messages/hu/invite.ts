@@ -11,6 +11,11 @@ const invite: Messages<'invite'> = {
   invalid: 'A meghívó érvénytelen vagy lejárt.',
   loading: 'Meghívó betöltése...',
   failedAccept: 'Nem sikerült elfogadni a meghívást',
+  passwordHint: '{email} már rendelkezik Hovod-fiókkal. A csatlakozáshoz adja meg a fiók jelszavát.',
+  passwordOf: '{email} jelszava',
+  wrongPassword: 'Hibás jelszó ehhez a fiókhoz.',
+  otherAccount: 'Jelenleg ezzel a fiókkal van bejelentkezve: {current}. Az elfogadással ez a böngésző ezzel a fiókkal jelentkezik be: {invited}.',
+  loadFailed: 'A meghívót nem sikerült betölteni. Ellenőrizze a kapcsolatot, és próbálja újra.',
 };
 
 export default invite;

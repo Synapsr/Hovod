@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { ME_QUERY_KEY } from '../components/SubscriptionGate.js';
 import { useServerConfig } from '../lib/server-config.js';
-import { AuthLogo } from '../components/AuthShell.js';
+import { AuthShell } from '../components/AuthShell.js';
+import { Button, Spinner, buttonClasses } from '../components/ui/index.js';
+import { clearSignupIntent } from '../lib/signup-intent.js';
 import { useT } from '../lib/i18n/index.js';
 import type { MeData } from '../lib/types.js';
 
@@ -52,6 +54,7 @@ export function BillingSuccessPage() {
           try {
             sessionStorage.setItem(WELCOME_FLAG_KEY, me.org.plan ?? '');
           } catch { /* storage unavailable — skip the toast */ }
+          clearSignupIntent();
           navigate('/videos', { replace: true });
           return;
         }
@@ -78,34 +81,30 @@ export function BillingSuccessPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center px-4 py-10">
-      <div className="w-full max-w-sm text-center">
-        <AuthLogo />
-        <div className="bg-surface/60 border border-border/60 rounded-2xl p-6">
-          {!cloud && !configLoading ? (
-            <p className="text-sm text-fg-muted">{t.billing.notAvailable}</p>
-          ) : timedOut ? (
-            <div data-testid="billing-success-slow">
-              <h1 className="text-base font-semibold text-fg mb-1">{t.billing.slowTitle}</h1>
-              <p className="text-sm text-fg-subtle">{t.billing.slowBody}</p>
-              {error && <p className="text-xs text-danger mt-3">{error}</p>}
-              <button
-                type="button"
-                onClick={retry}
-                className="mt-5 h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors"
-              >
-                {t.billing.refresh}
-              </button>
+    <AuthShell>
+      <div className="text-center">
+        {!cloud && !configLoading ? (
+          <p className="text-sm text-fg-muted">{t.billing.notAvailable}</p>
+        ) : timedOut ? (
+          <div data-testid="billing-success-slow" role="status">
+            <h1 className="text-[20px] leading-[26px] font-[740] tracking-[-0.02em] text-fg mb-2">{t.billing.slowTitle}</h1>
+            <p className="text-sm text-fg-muted">{t.billing.slowBody}</p>
+            {error && <p className="text-xs text-danger mt-3" role="alert">{error}</p>}
+            <div className="mt-6 flex flex-col gap-2">
+              <Button variant="primary" className="h-10 w-full" onClick={retry}>{t.billing.refresh}</Button>
+              <Link to="/videos" className={buttonClasses({ variant: 'ghost', className: 'h-10 w-full' })}>
+                {t.billing.goToDashboard}
+              </Link>
             </div>
-          ) : (
-            <div data-testid="billing-success-pending" aria-busy="true">
-              <div className="w-6 h-6 mx-auto mb-4 rounded-full border-2 border-border-strong border-t-accent animate-spin" />
-              <h1 className="text-base font-semibold text-fg mb-1">{t.billing.successTitle}</h1>
-              <p className="text-sm text-fg-subtle">{t.billing.successBody}</p>
-            </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div data-testid="billing-success-pending" aria-busy="true" role="status">
+            <Spinner size={24} className="mx-auto mb-4 text-accent-text" />
+            <h1 className="text-[20px] leading-[26px] font-[740] tracking-[-0.02em] text-fg mb-2">{t.billing.successTitle}</h1>
+            <p className="text-sm text-fg-muted">{t.billing.successBody}</p>
+          </div>
+        )}
       </div>
-    </div>
+    </AuthShell>
   );
 }

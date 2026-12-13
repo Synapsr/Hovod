@@ -8,7 +8,7 @@ const password: Messages<'password'> = {
   sentTitle: 'Iċċekkja l-posta tiegħek',
   sentBody: 'Jekk hemm kont għal {email}, se tirċievi link biex tirrisettja l-password.',
   noEmailTitle: 'L-email mhix issettjata fuq dan is-server',
-  noEmailHint: 'Amministratur jista’ juri link ta’ risettjar għal darba waħda mis-server bil-kmand: node apps/api/dist/cli.js reset-password <email>',
+  noEmailHint: 'Il-kmand juri link ta’ darba waħda li tibqa’ valida għal siegħa. Qed tħaddem Hovod mis-sors? Uża node apps/api/dist/cli.js reset-password <email>.',
   resetTitle: 'Agħżel password ġdida',
   newPassword: 'Password ġdida',
   confirmPassword: 'Ikkonferma l-password',
@@ -19,6 +19,13 @@ const password: Messages<'password'> = {
   doneBody: 'Issa tista’ tidħol bil-password il-ġdida.',
   invalidToken: 'Il-link għar-risettjar mhix valida jew skadiet.',
   backToSignIn: 'Lura għal-login',
+  noEmailBody: 'Dan is-server ma jistax jibgħat emails, għalhekk il-link biex tirrisettja trid tiġi mill-amministratur tiegħu, li jista’ joħloqha b’dan il-kmand:',
+  noEmailYourEmail: 'L-email tiegħek (timla l-kmand)',
+  noEmailCommand: 'Kmand għall-amministratur tas-server',
+  sentHelp: 'Xejn wara ftit minuti? Iċċekkja l-folder tal-ispam jew ipprova indirizz ieħor.',
+  tryAnotherEmail: 'Uża email oħra',
+  resetBody: 'Agħżel password ġdida għall-kont Hovod tiegħek.',
+  requestNewLink: 'Itlob link ġdida',
 };
 
 export default password;

@@ -34,7 +34,7 @@ const seedInvitations = () => [
   { id: 'inv_1', email: 'sam@example.com', role: 'member', expiresAt: day(6), createdAt: day(-1) },
 ];
 
-const state = { plan: 'business', polls: 0, invitations: seedInvitations() };
+const state = { plan: 'business', polls: 0, invitations: seedInvitations(), businessEur: false };
 
 function entitlementFor() {
   if (scenario === 'selfhost') return 'selfhost';
@@ -64,6 +64,8 @@ function meBody() {
       currentPeriodEnd: cloud && entitlement !== 'pending' ? day(21) : null,
       cancelAtPeriodEnd: false,
       graceUntil: entitlement === 'grace' ? day(5) : null,
+      // A pending org whose owner never had a trial can still get one.
+      trialAvailable: cloud && entitlement === 'pending',
       entitlement,
     },
     cloud,
@@ -79,12 +81,15 @@ const routes = [
     cloud: scenario !== 'selfhost',
     emailEnabled: scenario !== 'selfhost',
     plans: [
-      { id: 'pro', name: 'Pro', priceEur: 29, limits: PLAN_LIMITS.pro },
-      { id: 'business', name: 'Business', priceEur: 99, limits: PLAN_LIMITS.business },
+      { id: 'pro', name: 'Pro', amount: 29, currency: 'usd', currencies: { usd: 29, eur: 27 }, limits: PLAN_LIMITS.pro },
+      { id: 'business', name: 'Business', amount: 99, currency: 'usd', currencies: state.businessEur ? { usd: 99, eur: 92 } : { usd: 99 }, limits: PLAN_LIMITS.business },
     ],
+    trial: scenario === 'selfhost' ? null : { days: 14, limits: PLAN_LIMITS.pro },
   })],
   ['GET', /^\/v1\/auth\/me$/, meBody],
   ['POST', /^\/v1\/auth\/signup$/, (body) => {
+    // An address that already has an account (a pending one, signing up again).
+    if (body.email === 'taken@example.com') return { __status: 409, error: 'An account with this email already exists', code: 'email_taken' };
     if (body.plan) state.plan = body.plan;
     return {
       token: fakeJwt(),
@@ -145,11 +150,12 @@ createServer((req, res) => {
     res.end(`<h1 data-testid="stripe-stub">${url.pathname}${url.search}</h1>`);
     return;
   }
-  // Flip the scenario at runtime: /__scenario?name=grace
+  // Flip the scenario at runtime: /__scenario?name=grace (`&businessEur=1`: Business also priced in EUR)
   if (url.pathname === '/__scenario') {
     scenario = url.searchParams.get('name') ?? scenario;
     state.polls = 0;
     state.plan = url.searchParams.get('plan') ?? 'business';
+    state.businessEur = url.searchParams.get('businessEur') === '1';
     state.invitations = seedInvitations();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ scenario }));
