@@ -13,8 +13,9 @@ import { deleteObjectKeys, listObjectPages, reconcileLogoObjects, type LogoRecon
  * upload was certainly not saved, or it displaced the previous logo). Anything
  * else (a failed deletion, a settings write whose outcome is unknown, a crash in
  * between) is reclaimed by the reconcile below: hourly and at boot, it deletes
- * the objects under `settings/` that no settings row references and that are
- * more than a day old. See logo-reconcile.ts for why that never removes a live logo.
+ * the objects under `settings/<id>/` of this database's settings rows that no
+ * row references and that are more than a day old. See logo-reconcile.ts for
+ * why that never removes a live logo, nor another installation's.
  */
 export const LOGO_ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 export const LOGO_RECONCILE_INTERVAL_MS = 60 * 60 * 1000;
@@ -42,8 +43,14 @@ export async function deleteLogoObject(key: string, log: Pick<Log, 'warn'>): Pro
 
 /** One reconcile pass over the whole settings prefix (no locking). */
 export async function runLogoReconcile(log: Log, minAgeMs = LOGO_ORPHAN_MIN_AGE_MS): Promise<LogoReconcileSummary> {
+  const prefix = `${S3_PATHS.SETTINGS_PREFIX}/`;
   return reconcileLogoObjects({
-    listPages: () => listObjectPages(s3Client, env.S3_BUCKET, `${S3_PATHS.SETTINGS_PREFIX}/`),
+    prefix,
+    listPages: () => listObjectPages(s3Client, env.S3_BUCKET, prefix),
+    knownSettingsIds: async (ids) => {
+      const rows = await db.select({ id: settings.id }).from(settings).where(inArray(settings.id, ids));
+      return new Set(rows.map((r) => r.id));
+    },
     referenced: async (keys) => {
       const rows = await db.select({ logoKey: settings.logoKey }).from(settings).where(inArray(settings.logoKey, keys));
       return new Set(rows.map((r) => r.logoKey).filter((k): k is string => k !== null));

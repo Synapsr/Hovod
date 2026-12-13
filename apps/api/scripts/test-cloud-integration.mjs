@@ -24,7 +24,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
-import { HeadObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Redis } from 'ioredis';
 
 if (!process.env.HOVOD_TEST_STACK) {
@@ -553,9 +553,11 @@ await resetDb('hovod_it_faults');
       const s = await api(port, 'GET', '/v1/settings', undefined, token);
       return s.json.data.logoUrl ? keyOf(s.json.data.logoUrl) : null;
     };
-    // The reconcile pass of the API, restricted to this org's prefix, with an age override
-    const reconcile = async (minAgeMs) => reconcileLogoObjects({
-      listPages: () => listObjectPages(s3, S3_BUCKET, prefix),
+    // The reconcile pass of the API, listing only `listPrefix` (this org's by default), with an age override
+    const reconcile = async (minAgeMs, listPrefix = prefix) => reconcileLogoObjects({
+      prefix: 'settings/',
+      listPages: () => listObjectPages(s3, S3_BUCKET, listPrefix),
+      knownSettingsIds: async (ids) => new Set((await mysqlQuery(db, 'SELECT id FROM settings WHERE id IN (?)', [ids])).map((row) => row.id)),
       referenced: async (keys) => new Set((await mysqlQuery(db, 'SELECT logo_key FROM settings WHERE logo_key IN (?)', [keys])).map((row) => row.logo_key)),
       deleteKeys: (keys) => deleteObjectKeys(s3, S3_BUCKET, keys, (key, reason) => { throw new Error(`${key}: ${reason}`); }),
       now: () => Date.now(),
@@ -624,6 +626,18 @@ await resetDb('hovod_it_faults');
     assert.deepEqual(await reconcile(0), { listed: 1, deleted: 1 });
     assert.deepEqual(await listKeys(prefix), []);
     ok('DELETE logo with a failed storage deletion → { deleted:true }, then { deleted:false }; the reconcile reclaims the file once old enough');
+
+    // Another installation sharing the bucket: its settings id is not a row here
+    const foreignPrefix = `settings/other${Date.now().toString(36)}/`;
+    const foreignKey = `${foreignPrefix}logo-live.png`;
+    await s3.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: foreignKey, Body: tinyPng(10, 10), ContentType: 'image/png' }));
+    try {
+      assert.deepEqual(await reconcile(0, foreignPrefix), { listed: 1, deleted: 0 });
+      assert.deepEqual(await listKeys(foreignPrefix), [foreignKey]);
+    } finally {
+      await deleteObjectKeys(s3, S3_BUCKET, [foreignKey], () => {});
+    }
+    ok("a logo under another installation's settings id → never deleted, even past the age guard");
   } finally {
     await stop(p);
     redis.disconnect();

@@ -760,7 +760,7 @@ Branding and AI defaults, per organization.
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
 | `/v1/settings` | `PATCH` | member | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
 | `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
-| `/v1/settings/logo` | `DELETE` | member | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file no settings row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. The `settings/` prefix of the bucket must therefore belong to this installation only |
+| `/v1/settings/logo` | `DELETE` | member | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
 
 ---
 
