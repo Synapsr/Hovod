@@ -432,8 +432,11 @@ node scripts/dev-env.mjs
 docker compose up -d --build mysql redis rustfs storage-init
 docker compose wait storage-init
 npm run build -w @hovod/db
+```
 
-# Run each command in its own terminal from the repository root.
+For host development with RustFS, keep `S3_PUBLIC_ACL=false` in the generated `.env`. Run each command below in its own terminal from the repository root.
+
+```bash
 DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/api
 DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/worker
 npm run dev -w @hovod/dashboard -- --port 3001 --strictPort
@@ -466,7 +469,7 @@ Hovod can run **entirely on your infrastructure** with zero external API calls. 
 <details>
 <summary><b>Full sovereign stack with Docker Compose</b></summary>
 
-Save this file in the repository root and run `node scripts/dev-env.mjs` once for a fresh checkout. This local example builds the current Hovod image, including the bucket initializer. It keeps the database, Redis, model servers and storage console off the host network. Hovod generates its own persistent JWT and database secrets in `hovod-data`.
+This example requires a source checkout. Set `HOVOD_PORT` and `S3_PORT` to unused host ports if needed. Save this file in the repository root and run `node scripts/dev-env.mjs` once for a fresh checkout. This local example builds the current Hovod image, including the bucket initializer. It keeps the database, Redis, model servers and storage console off the host network. Hovod generates its own persistent JWT and database secrets in `hovod-data`.
 
 ```yaml
 # docker-compose.sovereign.yml
@@ -480,16 +483,16 @@ services:
   hovod:
     build: .
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${HOVOD_PORT:-3000}:3000"
     volumes:
       - hovod-data:/data
     environment:
       <<: *storage
-      APP_URL: http://localhost:3000
-      CORS_ORIGIN: http://localhost:3000
+      APP_URL: http://localhost:${HOVOD_PORT:-3000}
+      CORS_ORIGIN: http://localhost:${HOVOD_PORT:-3000}
       S3_ENDPOINT: http://rustfs:9000
-      S3_PUBLIC_BASE_URL: http://localhost:9000/hovod-vod
-      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_PUBLIC_BASE_URL: http://localhost:${S3_PORT:-9000}/hovod-vod
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-9000}
       S3_FORCE_PATH_STYLE: "true"
       S3_PUBLIC_ACL: "false"
       WHISPER_API_URL: http://whisper:8000/v1/audio/transcriptions
@@ -511,7 +514,7 @@ services:
   rustfs:
     image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     ports:
-      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
     volumes:
       - rustfs-data:/data
     environment:

@@ -135,7 +135,11 @@ docker compose up -d --build
 
 Open http://localhost:3002. The API, MySQL (3306), Redis (6379) and RustFS (9000) publish only on `127.0.0.1`. Containers use `http://rustfs:9000` internally. The browser uses `http://localhost:9000` for signed uploads and playback. The API and worker start after `storage-init` configures CORS and restricts anonymous reads to `playback/*` and `settings/*`.
 
-See [port overrides and migration from MinIO](../DOCKER.md#mode-4-docker-compose-development-only). Stop with `docker compose down`. Adding `-v` deletes the database, media and other stack volumes.
+See [port overrides](../DOCKER.md#mode-4-docker-compose-development-only). Stop with `docker compose down` to keep data.
+
+**Upgrading from MinIO?** Follow [the backup and migration steps](../DOCKER.md#upgrading-a-local-stack) before starting RustFS. Keep the original `.env` and project name.
+
+**Destructive reset of a disposable stack only.** `docker compose down -v` can remove every project volume, including the old `minio-data` even though it no longer appears in Compose. Keep a verified backup outside the project before any reset.
 
 ---
 
@@ -159,8 +163,11 @@ node scripts/dev-env.mjs
 docker compose up -d --build mysql redis rustfs storage-init
 docker compose wait storage-init
 npm run build -w @hovod/db
+```
 
-# Run each command in its own terminal from the repository root.
+For host development with RustFS, keep `S3_PUBLIC_ACL=false` in the generated `.env`. Run each command below in its own terminal from the repository root.
+
+```bash
 DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/api
 DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/worker
 npm run dev -w @hovod/dashboard -- --port 3001 --strictPort

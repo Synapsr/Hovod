@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { CreateBucketCommand, HeadBucketCommand, PutBucketPolicyCommand, S3Client } from '@aws-sdk/client-s3';
+import { CreateBucketCommand, HeadBucketCommand, PutBucketPolicyCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
 import { S3_PATHS } from '@hovod/db';
 import { z } from 'zod';
 import { configureBucketCors } from './bucket-cors.js';
@@ -34,7 +34,11 @@ for (let attempt = 1; ; attempt++) {
       await client.send(new CreateBucketCommand({ Bucket }));
       break;
     }
-    if (attempt >= 30 || (error instanceof Error && error.name === 'Forbidden')) throw error;
+    if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 403) {
+      console.error('RustFS denied access. Check the S3 credentials in .env against the existing volume.');
+      process.exit(1);
+    }
+    if (attempt >= 30) throw error;
     await sleep(1000);
   }
 }

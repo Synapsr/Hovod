@@ -10,15 +10,16 @@
 # For production use the single all-in-one image (see DOCKER.md) or
 # docker-compose.prod.yml.
 x-storage-env: &storage-env
-  S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET in .env}
-  S3_REGION: ${S3_REGION:?Set S3_REGION in .env}
-  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Run node scripts/dev-env.mjs}
-  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Run node scripts/dev-env.mjs}
+  S3_BUCKET: ${S3_BUCKET:?New stack? Run node scripts/dev-env.mjs. Upgrading? See DOCKER.md#upgrading-a-local-stack}
+  S3_REGION: ${S3_REGION:?New stack? Run node scripts/dev-env.mjs. Upgrading? See DOCKER.md#upgrading-a-local-stack}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?New stack? Run node scripts/dev-env.mjs. Upgrading? See DOCKER.md#upgrading-a-local-stack}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?New stack? Run node scripts/dev-env.mjs. Upgrading? See DOCKER.md#upgrading-a-local-stack}
 
 x-app-env: &app-env
   <<: *storage-env
-  DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:?Run node scripts/dev-env.mjs}@mysql:3306/hovod
+  DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:?New stack? Run node scripts/dev-env.mjs. Upgrading? See DOCKER.md#upgrading-a-local-stack}@mysql:3306/hovod
   REDIS_URL: redis://redis:6379
+  S3_PUBLIC_ACL: "false"
   S3_ENDPOINT: http://rustfs:9000
   S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-9000}
   S3_PUBLIC_BASE_URL: http://localhost:${S3_PORT:-9000}/${S3_BUCKET}
@@ -82,7 +83,7 @@ services:
       PORT: 3000
       APP_URL: http://localhost:${API_PORT:-3002}
       CORS_ORIGIN: http://localhost:${API_PORT:-3002},http://localhost:3001
-      JWT_SECRET: ${JWT_SECRET:?Generate JWT_SECRET with openssl rand -hex 32}
+      JWT_SECRET: ${JWT_SECRET:?New stack? Run node scripts/dev-env.mjs. Upgrading? See DOCKER.md#upgrading-a-local-stack}
     depends_on:
       mysql:
         condition: service_healthy

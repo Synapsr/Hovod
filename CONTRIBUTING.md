@@ -14,8 +14,11 @@ node scripts/dev-env.mjs
 docker compose up -d --build mysql redis rustfs storage-init
 docker compose wait storage-init
 npm run build -w @hovod/db
+```
 
-# Run each command in its own terminal from the repository root.
+For host development with RustFS, keep `S3_PUBLIC_ACL=false` in the generated `.env`. Run each command below in its own terminal from the repository root.
+
+```bash
 DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/api
 DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/worker
 npm run dev -w @hovod/dashboard -- --port 3001 --strictPort
