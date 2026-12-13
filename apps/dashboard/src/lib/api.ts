@@ -1,12 +1,23 @@
-import { getToken, handleUnauthorized } from './auth.js';
+import { currentIdentity, getToken, handleUnauthorized, sameIdentity, type SessionIdentity } from './auth.js';
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL as string) || '';
+// `?.` lets the node tests import this module (Vite always provides import.meta.env).
+export const API_BASE = (import.meta.env?.VITE_API_BASE_URL as string | undefined) || '';
 const API = API_BASE;
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /** Endpoints where a 401 is a normal answer (bad credentials), not an expired session. */
 const AUTH_ENDPOINTS = ['/v1/auth/login', '/v1/auth/signup'];
+
+/** `code` of the 401 answered when the current password given to a password change is wrong. */
+export const INVALID_PASSWORD_CODE = 'invalid_password';
+
+/**
+ * `code` of the error thrown, without sending anything, when a request bound to
+ * a session would go out with another one (the organization or the account was
+ * switched, here or in another tab, since the page loaded).
+ */
+export const SESSION_CHANGED_CODE = 'session_changed';
 
 /** Envelope every API response is wrapped in. Extra keys (pagination…) are preserved. */
 export interface ApiEnvelope<T> {
@@ -21,6 +32,8 @@ export interface ApiInit extends RequestInit {
   envelope?: boolean;
   /** Override the request timeout (ms). */
   timeoutMs?: number;
+  /** Send only while the stored session is still this account and organization. */
+  session?: SessionIdentity | null;
 }
 
 /** Error carrying the HTTP status so callers can branch on it. */
@@ -61,6 +74,9 @@ function emitSubscriptionRequired(detail: SubscriptionRequiredDetail): void {
 }
 
 export async function api<T>(path: string, init?: ApiInit): Promise<T> {
+  if (init?.session !== undefined && !sameIdentity(init.session, currentIdentity())) {
+    throw new ApiError('The session changed since this page was loaded', 0, SESSION_CHANGED_CODE);
+  }
   const headers: Record<string, string> = {};
   if (init?.body && !init.raw) headers['Content-Type'] = 'application/json';
 
@@ -89,11 +105,12 @@ export async function api<T>(path: string, init?: ApiInit): Promise<T> {
 
     if (!res.ok) {
       const json = await res.json().catch(() => ({} as { error?: string; code?: string; status?: string | null }));
+      const code = typeof json.code === 'string' ? json.code : null;
       // Centralised session expiry: drop the token and bounce to /login?from=…
-      if (res.status === 401 && !AUTH_ENDPOINTS.some((p) => path.startsWith(p))) {
+      // (a wrong current password on a password change is not an expired session).
+      if (res.status === 401 && code !== INVALID_PASSWORD_CODE && !AUTH_ENDPOINTS.some((p) => path.startsWith(p))) {
         handleUnauthorized();
       }
-      const code = typeof json.code === 'string' ? json.code : null;
       if (res.status === 402) {
         emitSubscriptionRequired({
           error: json.error || 'Subscription required',

@@ -112,6 +112,8 @@ Only a key stored without scopes (created before scopes existed, or with `scopes
 
 A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the same transaction, when the member who created them is removed from the organization (a key being created at that moment is either revoked with them or refused); a key whose creator is no longer a member answers `401`, and is deleted — not restored — if they join the organization again.
 
+Endpoints reserved to owners and admins that accept API keys (the settings writes below) judge a key by the user who created it: a read+write key works while its creator is an owner or admin of the organization, and answers `403` once the creator is a member. A key with no known creator (one created through another API key) answers `403` there.
+
 ### Public endpoints (no credential)
 
 `GET /health/*`, `GET /v1/config`, `GET /v1/settings/public`, everything under `/v1/playback/`, `POST /v1/analytics/events`, `POST /v1/auth/{signup,login,forgot-password,reset-password}`, `POST /v1/billing/webhook`, and everything under `/v1/invitations/`.
@@ -219,13 +221,14 @@ The signed-in user, their current organization, and the server's mode.
 
 ### `PATCH /v1/auth/me`
 
-Updates the signed-in user's preferences. Today only the interface language:
+Updates the signed-in user's profile: the display name, the interface language, or both. Send at least one field.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `locale` | string \| null | yes | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
+| `name` | string | no | Display name, 1 to 255 characters after trimming |
+| `locale` | string \| null | no | One of `bg`, `cs`, `da`, `de`, `el`, `en`, `es`, `et`, `fi`, `fr`, `ga`, `hr`, `hu`, `it`, `lt`, `lv`, `mt`, `nb`, `nl`, `pl`, `pt`, `ro`, `sk`, `sl`, `sv`; `null` clears it |
 
-**Response** `200`: `{ "data": { "user": { "id": "u1…", "locale": "pl" } } }`. The dashboard calls it when the language is changed from the account menu, and applies the saved value at sign-in on any device. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (unknown language or field), `401`.
+**Response** `200`: `{ "data": { "user": { "id": "u1…", "name": "Alex Martin", "locale": "pl" } } }`. The dashboard calls it from Settings → Account and when the language is changed from the account menu, and applies the saved language at sign-in on any device. Renaming does not sign other devices out. Allowed whatever the organization's entitlement (like every `/v1/auth/*` route). **Errors**: `400` (empty body, empty name, unknown language or field), `401`.
 
 Free trial (cloud): while the subscription is `trialing`, `entitlement` is `active`, `org.trial` is `{ "endsAt": "2026-12-27T14:51:22.000Z" }`, `limits` are the trial's, and `usage.period` is `trial` (encoding and AI minutes counted since the trial started instead of over the current month). Otherwise `org.trial` is `null` and `usage.period` is `month`. `org.trialAvailable` is `true` for a `pending` organization whose checkout would start with the free trial (database check only: Stripe may still refuse it when a customer of the owner already had a subscription — the paywall then gets `409` `trial_unavailable` instead of a paid Checkout).
 
@@ -235,7 +238,7 @@ Free trial (cloud): while the subscription is `trialing`, `entitlement` is `acti
 
 ### `POST /v1/auth/change-password`
 
-`{ currentPassword, newPassword }` → `{ data: { success: true, token } }`. Increments `token_version`, so every other session is signed out. `401` when the current password is wrong.
+`{ currentPassword, newPassword }` → `{ data: { success: true, token } }`. Increments `token_version`, so every other session is signed out. `401 { error, code: "invalid_password" }` when the current password is wrong (the session itself stays valid).
 
 ### `POST /v1/auth/logout-all`
 
@@ -826,15 +829,15 @@ Same periods. `summary` has the same shape plus `totalAssets`; `topAssets` lists
 
 ## Settings
 
-Branding and AI defaults, per organization.
+Branding, the logo and AI defaults, per organization. Every member can read them; only owners and admins can change them (an API key counts as the user who created it, see [API key scopes](#api-key-scopes)). Anyone else gets `403 { "error": "Only organization owners and admins can change these settings" }`.
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
 | `/v1/settings/public` | `GET` | public | `primaryColor`, `theme`, `logoUrl` of the instance defaults — used by the public pages |
 | `/v1/settings` | `GET` | member | The organization's settings, including `aiAutoTranscribe` and `aiAutoChapter` |
-| `/v1/settings` | `PATCH` | member | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
-| `/v1/settings/logo` | `PUT` | member | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
-| `/v1/settings/logo` | `DELETE` | member | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
+| `/v1/settings` | `PATCH` | owner, admin | `{ primaryColor?, theme?, aiAutoTranscribe?, aiAutoChapter? }` — `primaryColor` must match `#rrggbb`, `theme` is `light` or `dark` |
+| `/v1/settings/logo` | `PUT` | owner, admin | Raw image body (PNG, JPEG or WebP, ≤ 5 MB, detected from the content; SVG is refused — see [upload errors](#upload-errors)) → `{ logoUrl }`. A logo of another format replaces the previous file |
+| `/v1/settings/logo` | `DELETE` | owner, admin | → `{ deleted }`: this request removed the logo from the settings. Its file is deleted from storage right away when possible; any logo file under `settings/<id>/` of one of this installation's settings rows that no row references (a failed deletion, an interrupted replacement) is reclaimed by an hourly cleanup once it is more than a day old. Settings ids are random, so installations sharing a bucket never delete each other's logos |
 
 ---
 
