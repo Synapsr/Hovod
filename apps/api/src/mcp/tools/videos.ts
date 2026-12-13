@@ -104,7 +104,7 @@ const listVideos = defineTool({
         ...(res.pagination.total !== undefined ? { total: res.pagination.total } : {}),
         notice: NOTICE.members,
       },
-      text: `${videos.length} video(s) in ${ctx.principal.org.name}.${more}`,
+      text: `${videos.length} video(s) in ${clean(ctx.principal.org.name)}.${more}`,
     };
   },
 });
@@ -303,15 +303,27 @@ const createVideoUpload = defineTool({
 const finishVideoUpload = defineTool({
   name: 'finish_video_upload',
   title: 'Finish a video upload',
-  description: 'Call after the PUT from create_video_upload succeeded: checks that the file arrived and starts processing (adaptive streaming, plus captions and chapters unless turned off). Processing takes a few minutes; follow it with get_video.',
+  description: 'Call after the PUT from create_video_upload succeeded: checks that the file arrived and starts processing (adaptive streaming, plus captions and chapters unless turned off). Processing takes a few minutes; follow it with get_video. Only for a video still waiting for its first processing; to process a video again, use process_video.',
   access: ACCESS.WRITE,
   annotations: { readOnlyHint: false, destructiveHint: false },
   input: { videoId: videoIdArg, ...aiArgs },
   output: processingResult,
   target: (args) => ({ id: args.videoId }),
   async run(args, ctx) {
-    await ctx.api('POST', path(args.videoId, '/upload-complete'));
-    const job = await startProcessing(ctx, args.videoId, args);
+    // Never a way around process_video's confirmation: a processed video is not re-encoded from here.
+    const asset = await getAsset(ctx, args.videoId);
+    if (asset.status !== ASSET_STATUS.CREATED && asset.status !== ASSET_STATUS.UPLOADED) {
+      throw new ToolError({
+        status: 409,
+        code: 'upload_already_finished',
+        message: `Video ${asset.id} is ${asset.status}: its upload was already finished, so nothing was changed.`,
+        hint: asset.status === ASSET_STATUS.QUEUED || asset.status === ASSET_STATUS.PROCESSING
+          ? 'It is being processed: check get_video in a few minutes.'
+          : 'To process it again, use process_video (a ready video needs the user\'s confirmation).',
+      });
+    }
+    await ctx.api('POST', path(asset.id, '/upload-complete'));
+    const job = await startProcessing(ctx, asset.id, args);
     return {
       data: { videoId: args.videoId, status: job.status, jobId: job.jobId },
       text: `Upload received; video ${args.videoId} is ${job.status}. Check get_video in a few minutes.`,
@@ -493,7 +505,7 @@ const deleteVideo = defineTool({
       if (!(err instanceof ApiCallError)) throw err;
     }
     const duration = asset.durationSec ? `${clock(asset.durationSec)}` : asset.status;
-    return `Delete "${clean(asset.title)}" (${duration}${views}) from ${ctx.principal.org.name}? This permanently removes the video, its captions, comments and statistics.`;
+    return `Delete "${clean(asset.title)}" (${duration}${views}) from ${clean(ctx.principal.org.name)}? This permanently removes the video, its captions, comments and statistics.`;
   },
   async run(args, ctx) {
     const asset = await getAsset(ctx, args.videoId);

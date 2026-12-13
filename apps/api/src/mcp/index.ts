@@ -225,7 +225,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     reply.raw.once('close', () => {
       if (!reply.raw.writableFinished) abort.abort();
     });
-    const state: McpRequestState = { app, principal, remoteAddress: request.ip, log: request.log };
+    const state: McpRequestState = { app, principal, remoteAddress: request.ip, log: request.log, signal: abort.signal };
     const authInfo: AuthInfo = {
       token: principal.connectionId,
       clientId: principal.clientName,

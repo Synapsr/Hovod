@@ -59,6 +59,8 @@ export const LIMITS = {
   INTERNAL_JWT_TTL_SEC: 60,
   /** A confirmation token or a pending confirmation is valid this long. */
   CONFIRM_TTL_SEC: 300,
+  /** Recording a redeemed confirmation must answer within this long, or the action does not run. */
+  CONFIRM_CLAIM_TIMEOUT_MS: 5_000,
   /** Images fetched from a URL (thumbnail, logo). */
   IMAGE_MAX_BYTES: 10 * 1024 * 1024,
   IMAGE_TIMEOUT_MS: 10_000,

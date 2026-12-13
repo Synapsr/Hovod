@@ -64,7 +64,6 @@ function levelHint(principal: McpPrincipal): string {
 
 function fromApi(err: ApiCallError, ctx: FailureContext): ToolFailure {
   const { status, code } = err;
-  const org = ctx.principal.org.name;
   switch (true) {
     case status === 400:
       return { status, code, message: err.message, hint: 'An argument was refused: fix it as the message says, then try again.' };
@@ -99,7 +98,7 @@ function fromApi(err: ApiCallError, ctx: FailureContext): ToolFailure {
         status,
         code,
         message: err.message,
-        hint: `This needs the owner or an admin of ${org}. Tell the user; do not retry.`,
+        hint: 'This needs the owner or an admin of the organization. Tell the user; do not retry.',
       };
     case status === 404:
       return {
@@ -107,8 +106,8 @@ function fromApi(err: ApiCallError, ctx: FailureContext): ToolFailure {
         code: code ?? 'not_found',
         message: err.message,
         hint: ctx.videoId
-          ? `No video "${ctx.videoId}" in ${org}. Use list_videos or search to find it; video ids are 12 characters. If it belongs to another organization, use list_organizations and switch_organization.`
-          : `Nothing with that id in ${org}. List the items first to get a valid id.`,
+          ? `No video "${ctx.videoId}" in the active organization. Use list_videos or search to find it; video ids are 12 characters. If it belongs to another organization, use list_organizations and switch_organization.`
+          : 'Nothing with that id in the active organization. List the items first to get a valid id.',
       };
     case status === 409:
       if (code === 'version_conflict') {

@@ -1,6 +1,6 @@
 import { Worker } from 'bullmq';
 import type { ResultSetHeader } from 'mysql2/promise';
-import { ANALYTICS, createDb, unwrapDbError } from '@hovod/db';
+import { ANALYTICS, createDb, purgeMcpConfirmations, unwrapDbError } from '@hovod/db';
 import { env } from './env.js';
 
 /**
@@ -16,6 +16,16 @@ const { pool } = createDb(env.DATABASE_URL, { connectionLimit: 2 });
 interface CleanupJob {
   type: 'cleanup';
   retentionDays?: number;
+}
+
+/** Expired single-use confirmations of AI-assistant actions. Never fails the job. */
+export async function cleanupMcpConfirmations(): Promise<void> {
+  try {
+    const removed = await purgeMcpConfirmations(pool);
+    console.log(`[mcp] Cleanup: removed ${removed} expired confirmation(s)`);
+  } catch (error) {
+    console.warn(`[mcp] Cleanup failed: ${error instanceof Error ? unwrapDbError(error).message : String(error)}`);
+  }
 }
 
 /**
@@ -51,6 +61,7 @@ export function createAnalyticsWorker(redisUrl: string) {
         console.warn(`[analytics] Ignoring unknown job type "${String(data.type)}"`);
         return;
       }
+      await cleanupMcpConfirmations();
       try {
         await cleanupOldSessions(data.retentionDays ?? ANALYTICS.RETENTION_DAYS_DEFAULT);
       } catch (error) {

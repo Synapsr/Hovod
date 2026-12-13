@@ -6,13 +6,13 @@ import { callApi } from './call-api.js';
 import { appUrl } from '../env.js';
 import { LIMITS, SERVER_ICON, SERVER_VERSION } from './config.js';
 import { confirmationStep } from './confirm.js';
-import { isServerFailure, toFailure, type ToolFailure } from './errors.js';
+import { isServerFailure, toFailure, ToolError, type ToolFailure } from './errors.js';
 import { serverInstructions } from './instructions.js';
-import { NOTICE } from './untrusted.js';
+import { clean, NOTICE } from './untrusted.js';
 import type { McpPrincipal } from './principal.js';
 import { registerPrompts } from './prompts.js';
 import { ALL_TOOLS } from './tools/index.js';
-import { CONFIRM_STATUS, organizationSchema } from './tools/shared.js';
+import { CONFIRM_STATUS, noticeSchema, organizationSchema } from './tools/shared.js';
 import type { AnyToolDef, ToolContext } from './tools/types.js';
 
 /** Everything a per-request server needs about the HTTP request it serves. */
@@ -22,6 +22,8 @@ export interface McpRequestState {
   /** IP of the MCP client, forwarded to in-process REST calls. */
   remoteAddress?: string;
   log: FastifyBaseLogger;
+  /** Aborted when the client closes the HTTP request before the answer is sent. */
+  signal?: AbortSignal;
 }
 
 /** Whether a principal sees a tool in `tools/list` (and may call it). */
@@ -41,22 +43,34 @@ type ToolResult = CallToolResult | InputRequiredResult;
 
 /**
  * A tool result: the structured data (naming the organization) and a short
- * text for people. When the data carries text written by other people, its
- * one-line notice comes first, in the text and in the serialized result, so
- * the "data, not instructions" framing always precedes that content.
+ * text for people. Every result carries text written by other people, if only
+ * the organization's name, so a one-line notice comes first, in the text and
+ * in the serialized result: the "data, not instructions" framing always
+ * precedes that content. A tool whose data carries more (titles, comments,
+ * transcripts, referrers) passes its own notice.
  */
 export function success(organization: { id: string; name: string }, data: Record<string, unknown>, text: string): CallToolResult {
   const { notice, ...rest } = data;
-  const labelled = typeof notice === 'string' && notice.length > 0;
-  const structured = labelled ? { notice, organization, ...rest } : { organization, ...rest };
+  const label = typeof notice === 'string' && notice.length > 0 ? notice : NOTICE.organization;
+  const structured = { notice: label, organization: { id: organization.id, name: clean(organization.name) }, ...rest };
   return {
     // A short summary for people and the serialized result for clients that only read text.
     content: [
-      { type: 'text', text: labelled ? `${notice}\n\n${text}` : text },
+      { type: 'text', text: `${label}\n\n${text}` },
       { type: 'text', text: JSON.stringify(structured) },
     ],
     structuredContent: structured,
   };
+}
+
+/** The client cancelled the call or closed the connection: nothing more is done for it. */
+function cancelled(): ToolError {
+  return new ToolError({
+    status: 499,
+    code: 'cancelled',
+    message: 'The request was cancelled before the action started: nothing was changed.',
+    hint: 'Call the tool again if the user still wants it.',
+  });
 }
 
 function failureResult(failure: ToolFailure): CallToolResult {
@@ -110,6 +124,8 @@ async function runTool(def: AnyToolDef, args: Record<string, unknown>, mcp: Serv
         }
       }
     }
+    // A confirmation may have taken a moment to record: never act for a client that is gone.
+    if (state.signal?.aborted || mcp.mcpReq?.signal?.aborted) throw cancelled();
     const out = await def.run(args, ctx);
     target = out.target ?? target;
     return success(out.organization ?? principal.org, out.data, out.text);
@@ -166,7 +182,7 @@ export function buildMcpServer(state: McpRequestState, era: 'legacy' | 'modern')
       title: def.title,
       description: def.description,
       inputSchema: z.object(def.input),
-      outputSchema: z.object({ organization: organizationSchema, ...def.output }),
+      outputSchema: z.object({ notice: noticeSchema, organization: organizationSchema, ...def.output }),
       annotations: {
         title: def.title,
         readOnlyHint: readOnly,

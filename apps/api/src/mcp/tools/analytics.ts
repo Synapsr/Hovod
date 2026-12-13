@@ -128,7 +128,7 @@ const getAnalyticsOverview = defineTool({
         devices: d.devices,
         notice: NOTICE.members,
       },
-      text: `Analytics of ${ctx.principal.org.name} for ${period}: ${summary.views} views, ${summary.uniqueViewers} unique viewers, ${Math.round(summary.watchTimeSec / 60)} minutes watched.`,
+      text: `Analytics of ${clean(ctx.principal.org.name)} for ${period}: ${summary.views} views, ${summary.uniqueViewers} unique viewers, ${Math.round(summary.watchTimeSec / 60)} minutes watched.`,
     };
   },
 });

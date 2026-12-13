@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { inputRequired, inputResponse, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
+import { claimMcpConfirmation } from '@hovod/db';
 import { env } from '../env.js';
 import { LIMITS } from './config.js';
 import { ToolError } from './errors.js';
@@ -19,8 +20,11 @@ import { ToolError } from './errors.js';
  *    again with the token once the user agrees; any other argument value
  *    invalidates it.
  *
- * Tokens and `requestState`s carry a random nonce and work once: the first
- * redemption records the nonce until expiry (Redis, shared by every replica).
+ * Tokens and `requestState`s carry a random nonce and work once: redeeming
+ * one inserts its nonce in MySQL (`mcp_confirmations`) right before the
+ * action runs. The primary key lets exactly one redemption win on every
+ * replica, and the record survives restarts. When the database cannot say
+ * whether the nonce was used, within a few seconds, nothing runs.
  *
  * 2025-era requests always take the token path: answering a server-to-client
  * request would need the client's reply to reach the same replica.
@@ -64,29 +68,44 @@ type Purpose = 't' | 'e'; // token for the model / requestState of an elicitatio
 /* ─── Single use ──────────────────────────────────────────── */
 
 /**
- * Confirmations already used, kept until they expire. Shared by every API
- * replica (Redis by default), so a token or an answered elicitation works
- * exactly once wherever the retry lands.
+ * Where redeemed confirmations are recorded until they expire. Shared by every
+ * API replica, so a token or an answered elicitation works exactly once
+ * wherever the retry lands.
  */
 export interface UsedConfirmations {
-  /** Record `id` for `ttlSec` seconds; false when it was already recorded. */
-  claim(id: string, ttlSec: number): Promise<boolean>;
+  /** Record `id` until `expiresAt`: true the first time, false when already recorded; throws when it cannot tell. */
+  claim(id: string, expiresAt: Date): Promise<boolean>;
 }
 
-const redisUsedConfirmations: UsedConfirmations = {
-  async claim(id, ttlSec) {
-    // Imported on first use: the queue module connects to Redis when loaded.
-    const { transcodeQueue } = await import('../queue.js');
-    const redis = await transcodeQueue.client;
-    return (await redis.set(`hovod:mcp:confirm:${id}`, '1', 'EX', ttlSec, 'NX')) === 'OK';
+const mysqlUsedConfirmations: UsedConfirmations = {
+  async claim(id, expiresAt) {
+    // Imported on first use, so the token functions load without a database.
+    const { pool } = await import('../db.js');
+    return claimMcpConfirmation(pool, id, expiresAt);
   },
 };
 
-let usedConfirmations: UsedConfirmations = redisUsedConfirmations;
+let usedConfirmations: UsedConfirmations = mysqlUsedConfirmations;
+let claimTimeoutMs: number = LIMITS.CONFIRM_CLAIM_TIMEOUT_MS;
 
-/** Replace where used confirmations are recorded (tests). */
-export function setUsedConfirmations(store: UsedConfirmations): void {
+/** Replace where used confirmations are recorded, and how long a claim may take (tests). */
+export function setUsedConfirmations(store: UsedConfirmations, options: { timeoutMs?: number } = {}): void {
   usedConfirmations = store;
+  claimTimeoutMs = options.timeoutMs ?? LIMITS.CONFIRM_CLAIM_TIMEOUT_MS;
+}
+
+/**
+ * Claim within the deadline, or fail. A claim that answers after the deadline
+ * only uses the nonce up: the caller has already refused to act.
+ */
+function claimWithin(id: string, expiresAt: Date): Promise<boolean> {
+  const pending = Promise.resolve().then(() => usedConfirmations.claim(id, expiresAt));
+  pending.catch(() => {});
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('confirmation claim timed out')), claimTimeoutMs);
+  });
+  return Promise.race([pending, deadline]).finally(() => clearTimeout(timer));
 }
 
 /* ─── Tokens ──────────────────────────────────────────────── */
@@ -129,8 +148,9 @@ function unavailable(): ToolError {
   return new ToolError({
     status: 503,
     code: 'confirmation_unavailable',
-    message: 'Hovod cannot check confirmations right now: nothing was changed.',
-    hint: 'Retry once in a minute; if it keeps failing, tell the user.',
+    message: 'Hovod could not record this confirmation, so nothing was changed.',
+    hint: 'Retry the same call with the same confirmation in a minute. If it answers confirmation_used, ask the user to confirm again; if it keeps failing, tell the user.',
+    retryAfterSec: 60,
   });
 }
 
@@ -138,10 +158,9 @@ function unavailable(): ToolError {
 async function redeem(purpose: Purpose, token: unknown, binding: ConfirmationBinding, now = Date.now()): Promise<Verification> {
   const checked = check(purpose, token, binding, now);
   if (checked.state !== 'ok') return checked.state;
-  const ttlSec = Math.max(1, checked.exp - Math.floor(now / 1000) + 1);
   let first: boolean;
   try {
-    first = await usedConfirmations.claim(`${purpose}:${checked.nonce}`, ttlSec);
+    first = await claimWithin(`${purpose}:${checked.nonce}`, new Date(checked.exp * 1000));
   } catch {
     throw unavailable(); // never proceed without knowing the token was not used before
   }

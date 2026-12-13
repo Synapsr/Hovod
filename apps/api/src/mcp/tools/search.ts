@@ -50,7 +50,7 @@ const search = defineTool({
     }
     return {
       data: { results, notice: NOTICE.members },
-      text: `${results.length} video(s) match "${args.query}" in ${ctx.principal.org.name}.`,
+      text: `${results.length} video(s) match "${args.query}" in ${clean(ctx.principal.org.name)}.`,
     };
   },
 });

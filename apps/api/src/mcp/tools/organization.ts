@@ -87,7 +87,7 @@ async function listMembersOf(ctx: ToolContext): Promise<ApiMember[]> {
 async function memberOrFail(ctx: ToolContext, memberId: string): Promise<ApiMember> {
   const member = (await listMembersOf(ctx)).find((m) => m.id === memberId);
   if (!member) {
-    throw new ToolError({ status: 404, code: 'not_found', message: `No member "${memberId}" in ${ctx.principal.org.name}.`, hint: 'Use list_members to get member ids.' });
+    throw new ToolError({ status: 404, code: 'not_found', message: `No member "${memberId}" in the active organization.`, hint: 'Use list_members to get member ids.' });
   }
   return member;
 }
@@ -119,12 +119,12 @@ const getSettings = defineTool({
   access: ACCESS.READ,
   annotations: { readOnlyHint: true, idempotentHint: true },
   input: {},
-  output: { branding: brandingSchema, ai: aiSchema },
+  output: { branding: brandingSchema, ai: aiSchema, notice: noticeSchema },
   async run(_args, ctx) {
     const settings = await readSettings(ctx);
     return {
-      data: settings,
-      text: `Settings of ${ctx.principal.org.name}: accent ${settings.branding.accentColor}, ${settings.branding.publicTheme} theme, AI ${settings.ai.available ? 'available' : 'not available'}.`,
+      data: { ...settings, notice: NOTICE.organization },
+      text: `Settings of ${clean(ctx.principal.org.name)}: accent ${settings.branding.accentColor}, ${settings.branding.publicTheme} theme, AI ${settings.ai.available ? 'available' : 'not available'}.`,
     };
   },
 });
@@ -224,7 +224,7 @@ const listMembers = defineTool({
       : undefined;
     return {
       data: { members, ...(invitations ? { invitations } : {}), notice: NOTICE.members },
-      text: `${members.length} member(s)${invitations ? ` and ${invitations.length} pending invitation(s)` : ''} in ${ctx.principal.org.name}.`,
+      text: `${members.length} member(s)${invitations ? ` and ${invitations.length} pending invitation(s)` : ''} in ${clean(ctx.principal.org.name)}.`,
     };
   },
 });
@@ -255,7 +255,7 @@ const inviteMember = defineTool({
   async confirm(args, ctx) {
     const role = args.role ?? ORG_ROLE.MEMBER;
     assertMayGrantAdmin(ctx, role);
-    return `Invite ${args.email} to ${ctx.principal.org.name} as ${role === ORG_ROLE.ADMIN ? 'an admin' : 'a member'}? They will get an invitation to join.`;
+    return `Invite ${args.email} to ${clean(ctx.principal.org.name)} as ${role === ORG_ROLE.ADMIN ? 'an admin' : 'a member'}? They will get an invitation to join.`;
   },
   async run(args, ctx) {
     const res = await ctx.api<ApiData<{ id: string; email: string; role: string; expiresAt: string; emailSent: boolean; inviteUrl: string }>>(
@@ -298,7 +298,7 @@ const updateMemberRole = defineTool({
     assertMayGrantAdmin(ctx, args.role);
     const member = await memberOrFail(ctx, args.memberId);
     if (member.role === ORG_ROLE.OWNER) throw ownerUntouchable('changed');
-    return `Make ${memberLabel(member)} an admin of ${ctx.principal.org.name}? Admins can manage members, invitations, API keys and settings.`;
+    return `Make ${memberLabel(member)} an admin of ${clean(ctx.principal.org.name)}? Admins can manage members, invitations, API keys and settings.`;
   },
   async run(args, ctx) {
     const res = await ctx.api<ApiData<{ id: string; role: string }>>(
@@ -342,14 +342,14 @@ const removeMember = defineTool({
     if (args.memberId) {
       const member = await memberOrFail(ctx, args.memberId);
       if (member.role === ORG_ROLE.OWNER) throw ownerUntouchable('removed');
-      return `Remove ${memberLabel(member)} from ${ctx.principal.org.name}? They lose access at once, and the API keys they created are revoked.`;
+      return `Remove ${memberLabel(member)} from ${clean(ctx.principal.org.name)}? They lose access at once, and the API keys they created are revoked.`;
     }
     const invitations = (await ctx.api<ApiData<ApiInvitation[]>>('GET', orgPath(ctx.principal, '/invitations'))).data;
     const invitation = invitations.find((i) => i.id === args.invitationId);
     if (!invitation) {
       throw new ToolError({ status: 404, code: 'not_found', message: `No pending invitation "${args.invitationId}".`, hint: 'Use list_members to see pending invitations.' });
     }
-    return `Cancel the pending invitation of ${invitation.email} to ${ctx.principal.org.name}?`;
+    return `Cancel the pending invitation of ${invitation.email} to ${clean(ctx.principal.org.name)}?`;
   },
   async run(args, ctx) {
     exactlyOne(args);
@@ -409,7 +409,7 @@ const listApiKeys = defineTool({
       lastUsedAt: k.lastUsedAt,
       createdAt: k.createdAt,
     }));
-    return { data: { keys, createKeyUrl: links.apiKeys, notice: NOTICE.members }, text: `${keys.length} API key(s) in ${ctx.principal.org.name}.` };
+    return { data: { keys, createKeyUrl: links.apiKeys, notice: NOTICE.members }, text: `${keys.length} API key(s) in ${clean(ctx.principal.org.name)}.` };
   },
 });
 
@@ -430,7 +430,7 @@ const revokeApiKey = defineTool({
     const keys = (await ctx.api<ApiData<ApiKey[]>>('GET', orgPath(ctx.principal, '/api-keys'))).data;
     const key = keys.find((k) => k.id === args.keyId);
     if (!key) {
-      throw new ToolError({ status: 404, code: 'not_found', message: `No API key "${args.keyId}" in ${ctx.principal.org.name}.`, hint: 'Use list_api_keys to get key ids.' });
+      throw new ToolError({ status: 404, code: 'not_found', message: `No API key "${args.keyId}" in the active organization.`, hint: 'Use list_api_keys to get key ids.' });
     }
     return `Revoke the API key "${clean(key.name)}" (${key.keyPrefix}…)? Anything using it stops working immediately.`;
   },
@@ -468,6 +468,7 @@ const getUsageAndBilling = defineTool({
     usage: z.record(z.string(), z.number()),
     limits: z.record(z.string(), z.number()).nullable().describe('null: unlimited.'),
     billingUrl: z.string(),
+    notice: noticeSchema,
   },
   async run(_args, ctx) {
     const [org, usage] = await Promise.all([
@@ -495,10 +496,11 @@ const getUsageAndBilling = defineTool({
         usage: usage.data.usage,
         limits: usage.data.limits,
         billingUrl: links.billing,
+        notice: NOTICE.organization,
       },
       text: mode === ENTITLEMENT_MODE.SELFHOST
-        ? `Self-hosted server: no plan and no limits for ${ctx.principal.org.name}.`
-        : `Plan of ${ctx.principal.org.name}: ${org.data.plan ?? 'none'}, ${mode}${canWrite ? '' : ' (read-only)'}.`,
+        ? `Self-hosted server: no plan and no limits for ${clean(ctx.principal.org.name)}.`
+        : `Plan of ${clean(ctx.principal.org.name)}: ${org.data.plan ?? 'none'}, ${mode}${canWrite ? '' : ' (read-only)'}.`,
     };
   },
 });
@@ -527,11 +529,11 @@ const listOrganizations = defineTool({
     if (principal.kind === 'api_key' || !bridge) {
       return {
         data: {
-          active: principal.org,
+          active: { id: principal.org.id, name: clean(principal.org.name) },
           organizations: [{ id: principal.org.id, name: clean(principal.org.name), role: null, active: true, subscription: null }],
           notice: NOTICE.members,
         },
-        text: `This API key acts on ${principal.org.name} only.`,
+        text: `This API key acts on ${clean(principal.org.name)} only.`,
       };
     }
     const [granted, mine] = await Promise.all([
@@ -543,8 +545,8 @@ const listOrganizations = defineTool({
       .filter((o) => entitlement.has(o.id))
       .map((o) => ({ id: o.id, name: clean(o.name), role: o.role, active: o.id === principal.org.id, subscription: entitlement.get(o.id) ?? null }));
     return {
-      data: { active: principal.org, organizations, notice: NOTICE.members },
-      text: `${organizations.length} organization(s); active: ${principal.org.name}.`,
+      data: { active: { id: principal.org.id, name: clean(principal.org.name) }, organizations, notice: NOTICE.members },
+      text: `${organizations.length} organization(s); active: ${clean(principal.org.name)}.`,
     };
   },
 });
