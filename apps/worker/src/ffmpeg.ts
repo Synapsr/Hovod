@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const capture = promisify(execFile);
+// This input option must precede each -i if a command ever takes multiple inputs.
 const LOCAL_INPUT = ['-protocol_whitelist', 'file'];
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour default
@@ -204,7 +205,14 @@ async function runFfprobe(args: string[]): Promise<Record<string, unknown>> {
  * (skipping embedded cover art / attached pictures) plus the first audio stream.
  */
 export async function ffprobe(filePath: string): Promise<SourceProbe> {
-  const data = await runFfprobe(['-show_streams', '-show_format', filePath]) as {
+  const data = await runFfprobe([
+    '-show_entries', [
+      'format=duration',
+      'stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate,r_frame_rate,channels,pix_fmt,color_transfer,color_primaries',
+      'stream_disposition=attached_pic', 'stream_tags=rotate', 'stream_side_data=rotation',
+    ].join(':'),
+    filePath,
+  ]) as {
     streams?: FfprobeStream[];
     format?: { duration?: string };
   };

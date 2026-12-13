@@ -397,6 +397,7 @@ Filters combine with AND, except the statuses within `status`, which combine wit
       "customThumbnailKey": null,
       "durationSec": 128,
       "errorMessage": null,
+      "sourceArchive": null,
       "createdAt": "2026-06-01T12:00:00.000Z",
       "updatedAt": "2026-06-01T12:05:30.000Z",
       "thumbnailUrl": "https://cdn.example.com/playback/a1b2c3d4e5f6/thumbnail.jpg",
@@ -412,6 +413,14 @@ Filters combine with AND, except the statuses within `status`, which combine wit
 **Errors**: `400` for an invalid `cursor`, a `limit` outside 1–200, an empty or unknown `status` / unknown `sourceType`, or metadata filters exceeding the write limits. Repeating `status` or a metadata parameter (for example `metadata.genre=a&metadata.genre=b`) is also invalid; use comma-separated values only for `status`.
 
 ### `GET /v1/assets/:id` — detail
+
+Both the list (default and full) and detail responses include `sourceArchive`. A ready video remains playable with `errorMessage: null` while the worker archives its original.
+
+| `sourceArchive` | Meaning |
+|---|---|
+| `null` | No outstanding archive task. This also applies to imports without an original. |
+| `"pending"` | The worker is waiting to upload, uploading, verifying or retrying the original. |
+| `"attention"` | Automatic retries stopped. An operator must check storage and the shared upload volume. |
 
 The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. `404` for an asset of another organization.
 
@@ -430,7 +439,7 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete**: the row (renditions, jobs and playback sessions cascade) and every S3 object under `sources/{id}/` and `playback/{id}/`. Irreversible; there is no `deleted` state and no trash.
+**Hard delete**: the row (renditions, jobs and playback sessions cascade), the local upload directory `UPLOAD_DIR/{id}/`, and every S3 object under `sources/{id}/` and `playback/{id}/`. Irreversible; there is no `deleted` state and no trash.
 
 ```json
 { "data": { "id": "a1b2c3d4e5f6", "deleted": true } }
@@ -537,6 +546,15 @@ A one-hour presigned download link.
 ```json
 { "data": { "downloadUrl": "https://…", "fileSizeBytes": 734003200 } }
 ```
+
+For original downloads the API checks storage before signing a URL.
+
+| HTTP status | Meaning |
+|---|---|
+| 409 `archive_pending` | The original is being archived. Retry later. |
+| 404 | No source key is available or the original object was not found. |
+| 503 `archive_attention` | Automatic retries stopped. Contact the operator. |
+| 503 | Storage could not verify the object. On AWS, missing keys can return 403 without `s3:ListBucket`, which the API treats as a verification failure. |
 
 ---
 

@@ -73,6 +73,7 @@ export async function processAi(opts: AiProcessOptions): Promise<Track[]> {
 
     /* Step 1: Extract audio (chunked to stay under the Whisper upload limit) */
     console.log('[ai] Extracting audio...');
+    // Keep temporary audio outside both hls/ and ai/ publication directories.
     audioDir = await mkdtemp(path.join(outputDir, 'audio-'));
     const audioChunks = await extractAudio(sourcePath, audioDir, { durationSec, audioStreamIndex });
 

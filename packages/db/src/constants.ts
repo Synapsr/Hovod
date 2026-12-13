@@ -11,9 +11,11 @@ export const ASSET_STATUS = {
 
 export type AssetStatus = (typeof ASSET_STATUS)[keyof typeof ASSET_STATUS];
 
-/** Durable markers in assets.error_message while a direct upload is still local. */
-export const ARCHIVE_PENDING = 'Source archive pending';
-export const ARCHIVE_RETRY = 'Source archive pending verification';
+/** Public status of a direct upload awaiting source archival. */
+export const SOURCE_ARCHIVE = {
+  PENDING: 'pending',
+  ATTENTION: 'attention',
+} as const;
 
 /** Source type for assets */
 export const SOURCE_TYPE = {

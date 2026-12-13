@@ -301,6 +301,12 @@ docker compose -f docker-compose.prod.yml up -d --scale worker=3
 
 > **Direct uploads** (`PUT /v1/assets/:id/upload`) write to `UPLOAD_DIR` (`/data/uploads`) on the API and are read by the worker. In a split deployment that directory must be a volume shared by every API replica and every worker (NFS, EFS, ...), or use pre-signed S3 uploads (`POST /v1/assets/:id/upload-url`), which bypass it.
 
+Provision the shared volume for all outstanding originals, including videos that are already playable. Keep it persistent across restarts. The worker removes each local copy after verifying the S3 upload. Deleting the asset also removes its local directory. Grant the storage identity `s3:ListBucket` so missing originals can be distinguished from permission failures, and allow both the API and worker to delete source objects.
+
+Worker logs report the pending count, oldest age and expected bytes on the volume. Each upload gets ten minutes plus one second per MiB. The worker renews its claim every minute and another worker can reclaim it after three minutes without renewal. Failed uploads retry after 1, 2, 4, 8, 16, 32 and 60 minutes. After eight attempts, look for the asset ID and `operator attention` in worker logs or `sourceArchive: "attention"` in the asset API. Check the shared mount, free space, connectivity and bucket permissions. After fixing the cause, reprocess the asset to restart archival. Reprocessing re-encodes the video and temporarily interrupts playback.
+
+If the local file disappears, the worker checks the stored object's size against the original. If neither copy exists, it logs the loss and original downloads return 404. Restore the original from a backup if available.
+
 ---
 
 ### Mode 4: Docker Compose (development only)
@@ -430,7 +436,7 @@ Keep the file with the volume — losing it means losing the MariaDB root passwo
 | `/data/.hovod-secrets` | Generated secrets | **Yes** — see above |
 | `/data/backups/` | `hovod-backup` dumps | Copy them off-host |
 | `/data/redis/` | Redis snapshot | Low — queue state only |
-| `/data/uploads/` | Direct-upload buffer | Transient |
+| `/data/uploads/` | Direct-upload buffer | Keep until verified in storage |
 | `/data/tmp/` | FFmpeg scratch space | Transient (cleaned at boot) |
 
 ```bash

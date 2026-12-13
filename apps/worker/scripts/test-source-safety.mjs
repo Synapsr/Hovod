@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { ARCHIVE_PENDING, ARCHIVE_RETRY, ASSET_STATUS, createDb, S3_PATHS } from '@hovod/db';
-import { archiveSource, retryArchives } from '../dist/archive.js';
+import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { assets, SOURCE_ARCHIVE, ASSET_STATUS, createDb, S3_PATHS } from '@hovod/db';
+import { archiveSource, archiveTimeoutMs, initialArchiveMetadata, retryArchives } from '../dist/archive.js';
 import { ffprobe, runProbe } from '../dist/ffmpeg.js';
 
 async function scratch(t) {
@@ -63,9 +63,14 @@ test('a same-size replacement during archival must be retained', async (t) => {
   assert.equal(await readFile(file, 'utf8'), 'other');
 });
 
-test('pending archives survive failures, skip live jobs and retry once across concurrent sweeps', {
-  skip: !process.env.HOVOD_TEST_DATABASE_URL,
-}, async (t) => {
+test('archive deadline includes transfer time at 1 MiB/s', () => {
+  assert.equal(archiveTimeoutMs(0), 600_000);
+  assert.equal(archiveTimeoutMs(5 * 1024 ** 3), 5_720_000);
+});
+
+const dbTest = { skip: !process.env.HOVOD_TEST_DATABASE_URL };
+
+async function pendingArchive(t) {
   const dir = await scratch(t);
   await mkdir(path.join(dir, 'clip'));
   const file = path.join(dir, 'clip/input.mp4');
@@ -73,33 +78,164 @@ test('pending archives survive failures, skip live jobs and retry once across co
   const { db, pool } = createDb(process.env.HOVOD_TEST_DATABASE_URL, { connectionLimit: 1 });
   t.after(() => pool.end());
   await pool.query(`CREATE TEMPORARY TABLE assets (
-    id VARCHAR(36) PRIMARY KEY, source_key VARCHAR(512), status VARCHAR(32),
+    id VARCHAR(36) PRIMARY KEY, source_key VARCHAR(512), status VARCHAR(32), metadata JSON,
     error_message VARCHAR(1024), updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   )`);
-  await pool.query("INSERT INTO assets VALUES ('clip', 'key', ?, ?, NOW())", [ASSET_STATUS.READY, ARCHIVE_PENDING]);
+  await pool.query("INSERT INTO assets VALUES ('clip', 'key', ?, JSON_OBJECT('other', 42), NULL, NOW())", [ASSET_STATUS.READY]);
+  await db.update(assets).set({ metadata: initialArchiveMetadata(5) });
+  const state = async () => {
+    const [[row]] = await pool.query('SELECT metadata, status, error_message FROM assets');
+    assert.equal(row.status, ASSET_STATUS.READY);
+    assert.equal(row.error_message, null);
+    const metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
+    assert.equal(metadata.other, 42);
+    return metadata.sourceArchive;
+  };
+  const expire = () => pool.query("UPDATE assets SET metadata = JSON_SET(metadata, '$.sourceArchive.due', 0)");
+  const sweep = (send, live = false) => retryArchives(db, { send }, 'bucket', dir, async () => live);
+  return { dir, file, db, pool, state, expire, sweep };
+}
+
+test('pending archives survive failures, skip live jobs and retry once across concurrent sweeps', dbTest, async (t) => {
+  const { dir, file, state, expire, sweep } = await pendingArchive(t);
   let puts = 0;
-  const s3 = { async send(command) {
+  const send = async (command) => {
     if (command instanceof PutObjectCommand) {
       puts++;
       for await (const chunk of command.input.Body) assert.equal(chunk.toString(), 'video');
       return {};
     }
     return { ContentLength: puts === 1 ? 1 : 5 };
-  } };
-  const sweep = (live = false) => retryArchives(db, s3, 'bucket', dir, async () => live);
-  await sweep(true);
+  };
+  await sweep(send, true);
   assert.equal(puts, 0);
-  await sweep();
-  await sweep();
+  await sweep(send);
+  await sweep(send);
   assert.equal(puts, 1);
   assert.equal(await readFile(file, 'utf8'), 'video');
-  const state = async () => (await pool.query('SELECT status, error_message FROM assets'))[0][0];
-  assert.deepEqual(await state(), { status: ASSET_STATUS.READY, error_message: ARCHIVE_RETRY });
-  await pool.query('UPDATE assets SET updated_at = NOW() - INTERVAL 1 HOUR');
-  await Promise.all([sweep(), sweep()]);
+  assert.equal((await state()).status, SOURCE_ARCHIVE.PENDING);
+  await expire();
+  await Promise.all([sweep(send), sweep(send)]);
   assert.equal(puts, 2);
-  assert.deepEqual(await state(), { status: ASSET_STATUS.READY, error_message: null });
+  assert.equal(await state(), undefined);
   assert.deepEqual(await readdir(dir), []);
+});
+
+test('a deletion between selection and claim prevents the PUT', dbTest, async (t) => {
+  const { dir, db, pool } = await pendingArchive(t);
+  let puts = 0;
+  await retryArchives(db, { send: async () => { puts++; } }, 'bucket', dir, async () => {
+    await pool.query('DELETE FROM assets');
+    return false;
+  });
+  assert.equal(puts, 0);
+});
+
+test('a stale upload cannot clear a newer claim or remove either copy', dbTest, async (t) => {
+  const { file, pool, state, sweep } = await pendingArchive(t);
+  let deletes = 0;
+  await sweep(async (command) => {
+    if (command instanceof PutObjectCommand) {
+      command.input.Body.destroy();
+      await pool.query("UPDATE assets SET metadata = JSON_SET(metadata, '$.sourceArchive.owner', 'new-owner')");
+    }
+    if (command instanceof DeleteObjectCommand) deletes++;
+    return { ContentLength: 5 };
+  });
+  assert.equal((await state()).owner, 'new-owner');
+  assert.equal(await readFile(file, 'utf8'), 'video');
+  assert.equal(deletes, 0);
+});
+
+for (const removed of [false, true]) {
+  test(`deletion mid-PUT removes the late object (local already removed: ${removed})`, dbTest, async (t) => {
+    const { dir, pool, sweep } = await pendingArchive(t);
+    const keys = new Set();
+    let puts = 0;
+    await sweep(async (command) => {
+      const { input } = command;
+      if (command instanceof PutObjectCommand) {
+        for await (const chunk of input.Body) assert.equal(chunk.toString(), 'video');
+        puts++;
+        await pool.query('DELETE FROM assets');
+        if (removed) await rm(path.join(dir, 'clip'), { recursive: true });
+        keys.add(input.Key);
+      } else if (command instanceof DeleteObjectCommand) {
+        keys.delete(input.Key);
+      }
+      return { ContentLength: 5 };
+    });
+    assert.equal(puts, 1);
+    assert.equal(keys.size, 0);
+    assert.deepEqual(await readdir(dir), []);
+  });
+}
+
+test('missing local originals resolve once against storage', dbTest, async (t) => {
+  const { file, state, sweep, db } = await pendingArchive(t);
+  await rm(file);
+  for (const found of [true, false]) {
+    await db.update(assets).set({ metadata: initialArchiveMetadata(5) });
+    let heads = 0;
+    const send = async (command) => {
+      assert.ok(command instanceof HeadObjectCommand);
+      heads++;
+      if (!found) throw Object.assign(new Error('missing'), { name: 'NotFound' });
+      return { ContentLength: 5 };
+    };
+    await sweep(send);
+    await sweep(send);
+    assert.equal(heads, 1);
+    assert.equal(await state(), undefined);
+  }
+});
+
+test('heartbeat renews a slow upload and prevents a concurrent claim', dbTest, async (t) => {
+  const { sweep, state, expire } = await pendingArchive(t);
+  let heartbeat;
+  const interval = globalThis.setInterval;
+  t.mock.method(globalThis, 'setInterval', (fn, ms, ...args) => {
+    if (ms === 60_000) heartbeat = fn;
+    return interval(fn, ms, ...args);
+  });
+  let puts = 0;
+  const send = async (command) => {
+    if (command instanceof PutObjectCommand) {
+      puts++;
+      command.input.Body.destroy();
+      await expire();
+      heartbeat();
+      assert.ok((await state()).due > Date.now() / 1000 + 170);
+      await sweep(send);
+    }
+    return { ContentLength: 5 };
+  };
+  await sweep(send);
+  assert.equal(puts, 1);
+  assert.equal(await state(), undefined);
+});
+
+test('retry delays double up to one hour and stop after eight failures', dbTest, async (t) => {
+  const { file, state, expire, sweep } = await pendingArchive(t);
+  let puts = 0;
+  const send = async (command) => {
+    command.input.Body.destroy();
+    puts++;
+    throw new Error('offline');
+  };
+  for (const delay of [60, 120, 240, 480, 960, 1920, 3600]) {
+    await sweep(send);
+    const archive = await state();
+    assert.equal(archive.status, SOURCE_ARCHIVE.PENDING);
+    assert.ok(Math.abs(archive.due - Date.now() / 1000 - delay) < 3);
+    await expire();
+  }
+  await sweep(send);
+  await expire();
+  await sweep(send);
+  assert.equal(puts, 8);
+  assert.equal((await state()).status, SOURCE_ARCHIVE.ATTENTION);
+  assert.equal(await readFile(file, 'utf8'), 'video');
 });
 
 test('partial extraction publishes nothing and later failures preserve only finished tracks', async (t) => {

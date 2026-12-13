@@ -1,9 +1,19 @@
-import { eq, and } from 'drizzle-orm';
+import { eq, and, getTableColumns, sql } from 'drizzle-orm';
 import { assets } from '@hovod/db';
 import { S3_PATHS } from '@hovod/db';
 import { db } from '../db.js';
 import { env, appUrl } from '../env.js';
 import { NotFoundError } from '../middleware/error-handler.js';
+
+export const sourceArchive = sql<string | null>`JSON_UNQUOTE(JSON_EXTRACT(${assets.metadata}, '$.sourceArchive.status'))`;
+
+// Keep lease tokens and retry bookkeeping out of the public system metadata.
+export function publicAsset<T extends { sourceArchive: string | null }>(asset: T) {
+  if (!asset.sourceArchive || !('metadata' in asset)) return asset;
+  const metadata = typeof asset.metadata === 'string' ? JSON.parse(asset.metadata) : { ...asset.metadata as object };
+  delete metadata.sourceArchive;
+  return { ...asset, metadata };
+}
 
 /**
  * Find an asset by ID inside an organization, or throw NotFoundError.
@@ -17,7 +27,7 @@ export async function findAssetOrFail(id: string, orgId: string | undefined) {
   if (!orgId) throw new NotFoundError('Asset not found');
 
   const [asset] = await db
-    .select()
+    .select({ ...getTableColumns(assets), sourceArchive })
     .from(assets)
     .where(and(eq(assets.id, id), eq(assets.orgId, orgId)))
     .limit(1);

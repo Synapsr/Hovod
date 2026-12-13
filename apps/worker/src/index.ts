@@ -15,11 +15,11 @@ import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import {
   assets, organizations, settings, aiJobs, usageMonthly, createDb, jobs, renditions,
-  ARCHIVE_PENDING, ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
+  ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
   PLAN_LIMITS, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
   usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
 } from '@hovod/db';
-import { retryArchives } from './archive.js';
+import { initialArchiveMetadata, retryArchives } from './archive.js';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
@@ -703,7 +703,8 @@ async function processTranscodeJob(job: Job): Promise<void> {
       status: ASSET_STATUS.READY,
       durationSec: Math.round(probe.duration),
       storageBytes,
-      errorMessage: source.localUpload ? ARCHIVE_PENDING : null,
+      errorMessage: null,
+      metadata: initialArchiveMetadata(source.localUpload ? source.sizeBytes : null),
     }).where(eq(assets.id, assetId));
     await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, errorMessage: null }).where(eq(jobs.id, jobId));
     console.log(`[worker] Asset ${assetId} is ready (${(storageBytes / (1024 * 1024)).toFixed(1)} MB stored)`);

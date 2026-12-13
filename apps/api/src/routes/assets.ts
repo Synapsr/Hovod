@@ -13,7 +13,7 @@ import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
-import { findAssetOrFail, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
+import { findAssetOrFail, publicAsset, sourceArchive, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
 import { sourceDownload } from '../services/source-download.js';
 import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
@@ -52,6 +52,7 @@ const LIST_COLUMNS = {
   status: assets.status,
   sourceType: assets.sourceType,
   sourceKey: assets.sourceKey,
+  sourceArchive,
   sourceUrl: assets.sourceUrl,
   title: assets.title,
   playbackId: assets.playbackId,
@@ -150,7 +151,7 @@ export async function assetRoutes(app: FastifyInstance) {
 
     return {
       data: page.map((a) => ({
-        ...a,
+        ...publicAsset(a),
         thumbnailUrl: getThumbnailUrl(a.id, a.status, a.customThumbnailKey),
         hasCustomThumbnail: !!a.customThumbnailKey,
       })),
@@ -176,7 +177,7 @@ export async function assetRoutes(app: FastifyInstance) {
     const [activeJob] = await db.select({ currentStep: jobs.currentStep }).from(jobs).where(and(eq(jobs.assetId, asset.id), eq(jobs.status, JOB_STATUS.PROCESSING))).limit(1);
     return {
       data: {
-        ...asset,
+        ...publicAsset(asset),
         thumbnailUrl: getThumbnailUrl(asset.id, asset.status, asset.customThumbnailKey),
         hasCustomThumbnail: !!asset.customThumbnailKey,
         currentStep: activeJob?.currentStep ?? null,
@@ -491,13 +492,6 @@ export async function assetRoutes(app: FastifyInstance) {
       await existingJob.remove().catch(() => {});
     }
 
-    // Store AI options in asset metadata
-    if (body?.aiOptions) {
-      const existing = asset.metadata ? (typeof asset.metadata === 'string' ? JSON.parse(asset.metadata) : asset.metadata) as Record<string, unknown> : {};
-      // Drizzle's json() column serialises on write — stringifying here double-encoded the column.
-      await db.update(assets).set({ metadata: { ...existing, aiOptions: body.aiOptions } }).where(eq(assets.id, asset.id));
-    }
-
     const jobId = nanoid(ID_LENGTH.JOB);
 
     await db.insert(jobs).values({
@@ -507,7 +501,15 @@ export async function assetRoutes(app: FastifyInstance) {
       status: JOB_STATUS.QUEUED,
       attempts: 0,
     });
-    await db.update(assets).set({ status: ASSET_STATUS.QUEUED, errorMessage: null }).where(eq(assets.id, asset.id));
+    // Update only the options so a concurrent archive confirmation stays intact.
+    await db.update(assets).set({
+      status: ASSET_STATUS.QUEUED,
+      errorMessage: null,
+      ...(body?.aiOptions ? {
+        metadata: sql`JSON_SET(COALESCE(${assets.metadata}, JSON_OBJECT()), '$.aiOptions',
+          JSON_EXTRACT(${JSON.stringify(body.aiOptions)}, '$'))`,
+      } : {}),
+    }).where(eq(assets.id, asset.id));
     try {
       await transcodeQueue.add('transcode', { assetId: asset.id, jobId }, { jobId: bullJobId });
     } catch (err) {
@@ -524,13 +526,7 @@ export async function assetRoutes(app: FastifyInstance) {
   app.delete<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
 
-    // Delete all S3 objects under sources/{id}/ and playback/{id}/
-    const prefixes = [
-      `${S3_PATHS.SOURCES_PREFIX}/${asset.id}/`,
-      `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/`,
-    ];
-
-    for (const prefix of prefixes) {
+    async function deletePrefix(prefix: string) {
       let continuationToken: string | undefined;
       do {
         const list = await s3Client.send(new ListObjectsV2Command({
@@ -550,8 +546,14 @@ export async function assetRoutes(app: FastifyInstance) {
       } while (continuationToken);
     }
 
-    // Hard delete from DB (FK CASCADE removes renditions + jobs)
-    await db.delete(assets).where(eq(assets.id, asset.id));
+    await deletePrefix(`${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/`);
+    // Serialize the source listing with archive claims and confirmations. A PUT
+    // finishing after the list must see the committed deletion and clean up.
+    await db.transaction(async (tx) => {
+      await tx.delete(assets).where(eq(assets.id, asset.id));
+      await deletePrefix(`${S3_PATHS.SOURCES_PREFIX}/${asset.id}/`);
+    });
+    await rm(path.join(env.UPLOAD_DIR, asset.id), { recursive: true, force: true });
 
     // Dispatch webhook (fire-and-forget)
     dispatchWebhook(WEBHOOK_EVENT.ASSET_DELETED, { assetId: asset.id, title: asset.title }, asset.orgId).catch(() => {});
