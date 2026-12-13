@@ -426,12 +426,14 @@ console.log('\n[B] ingestion → read model');
 
     const daily7 = await svc.getOverviewDailySeries('orgX', '7d', pool, readNow);
     const csv7 = svc.formatDailySeriesCsv(daily7);
-    ok('daily series export for 7d produces UTC YYYY-MM-DD rows and valid CSV', () => {
+    ok('daily series export for 7d produces UTC YYYY-MM-DD rows and RFC 4180 CRLF CSV', () => {
       assert.ok(daily7.length >= 7 && daily7.length <= 8, String(daily7.length));
       assert.ok(daily7.every((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.date)));
       const nonZero = daily7.filter((p) => p.views > 0);
       assert.deepEqual(nonZero, [{ date: '2026-09-04', views: 3, uniqueViewers: 3, watchTimeSec: 201 }]);
-      const lines = csv7.trim().split('\n');
+      assert.ok(csv7.endsWith('\r\n'), 'CSV must end with CRLF');
+      assert.equal(csv7.replace(/\r\n/g, '').includes('\n'), false, 'CSV must use CRLF throughout');
+      const lines = csv7.slice(0, -2).split('\r\n');
       assert.equal(lines[0], 'date,views,unique_viewers,watch_time_sec');
       assert.equal(lines.length, daily7.length + 1);
       assert.ok(lines.includes('2026-09-04,3,3,201'));
@@ -441,12 +443,91 @@ console.log('\n[B] ingestion → read model');
   }
 
   const overAll = await svc.getOverviewAnalytics('orgX', 'all', pool, readNow);
-  ok('overview all-time: deleted asset sessions count in totals but not in top assets, deltas is null', () => {
+  ok('overview all-time: deleted asset sessions count in totals, long history (> 1098d) preserves old and current views', () => {
     assert.equal(overAll.summary.views, 4);
     assert.equal(overAll.deltas, null);
     assert.deepEqual(overAll.topAssets.map((a) => a.assetId), ['assetR']);
     assert.equal(overAll.granularity, 'day');
+    // oldSession0001 is on 2020-01-01 (> 1,098 days before 2026-09-04): neither row may be truncated.
+    assert.deepEqual(
+      overAll.timeSeries.map((p) => [p.date, p.views]),
+      [['2020-01-01', 1], ['2026-09-04', 3]],
+    );
+    assert.equal(overAll.timeSeries.reduce((s, p) => s + p.views, 0), overAll.summary.views);
   });
+  const dailyAll = await svc.getOverviewDailySeries('orgX', 'all', pool, readNow);
+  ok('all-time daily export preserves both > 1098-day-old and current UTC days', () => {
+    assert.deepEqual(
+      dailyAll.map((p) => [p.date, p.views]),
+      [['2020-01-01', 1], ['2026-09-04', 3]],
+    );
+    assert.equal(dailyAll[dailyAll.length - 1]?.date, '2026-09-04');
+  });
+
+  // Dated UTC peak-hour buckets across a DST boundary (Oct 24 CEST vs Oct 26 CET in Europe/Paris)
+  {
+    const dstNow = new Date(Date.UTC(2026, 11, 13, 12, 0, 0));
+    const oct24 = new Date(Date.UTC(2026, 9, 24, 12, 15, 0));
+    const oct26 = new Date(Date.UTC(2026, 9, 26, 12, 45, 0));
+    await pool.query(
+      `INSERT INTO playback_sessions
+        (id, asset_id, org_id, playback_id, viewer_id, device_type, referrer, started_at, last_seen_at, watched_sec, max_position_sec)
+       VALUES
+        ('dstSessOct240001', 'assetR', 'orgX', 'pbReady', 'dstViewer000001', 'desktop', NULL, ?, ?, 30, 30),
+        ('dstSessOct260001', 'assetR', 'orgX', 'pbReady', 'dstViewer000002', 'desktop', NULL, ?, ?, 30, 30)`,
+      [oct24, oct24, oct26, oct26],
+    );
+    const dstOverview = await svc.getOverviewAnalytics('orgX', '90d', pool, dstNow);
+    const dstAsset = await svc.getAssetAnalytics('assetR', '90d', pool, dstNow);
+    ok('overview and asset analytics return separate dated UTC peakHourBuckets across DST transitions', () => {
+      const expected = [
+        { bucket: '2026-10-24T12:00:00Z', views: 1 },
+        { bucket: '2026-10-26T12:00:00Z', views: 1 },
+      ];
+      assert.deepEqual(dstOverview.peakHourBuckets, expected);
+      assert.deepEqual(dstAsset.peakHourBuckets, expected);
+      assert.equal(dstOverview.peakHours[12].views, 2);
+      assert.equal(dstAsset.peakHours[12].views, 2);
+      assert.equal(dstOverview.summary.peakHour, 12);
+    });
+    await pool.query("DELETE FROM playback_sessions WHERE id IN ('dstSessOct240001', 'dstSessOct260001')");
+  }
+
+  // Six referrer sources: topReferrers caps at 5 while summary.views includes the 6th source
+  {
+    const refNow = new Date(Date.UTC(2026, 10, 10, 12, 0, 0));
+    const refRows: Array<[string, string]> = [
+      ['refSess000000001', 'https://one.example/a'],
+      ['refSess000000002', 'https://one.example/b'],
+      ['refSess000000003', 'https://one.example/c'],
+      ['refSess000000004', 'https://one.example/d'],
+      ['refSess000000005', 'https://one.example/e'],
+      ['refSess000000006', 'https://one.example/f'],
+      ['refSess000000007', 'https://two.example/a'],
+      ['refSess000000008', 'https://three.example/a'],
+      ['refSess000000009', 'https://four.example/a'],
+      ['refSess000000010', 'https://five.example/a'],
+      ['refSess000000011', 'https://six.example/a'],
+      ['refSess000000012', 'https://two.example/b'],
+    ];
+    for (const [id, ref] of refRows) {
+      await pool.query(
+        `INSERT INTO playback_sessions
+          (id, asset_id, org_id, playback_id, viewer_id, device_type, referrer, started_at, last_seen_at, watched_sec, max_position_sec)
+         VALUES (?, 'assetR', 'orgX', 'pbReady', ?, 'desktop', ?, ?, ?, 20, 20)`,
+        [id, id, ref, refNow, refNow],
+      );
+    }
+    const refOver = await svc.getOverviewAnalytics('orgX', '7d', pool, refNow);
+    ok('topReferrers returns top 5 while summary.views reflects all 6 sources', () => {
+      assert.equal(refOver.summary.views, 12);
+      assert.equal(refOver.topReferrers.length, 5);
+      assert.equal(refOver.topReferrers[0].referrer, 'one.example');
+      assert.equal(refOver.topReferrers[0].views, 6);
+      assert.equal(refOver.topReferrers.reduce((s, r) => s + r.views, 0), 11);
+    });
+    await pool.query("DELETE FROM playback_sessions WHERE id LIKE 'refSess%'");
+  }
   const overOther = await svc.getOverviewAnalytics('orgOther', 'all', pool, readNow);
   ok('overview is org-scoped', () => assert.equal(overOther.summary.views, 0));
 
@@ -500,11 +581,14 @@ console.log('\n[B] ingestion → read model');
   });
 
   const csvRes = await app.inject({ method: 'GET', url: '/v1/analytics/overview/export?period=all' });
-  ok('GET /v1/analytics/overview/export returns text/csv daily series', () => {
+  ok('GET /v1/analytics/overview/export returns RFC 4180 CRLF text/csv daily series', () => {
     assert.equal(csvRes.statusCode, 200);
     assert.match(String(csvRes.headers['content-type']), /^text\/csv/);
     assert.match(String(csvRes.headers['content-disposition']), /hovod-analytics-all\.csv/);
-    const lines = csvRes.body.trim().split('\n');
+    assert.equal(String(csvRes.headers['cache-control']), 'no-store');
+    assert.ok(csvRes.body.endsWith('\r\n'), 'HTTP CSV must end with CRLF');
+    assert.equal(csvRes.body.replace(/\r\n/g, '').includes('\n'), false, 'HTTP CSV must use CRLF throughout');
+    const lines = csvRes.body.slice(0, -2).split('\r\n');
     assert.equal(lines[0], 'date,views,unique_viewers,watch_time_sec');
     assert.ok(lines.includes('2026-09-04,3,3,201'));
   });
