@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Laden...',
+  videoNotFound: 'Video niet gevonden',
+  videoNotFoundHint: 'De link klopt misschien niet, of de video is verwijderd of nog niet klaar.',
+  chapters: 'Hoofdstukken',
+  chapterCount: {
+    one: '{count} hoofdstuk',
+    other: '{count} hoofdstukken',
+  },
+  currentChapter: 'Nu bezig',
+  transcript: 'Transcript',
+  search: 'Zoeken...',
+  noResults: 'Geen resultaten gevonden',
+  poweredBy: 'Mogelijk gemaakt door',
+  lightMode: 'Naar lichte modus',
+  darkMode: 'Naar donkere modus',
+  showMore: 'Meer tonen',
+  showLess: 'Minder tonen',
+  download: 'Downloaden',
+  downloadFailed: 'De download kon niet starten. Probeer het zo opnieuw.',
+  share: 'Delen',
+  shareTitle: 'Deze video delen',
+  shareLink: 'Link',
+  shareStartAt: 'Starten op {time}',
+  shareEmbed: 'Embedcode',
+  shareNative: 'Delen via een app…',
+  publishedOn: 'Gepubliceerd op {date}',
+  reactions: 'Emoji-reacties',
+  moreReactions: 'Meer emoji’s',
+  reactionCount: {
+    one: '{label}: {count} keer',
+    other: '{label}: {count} keer',
+  },
+  reactionFailed: 'Je emoji-reactie is niet opgeslagen. Probeer het opnieuw.',
+  reactionHeart: 'Geweldig',
+  reactionFire: 'Top',
+  reactionClap: 'Applaus',
+  reactionLaugh: 'Grappig',
+  reactionMindblown: 'Verbluffend',
+  reactionSad: 'Verdrietig',
+};
+
+export default watch;

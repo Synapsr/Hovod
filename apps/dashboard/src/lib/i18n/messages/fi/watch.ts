@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Ladataan...',
+  videoNotFound: 'Videota ei löytynyt',
+  videoNotFoundHint: 'Linkki voi olla virheellinen, tai video on poistettu tai se ei ole vielä valmis.',
+  chapters: 'Luvut',
+  chapterCount: {
+    one: '{count} luku',
+    other: '{count} lukua',
+  },
+  currentChapter: 'Nyt toistossa',
+  transcript: 'Litterointi',
+  search: 'Hae...',
+  noResults: 'Ei osumia',
+  poweredBy: 'Palvelun tarjoaa',
+  lightMode: 'Vaihda vaaleaan tilaan',
+  darkMode: 'Vaihda tummaan tilaan',
+  showMore: 'Näytä lisää',
+  showLess: 'Näytä vähemmän',
+  download: 'Lataa',
+  downloadFailed: 'Latausta ei voitu aloittaa. Yritä hetken kuluttua uudelleen.',
+  share: 'Jaa',
+  shareTitle: 'Jaa tämä video',
+  shareLink: 'Linkki',
+  shareStartAt: 'Aloita kohdasta {time}',
+  shareEmbed: 'Upotuskoodi',
+  shareNative: 'Jaa sovelluksella…',
+  publishedOn: 'Julkaistu {date}',
+  reactions: 'Reaktiot',
+  moreReactions: 'Lisää reaktioita',
+  reactionCount: {
+    one: '{label}: {count} reaktio',
+    other: '{label}: {count} reaktiota',
+  },
+  reactionFailed: 'Reaktiotasi ei tallennettu. Yritä uudelleen.',
+  reactionHeart: 'Ihana',
+  reactionFire: 'Huikea',
+  reactionClap: 'Aplodit',
+  reactionLaugh: 'Hauska',
+  reactionMindblown: 'Mykistävä',
+  reactionSad: 'Surullinen',
+};
+
+export default watch;
