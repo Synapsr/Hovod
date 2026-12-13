@@ -129,3 +129,12 @@ test('guard exemptions', () => {
   assert.equal(isEntitlementExempt('GET', '/assets/index-abc.js'), true, 'dashboard static files are exempt');
   assert.equal(isEntitlementExempt('POST', '/v1/analytics/events'), true);
 });
+
+test('cloud: a trial mirror still trialing days after its end no longer grants writes', () => {
+  // Stripe has converted or canceled it by then; the webhook was lost. Up to two days of slack.
+  const justEnded = computeEntitlement(org({ subscriptionStatus: 'trialing', currentPeriodEnd: day(-1) }), NOW, true);
+  assert.equal(justEnded.mode, 'active');
+  const stale = computeEntitlement(org({ subscriptionStatus: 'trialing', currentPeriodEnd: day(-3) }), NOW, true);
+  assert.equal(stale.mode, 'readonly');
+  assert.equal(canMutate(stale), false);
+});

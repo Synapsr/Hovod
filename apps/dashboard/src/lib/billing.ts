@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
-import { api } from './api.js';
+import { api, ApiError } from './api.js';
 import type { MeOrg, PlanId } from './types.js';
 import type { Translations } from './i18n/index.js';
 
@@ -15,16 +15,26 @@ function redirectTo(res: RedirectResponse): void {
 }
 
 /**
- * `POST /v1/billing/checkout { plan }` — creates a Stripe Checkout session for the
- * current org and leaves the SPA. Returns a pending state so the button can be
- * disabled while the browser is on its way out.
+ * `POST /v1/billing/checkout { plan, expectTrial }` — creates a Stripe Checkout
+ * session for the current org and leaves the SPA. Returns a pending state so the
+ * button can be disabled while the browser is on its way out. When the page
+ * promised a free trial the server can no longer give, it answers 409
+ * `trial_unavailable` instead of silently opening a paid Checkout:
+ * `onTrialUnavailable` lets the page re-word the offer before the next click.
  */
-export function useCheckout(onError: (message: string) => void, t: Translations) {
+export function useCheckout(onError: (message: string) => void, t: Translations, onTrialUnavailable?: () => void) {
   return useMutation({
-    mutationFn: (plan: PlanId) =>
-      api<RedirectResponse>('/v1/billing/checkout', { method: 'POST', body: JSON.stringify({ plan }) }),
+    mutationFn: ({ plan, expectTrial }: { plan: PlanId; expectTrial?: boolean }) =>
+      api<RedirectResponse>('/v1/billing/checkout', { method: 'POST', body: JSON.stringify({ plan, expectTrial }) }),
     onSuccess: redirectTo,
-    onError: (err) => onError(err instanceof Error ? err.message : t.billing.failedCheckout),
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'trial_unavailable' && onTrialUnavailable) {
+        onTrialUnavailable();
+        onError(t.billing.trialUnavailable);
+        return;
+      }
+      onError(err instanceof Error ? err.message : t.billing.failedCheckout);
+    },
   });
 }
 
@@ -37,13 +47,32 @@ export function useBillingPortal(onError: (message: string) => void, t: Translat
   });
 }
 
+/** The organization (and plan) the early-charge confirmation was shown for. */
+export interface EndTrialTarget {
+  orgId: string;
+  plan: PlanId;
+}
+
+export interface EndTrialResult {
+  orgId: string;
+  status: string | null;
+  /** The first invoice failed or needs authentication: the card must be fixed in the portal. */
+  paymentPending: boolean;
+}
+
 /**
- * `POST /v1/billing/end-trial` — start the paid plan now instead of at the end of
- * the free trial, which lifts the trial quotas. Stays in the SPA.
+ * `POST /v1/billing/orgs/:orgId/end-trial { plan }` — start the paid plan now
+ * instead of at the end of the free trial, which lifts the trial quotas. The
+ * org is the one captured when the limit dialog opened, never whichever org the
+ * session switched to since. Stays in the SPA.
  */
-export function useEndTrial(onError: (message: string) => void, onDone: () => void, t: Translations) {
+export function useEndTrial(onError: (message: string) => void, onDone: (result: EndTrialResult) => void, t: Translations) {
   return useMutation({
-    mutationFn: () => api<unknown>('/v1/billing/end-trial', { method: 'POST' }),
+    mutationFn: (target: EndTrialTarget) =>
+      api<EndTrialResult>(`/v1/billing/orgs/${encodeURIComponent(target.orgId)}/end-trial`, {
+        method: 'POST',
+        body: JSON.stringify({ plan: target.plan }),
+      }),
     onSuccess: onDone,
     onError: (err) => onError(err instanceof Error ? err.message : t.billing.failedEndTrial),
   });

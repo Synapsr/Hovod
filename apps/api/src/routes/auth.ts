@@ -194,14 +194,14 @@ export async function authRoutes(app: FastifyInstance) {
 
     // Cloud: customer + Checkout. The account exists already; a Stripe failure
     // leaves the org pending and the paywall lets the user retry the checkout.
-    const checkoutUrl = await startCheckout(
+    const checkout = await startCheckout(
       { id: orgId, name: orgName, stripeCustomerId: null, ownerId: userId },
       plan!,
       { email: body.email, name: body.name, userId },
     );
 
     reply.code(201);
-    return { data: { ...base, checkoutUrl } };
+    return { data: { ...base, checkoutUrl: checkout.url, trial: checkout.trial } };
   });
 
   /* ─── Log in ─────────────────────────────────────────────── */

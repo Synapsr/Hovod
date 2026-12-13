@@ -483,6 +483,10 @@ export const es: Translations = {
     trialLeftTitle: 'Tu prueba gratuita termina el {date}. Hasta entonces se aplican cuotas reducidas.',
     endTrialNow: 'Empezar mi suscripción ahora',
     failedEndTrial: 'No se pudo iniciar la suscripción. Inténtalo de nuevo.',
+    endTrialConfirm: 'El plan {plan} de {org} empieza ahora: se cobra hoy la tarjeta registrada y se eliminan los límites de la prueba.',
+    endTrialConfirmButton: 'Cobrar y empezar ahora',
+    endTrialPaymentPending: 'El primer pago no se completó. Abre la facturación para actualizar la tarjeta o confirmar el pago.',
+    trialUnavailable: 'La prueba gratuita ya no está disponible para esta cuenta. Elige de nuevo un plan para continuar con una suscripción de pago.',
   },
   password: {
     forgotTitle: 'Restablecer tu contraseña',

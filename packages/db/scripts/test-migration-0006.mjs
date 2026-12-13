@@ -87,7 +87,8 @@ try {
   };
   const before = await snapshot();
   const result = await runMigrations(pool, { logger: quiet });
-  assert.deepEqual(result.applied, [REPAIR]);
+  // Later migrations may follow; the repair must run first, right after 0005.
+  assert.equal(result.applied[0], REPAIR);
   ok('0006 repair is recorded by the versioned runner');
 
   const after = await snapshot();

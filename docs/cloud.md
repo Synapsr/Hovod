@@ -104,9 +104,9 @@ Local testing without the Stripe CLI: sign a payload with `stripe.webhooks.gener
 
 ### 3.4 Checkout settings
 
-Nothing to configure: Hovod creates each session with `mode: 'subscription'`, the org's customer, `client_reference_id = orgId`, `subscription_data.metadata.orgId`, address + tax id collection, `payment_method_collection: 'always'`, and an idempotency key (`checkout:<orgId>:<plan>:<day>`, suffixed `:trial<days>` when the session carries a trial) so a double click reuses the same session.
+Nothing to configure: Hovod creates each session with `mode: 'subscription'`, the org's customer, `client_reference_id = orgId`, `subscription_data.metadata.orgId`, address + tax id collection, `payment_method_collection: 'always'`, and an idempotency key unique to that session. Double clicks are handled by Hovod itself: each org has at most one open session (`checkout_reservations`), returned again for the same plan and expired at Stripe before another plan is offered, so an organization can never pay two subscriptions.
 
-When the organization is eligible for the free trial (§4.5), the session also carries `subscription_data.trial_period_days = STRIPE_TRIAL_DAYS` and `subscription_data.trial_settings.end_behavior.missing_payment_method = cancel`. The card is still collected at Checkout (`payment_method_collection: 'always'`); nothing is charged until the trial ends.
+When the organization is eligible for the free trial (§4.5), the session also carries `subscription_data.trial_period_days = STRIPE_TRIAL_DAYS`, `subscription_data.trial_settings.end_behavior.missing_payment_method = cancel` and `payment_method_types: ['card']`. The card is always collected at Checkout (`payment_method_collection: 'always'`, and no dynamic payment method can stand in for it); nothing is charged until the trial ends.
 
 ### 3.5 Free-trial reminder emails
 
@@ -131,7 +131,9 @@ Where they are enforced:
 
 - **API, cheap pre-checks** — `POST /v1/assets` and `POST /v1/assets/:id/process` answer `402 { code: 'storage_limit' | 'encoding_limit' }`; API key / invitation creation answer `402 { code: 'api_keys_limit' | 'members_limit' }`.
 - **Worker, authoritative** — after probing the source it fails the job with `Monthly encoding quota reached (500 min). Resets on YYYY-MM-01.` when the duration would cross the ceiling; the AI phase is skipped (asset stays ready) with the same kind of message when the AI budget is exhausted.
-- **Counters** — `usage_monthly` (UTC `YYYY-MM`, seconds) is written by the worker; storage is `SUM(assets.storage_bytes)` per org (the worker writes source + renditions + thumbnails + AI outputs at job end). `GET /v1/auth/me` and `GET /v1/orgs/:id/usage` expose them.
+- **Counters** — `usage_monthly` (UTC `YYYY-MM`, seconds) is written by the worker; storage is `SUM(assets.storage_bytes)` per org. `GET /v1/auth/me` and `GET /v1/orgs/:id/usage` expose them.
+- **Atomic under concurrency** — every admission locks the organization row. The worker reserves a job's seconds (`usage_reservations`) after probing, counting recorded usage *and* other jobs' reservations, settles them once on success (in the month the job was admitted) and releases them on failure; a reservation stops counting after 24 h. Storage is claimed the same way: an uploaded source counts as soon as the upload completes (`upload-complete`, `multipart/complete`, direct `PUT` — refused with `402 storage_limit` and deleted when it does not fit), and the renditions, then the AI outputs, are checked against the limit before anything is published. API keys and invitations are counted and inserted under the same lock, and accepting an invitation checks the member limit again.
+- **Subscription state in the worker** — before downloading a source and again when reserving minutes, the worker applies the API's state machine: a `pending`, `readonly` or canceled organization gets no new processing, including jobs queued while it was still active.
 
 Months roll over automatically: a new `YYYY-MM` row starts at zero. While an org is trialing, every month counts instead (an org only trials before its first paid period, so all of its usage is trial usage); `usage.period` says which one `/me` reports.
 
@@ -139,15 +141,20 @@ Months roll over automatically: a new `YYYY-MM` row starts at zero. While an org
 
 A new Hovod Cloud organization starts with a **14-day free trial, card required** (`STRIPE_TRIAL_DAYS`, `0` disables it):
 
-- **Eligibility** — one trial per organization and per owner. `startCheckout()` refuses the trial (and opens a plain Checkout) when the database remembers a subscription for the organization or for any organization of its owner (or of the user starting the checkout), or when the Stripe customer already has a subscription, whatever its status. `GET /v1/auth/me` exposes `org.trialAvailable` (database check only) so the paywall only promises a trial it can give. Two checkouts opened in parallel for two new organizations of the same owner, before either completes, can both carry a trial.
+- **Eligibility** — one trial per owner, ever, so one per organization too. Every checkout decision of an owner (signup, new organization, paywall, plan change) runs under a lock on the owner's user row. A Checkout with a trial reserves it in `trial_claims` (one row per owner): while Stripe says that session is open, no other organization of the owner gets a trial; the reservation is released only once Stripe says the session expired, and it is marked consumed as soon as a trialing subscription is mirrored. The marker survives the deletion of the organization or of its Stripe customer. On top of that, `startCheckout()` refuses the trial when the database remembers a subscription for the organization or any organization of its owner (or of the user starting the checkout), or when Stripe reports a subscription, whatever its status, on any customer recorded for those organizations. `GET /v1/auth/me` exposes `org.trialAvailable` (database check only); the paywall sends `expectTrial: true` and gets `409 trial_unavailable` rather than a paid Checkout when Stripe's history refuses the trial, so the offer is re-worded before the user pays.
 - **During the trial** — the entitlement is `active` with the trial limits above; `/me` and the org endpoints expose `trial: { endsAt }` (Stripe's period end, which is the trial end). A limit hit answers the usual `402` code with a message saying it is the trial's limit and that subscribing lifts it. The sidebar shows the days left.
-- **Start paying early** — `POST /v1/billing/end-trial` (owner or admin, also offered in the dashboard's limit dialog) sets `trial_end = now`: Stripe invoices the plan immediately and the plan's limits apply. The customer portal cannot do this.
+- **Start paying early** — `POST /v1/billing/orgs/:orgId/end-trial { plan }` (owner or admin of that org, also offered in the dashboard's limit dialog, which names the organization and plan before charging) sets `trial_end = now`: Stripe invoices the plan immediately and the plan's limits apply. The organization comes from the path, never from the session token, and the subscription is re-read from Stripe and must belong to it. The answer's `paymentPending` says when the first payment failed or needs authentication. The customer portal cannot do this.
+- **Usage at conversion** — the trial's minutes stay counted in the month they were used: converting mid-month starts the plan with that month's trial usage already counted against the monthly quota (the trial limits are always lower than the plan's, so the ceiling still rises).
 - **End of the trial** — Stripe charges the card and the subscription turns `active`; `syncSubscription()` mirrors it and the plan's limits replace the trial's. A trial that ends without a usable payment method is canceled (`missing_payment_method = cancel`) → `readonly`. A failed first charge takes the usual `past_due` → grace path (§5).
 - **Emails** — the welcome email says the trial has started and when the card will be charged. Configure Stripe's trial reminder (§3.5).
 
 ## 5. Subscription lifecycle
 
 Stripe is the single source of truth. Every path — Checkout return, webhook, nightly reconcile — calls `syncSubscription(id)` which retrieves the subscription and mirrors it into `organizations` (`plan`, `subscription_status`, `stripe_price_id`, `current_period_end`, `cancel_at_period_end`, `grace_until`, `activated_at`).
+
+- **Ordering** — the organization row is locked and the subscription re-read from Stripe under that lock, so concurrent syncs apply Stripe's state in the order they read it: an old event or a slow refresh never overwrites a newer state.
+- **One tracked subscription** — once an organization tracks a subscription, another one replaces it only when it comes from that organization's own Checkout (verified return or signed `checkout.session.completed`), or when Stripe reports the tracked one as `canceled` / `incomplete_expired` (a resubscription). A canceled subscription never displaces anything, so a delayed deletion of a predecessor is ignored.
+- **Missed trial end** — a mirror still `trialing` after its trial end triggers a re-read from Stripe when the API next computes the entitlement; two days past the end it stops granting writes until Stripe confirms the conversion.
 
 | Stripe status | Entitlement | What the org can do |
 |---|---|---|
@@ -186,6 +193,7 @@ Set Stripe → Settings → Billing → **Subscriptions and emails**: Smart Retr
 - `organizations`: `plan`, `subscription_status`, `stripe_customer_id`, `stripe_subscription_id`, `stripe_price_id`, `current_period_end`, `cancel_at_period_end`, `grace_until`, `activated_at` (the old `tier` column is migrated — `pro`/`business` → `plan`, `free` → `NULL` — and dropped).
 - `users.email_verified_at`, `assets.storage_bytes`.
 - `stripe_events` (webhook idempotency), `usage_monthly`, `org_invitations`, `password_resets`.
+- Migration `0009_billing_guards`: `trial_claims` (one free trial per owner: reserved, released after Stripe confirms the session expired, consumed), `checkout_reservations` (the one open Checkout session of an org), `usage_reservations` (seconds admitted by the worker but not yet recorded).
 
 Self-host installs run the same migration; the columns simply stay `NULL` / `0`.
 

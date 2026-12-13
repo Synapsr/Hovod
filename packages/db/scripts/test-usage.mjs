@@ -13,6 +13,7 @@ const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const {
   usageMonthKey, usageResetDate, storageLimitBytes, quotaReached, quotaWouldExceed, quotaMessage, PLAN_LIMITS, GRACE_DAYS,
   TRIAL, TRIAL_DAYS_DEFAULT, isTrialing, limitsForSubscription, trialQuotaMessage, minutesQuotaRefusal,
+  subscriptionMode, modeAllowsWrites, storageLimitMessage,
 } = await import(path.join(PKG_ROOT, 'dist', 'index.js'));
 
 test('month key is UTC YYYY-MM', () => {
@@ -104,4 +105,24 @@ test('trial quota refusals say it is the trial and that subscribing lifts it', (
     minutesQuotaRefusal('AI', { usedSec: 50 * 60, limitMinutes: 50, trial: false }, 1, now),
     'Monthly AI quota reached (50 min). Resets on 2026-10-01.',
   );
+});
+
+test('one state machine for the API guard and the worker', () => {
+  const now = new Date('2026-09-04T12:00:00Z');
+  const day = (n) => new Date(now.getTime() + n * 86_400_000);
+  const mode = (subscriptionStatus, over = {}) => subscriptionMode({ subscriptionStatus, graceUntil: null, currentPeriodEnd: null, ...over }, now);
+  assert.equal(mode(null), 'pending');
+  assert.equal(mode('active'), 'active');
+  assert.equal(mode('trialing', { currentPeriodEnd: day(3) }), 'active');
+  assert.equal(mode('trialing', { currentPeriodEnd: day(-1) }), 'active', 'a day of slack for the conversion webhook');
+  assert.equal(mode('trialing', { currentPeriodEnd: day(-3) }), 'readonly');
+  assert.equal(mode('past_due', { graceUntil: day(2) }), 'grace');
+  assert.equal(mode('past_due', { graceUntil: day(-1) }), 'readonly');
+  for (const s of ['canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused']) assert.equal(mode(s), 'readonly', s);
+  assert.deepEqual(['selfhost', 'active', 'grace', 'readonly', 'pending'].map(modeAllowsWrites), [true, true, true, false, false]);
+});
+
+test('storage refusal is worded for the trial', () => {
+  assert.equal(storageLimitMessage(10, true), 'Free-trial storage limit reached (10 GB). This is a free-trial limit: start your paid subscription now to lift it.');
+  assert.equal(storageLimitMessage(50, false), 'Storage limit reached (50 GB). Delete videos or upgrade your plan.');
 });

@@ -483,6 +483,10 @@ export const fr: Translations = {
     trialLeftTitle: 'Votre essai gratuit se termine le {date}. Des quotas réduits s’appliquent jusque-là.',
     endTrialNow: 'Démarrer mon abonnement maintenant',
     failedEndTrial: 'Impossible de démarrer l’abonnement. Veuillez réessayer.',
+    endTrialConfirm: 'L’offre {plan} de {org} démarre maintenant : la carte enregistrée est débitée aujourd’hui et les limites de l’essai sont levées.',
+    endTrialConfirmButton: 'Payer et démarrer maintenant',
+    endTrialPaymentPending: 'Le premier paiement n’a pas abouti. Ouvrez la facturation pour mettre à jour la carte ou confirmer le paiement.',
+    trialUnavailable: 'L’essai gratuit n’est plus disponible pour ce compte. Choisissez à nouveau une offre pour continuer avec un abonnement payant.',
   },
   password: {
     forgotTitle: 'Réinitialiser votre mot de passe',

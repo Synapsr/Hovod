@@ -5,6 +5,9 @@ import { TRIAL_DAYS_DEFAULT } from '@hovod/db';
 const bool = (defaultValue: 'true' | 'false') =>
   z.string().default(defaultValue).transform((v) => v === 'true' || v === '1');
 
+/** `STRIPE_TRIAL_DAYS`: unset → the default, otherwise 0–730 (validated in cloud mode only). */
+const TRIAL_DAYS_SCHEMA = z.coerce.number().int().min(0).max(730).default(TRIAL_DAYS_DEFAULT);
+
 /** Variables that must all be present when `HOVOD_CLOUD=true`. */
 const CLOUD_REQUIRED = [
   'STRIPE_SECRET_KEY',
@@ -71,7 +74,9 @@ const envSchema = z.object({
    * quotas while trialing). `0` disables the trial. Stripe accepts up to 730.
    * Only one trial per organization and per owner.
    */
-  STRIPE_TRIAL_DAYS: z.coerce.number().int().min(0).max(730).default(TRIAL_DAYS_DEFAULT),
+  // Read raw and checked in superRefine, only in cloud mode: an unused value must
+  // never stop a self-hosted install from booting.
+  STRIPE_TRIAL_DAYS: z.string().optional(),
 
   /* ─── Email (Resend; required in cloud, optional in self-host) */
   RESEND_API_KEY: z.string().min(1).optional(),
@@ -106,6 +111,13 @@ const envSchema = z.object({
       });
     }
   }
+  if (values.HOVOD_CLOUD && !TRIAL_DAYS_SCHEMA.safeParse(values.STRIPE_TRIAL_DAYS).success) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['STRIPE_TRIAL_DAYS'],
+      message: 'STRIPE_TRIAL_DAYS must be a whole number of days between 0 and 730',
+    });
+  }
   // Self-host may send email; when it does, a sender address is mandatory.
   if (values.RESEND_API_KEY && !values.EMAIL_FROM) {
     ctx.addIssue({
@@ -128,7 +140,7 @@ export const isCloud = env.HOVOD_CLOUD;
 export const appUrl = (env.APP_URL ?? env.DASHBOARD_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 
 /** Free-trial days offered at Checkout (cloud only; `0` when disabled). */
-export const trialDays = env.HOVOD_CLOUD ? env.STRIPE_TRIAL_DAYS : 0;
+export const trialDays = env.HOVOD_CLOUD ? TRIAL_DAYS_SCHEMA.parse(env.STRIPE_TRIAL_DAYS) : 0;
 
 /** Transactional email can be sent (Resend configured). */
 export const emailEnabled = !!(env.RESEND_API_KEY && env.EMAIL_FROM);

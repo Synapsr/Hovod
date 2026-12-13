@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
@@ -18,7 +18,7 @@ import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { generateVttFromSegments } from '../services/vtt.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
-import { assertCanStartEncoding } from '../services/usage.js';
+import { assertCanStartEncoding, assertStorageHeadroom, accountUploadedSource } from '../services/usage.js';
 import { BODY_LIMITS, PayloadTooLargeError, assertContentLengthWithin, formatBytes, streamWithLimit, useRawBufferParser } from '../services/body-limit.js';
 import { inspectImage } from '../services/image-sniff.js';
 import { LIST_DEFAULT_LIMIT, parseAssetListQuery, metadataFilterConditions, hasAssetListFilters } from '../services/asset-list.js';
@@ -71,6 +71,24 @@ const LIST_COLUMNS_FULL = {
 
 /** Transcripts and chapter lists are far bigger than the 1 MB global JSON limit. */
 const TEXT_TRACK_BODY_LIMIT = 10 * 1024 * 1024;
+
+/**
+ * Count a freshly uploaded source against the org's storage right away. When it
+ * does not fit, the object is deleted and the asset goes back to `created`, so
+ * nothing over the plan stays stored; the 402 is rethrown.
+ */
+async function accountSourceOrDiscard(asset: { id: string; orgId: string }, bytes: number, discard: () => Promise<unknown>): Promise<void> {
+  try {
+    await accountUploadedSource(asset.orgId, asset.id, bytes);
+  } catch (err) {
+    await discard().catch(() => {});
+    await db.update(assets)
+      .set({ status: ASSET_STATUS.CREATED, sourceKey: null, storageBytes: 0, errorMessage: (err as Error).message.slice(0, 1024) })
+      .where(eq(assets.id, asset.id))
+      .catch(() => {});
+    throw err;
+  }
+}
 
 export async function assetRoutes(app: FastifyInstance) {
   /* Create asset */
@@ -194,6 +212,7 @@ export async function assetRoutes(app: FastifyInstance) {
   /* Get upload URL */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/upload-url', async (request) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
+    await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId));
     const sourceKey = getSourceKey(asset.id);
 
     const command = new PutObjectCommand({
@@ -216,11 +235,16 @@ export async function assetRoutes(app: FastifyInstance) {
     }
 
     // Verify the file actually exists on S3
+    let size: number;
     try {
-      await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.sourceKey }));
+      const head = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.sourceKey }));
+      size = head.ContentLength ?? 0;
     } catch {
       return reply.code(400).send({ error: 'File not found on storage — upload may have failed' });
     }
+
+    const sourceKey = asset.sourceKey;
+    await accountSourceOrDiscard(asset, size, () => s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: sourceKey })));
 
     await db.update(assets)
       .set({ status: ASSET_STATUS.UPLOADED })
@@ -251,6 +275,7 @@ export async function assetRoutes(app: FastifyInstance) {
   /* Start a multipart upload */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/multipart/create', async (request) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
+    await assertStorageHeadroom(asset.orgId, await getOrgEntitlement(asset.orgId));
     const sourceKey = getSourceKey(asset.id);
 
     const created = await s3Client.send(new CreateMultipartUploadCommand({
@@ -302,11 +327,15 @@ export async function assetRoutes(app: FastifyInstance) {
     }
 
     // Verify the assembled object is really there before promoting the asset
+    let size: number;
     try {
-      await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: sourceKey }));
+      const head = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: sourceKey }));
+      size = head.ContentLength ?? 0;
     } catch {
       return reply.code(400).send({ error: 'File not found on storage — upload may have failed' });
     }
+
+    await accountSourceOrDiscard(asset, size, () => s3Client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: sourceKey })));
 
     await db.update(assets)
       .set({ status: ASSET_STATUS.UPLOADED })
@@ -379,6 +408,10 @@ export async function assetRoutes(app: FastifyInstance) {
         if (typeof (err as { statusCode?: number }).statusCode === 'number') throw err;
         throw new AppError(400, hint);
       }
+
+      // The real size counts against the org's storage before anything is claimed.
+      const { size } = await stat(stagingPath);
+      await accountSourceOrDiscard(asset, size, removeStaging);
 
       // Claim and publish in one transaction: the conditional update locks the row
       // and records this attempt's file name, the file is moved into place, and

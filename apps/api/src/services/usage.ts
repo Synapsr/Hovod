@@ -8,6 +8,8 @@ import {
   quotaReached,
   quotaMessage,
   trialQuotaMessage,
+  storageLimitMessage,
+  reserveStorage,
   TRIAL_LIMIT_HINT,
   type PlanLimits,
 } from '@hovod/db';
@@ -122,12 +124,7 @@ export async function assertCanStartEncoding(orgId: string, entitlement: Entitle
   const usage = await getOrgUsage(orgId, new Date(), { trial });
 
   if (storageLimitReached(usage, limits)) {
-    throw new LimitError(
-      'storage_limit',
-      trial
-        ? `Free-trial storage limit reached (${limits.storageGb} GB). ${TRIAL_LIMIT_HINT}`
-        : `Storage limit reached (${limits.storageGb} GB). Delete videos or upgrade your plan.`,
-    );
+    throw new LimitError('storage_limit', storageLimitMessage(limits.storageGb, trial));
   }
   if (encodingLimitReached(usage, limits)) {
     throw new LimitError(
@@ -135,4 +132,25 @@ export async function assertCanStartEncoding(orgId: string, entitlement: Entitle
       trial ? trialQuotaMessage('encoding', limits.encodingMinutes) : quotaMessage('encoding', limits.encodingMinutes),
     );
   }
+}
+
+/** Refuse to open an upload when the org has no storage left (cloud only). */
+export async function assertStorageHeadroom(orgId: string, entitlement: Entitlement): Promise<void> {
+  if (!isCloud || !entitlement.limits) return;
+  const usage = await getOrgUsage(orgId, new Date(), { trial: !!entitlement.trial });
+  if (storageLimitReached(usage, entitlement.limits)) {
+    throw new LimitError('storage_limit', storageLimitMessage(entitlement.limits.storageGb, !!entitlement.trial));
+  }
+}
+
+/**
+ * Account an uploaded source as soon as it lands: `assets.storage_bytes` takes
+ * its real size under the org's storage lock, so an unprocessed upload counts
+ * against the plan and two uploads cannot both take the last bytes. Throws a
+ * 402 `storage_limit` (the caller deletes the object) when it does not fit.
+ * Self-host only records the size.
+ */
+export async function accountUploadedSource(orgId: string, assetId: string, bytes: number): Promise<void> {
+  const outcome = await reserveStorage(db, { orgId, assetId, bytes });
+  if (!outcome.ok && isCloud) throw new LimitError('storage_limit', outcome.message);
 }

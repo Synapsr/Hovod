@@ -189,7 +189,8 @@ console.log('\n[1] self-host boot (HOVOD_CLOUD unset)');
 await resetDb('hovod_it_selfhost');
 {
   const port = BASE_PORT;
-  const p = boot({ DB: 'hovod_it_selfhost' }, port);
+  // An unused cloud setting, even malformed, must not stop a self-hosted install from booting.
+  const p = boot({ DB: 'hovod_it_selfhost', STRIPE_TRIAL_DAYS: 'not-a-number' }, port);
   try {
     await waitReady(port, p.exited);
     ok('API ready');
@@ -708,7 +709,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 502); ok('POST /v1/billing/checkout (paywall retry) reaches Stripe → 502 with the fake key');
     r = await api(port, 'POST', '/v1/billing/portal', {}, token);
     assert.equal(r.status, 400); assert.equal(r.json.code, 'no_billing_account'); ok('portal without a customer → 400 no_billing_account');
-    r = await api(port, 'POST', '/v1/billing/end-trial', {}, token);
+    r = await api(port, 'POST', `/v1/billing/orgs/${orgId}/end-trial`, { plan: 'pro' }, token);
     assert.equal(r.status, 409); assert.equal(r.json.code, 'not_trialing'); ok('end-trial without a trial → 409 not_trialing');
     r = await api(port, 'POST', '/v1/auth/logout-all', {}, token);
     assert.equal(r.status, 200); ok('auth routes stay exempt from the guard while pending');
@@ -799,7 +800,11 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 402); assert.equal(r.json.code, 'encoding_limit');
     assert.match(r.json.error, /^Free-trial encoding quota reached \(120 min\)\. This is a free-trial limit/);
     ok('trial minutes summed across months (100 + 20) → 402 encoding_limit worded for the trial');
-    r = await api(port, 'POST', '/v1/billing/end-trial', {}, tokenT);
+    r = await api(port, 'POST', `/v1/billing/orgs/${o3.id}/end-trial`, { plan: 'pro' }, tokenT);
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'plan_changed'); ok('end-trial for a plan other than the org\'s → 409 plan_changed, Stripe untouched');
+    r = await api(port, 'POST', `/v1/billing/orgs/${orgId}/end-trial`, { plan: 'business' }, tokenT);
+    assert.equal(r.status, 404); ok('end-trial on an org the caller is not a member of → 404');
+    r = await api(port, 'POST', `/v1/billing/orgs/${o3.id}/end-trial`, { plan: 'business' }, tokenT);
     assert.equal(r.status, 502); ok('end-trial on a trialing org reaches Stripe → 502 with the fake key');
     await c.end();
 

@@ -17,7 +17,8 @@ import {
   assets, organizations, settings, aiJobs, usageMonthly, createDb, jobs, renditions,
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
   assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
-  usageMonthKey, limitsForSubscription, isTrialing, minutesQuotaRefusal, type PlanLimits,
+  usageMonthKey, orgWriteRefusal, reserveUsage, settleUsage, releaseUsage, reserveStorage,
+  type UsageKind,
 } from '@hovod/db';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
@@ -111,9 +112,9 @@ const { db } = createDb(env.DATABASE_URL, {
 /* ─── Usage & quotas (cloud mode) ─────────────────────────── */
 
 /**
- * `usage_monthly` counters for the current UTC month. Written with
- * INSERT … ON DUPLICATE KEY UPDATE so concurrent jobs never lose an increment.
- * Best effort: a failure here must never fail the job.
+ * `usage_monthly` counters for the current UTC month (self-host, where nothing
+ * is enforced). Written with INSERT … ON DUPLICATE KEY UPDATE so concurrent jobs
+ * never lose an increment. Best effort: a failure here must never fail the job.
  */
 async function recordUsage(orgId: string | null, delta: { encodingSec?: number; aiSec?: number }): Promise<void> {
   if (!orgId) return;
@@ -134,36 +135,60 @@ async function recordUsage(orgId: string | null, delta: { encodingSec?: number; 
   }
 }
 
-interface OrgQuota {
-  limits: PlanLimits;
-  encodingSec: number;
-  aiSec: number;
-  /** Free trial: the counters cover the whole trial, not the current month. */
-  trial: boolean;
+/** Reservation of minutes for one job step (cloud). `null` = nothing enforced, record directly. */
+interface MinutesTicket {
+  id: string;
+  orgId: string;
+  kind: UsageKind;
+  seconds: number;
+  reserved: boolean;
 }
 
 /**
- * Limits + counters of an org. `null` outside cloud mode or when the org has no
- * plan (nothing to enforce). While trialing, the trial's limits apply and every
- * month is summed: an org only ever trials before its first paid period, so all
- * of its usage is trial usage.
+ * Cloud: admit `seconds` of `kind` for the org atomically (subscription state +
+ * recorded usage + other jobs' reservations, under a lock on the org row).
+ * Throws/returns the refusal message; self-host always admits.
  */
-async function loadOrgQuota(orgId: string | null): Promise<OrgQuota | null> {
-  if (!env.HOVOD_CLOUD || !orgId) return null;
-  const [org] = await db.select({ plan: organizations.plan, subscriptionStatus: organizations.subscriptionStatus })
-    .from(organizations).where(eq(organizations.id, orgId)).limit(1);
-  const limits = limitsForSubscription(org?.plan, org?.subscriptionStatus);
-  if (!limits) return null;
-  const trial = isTrialing(org?.subscriptionStatus);
-  const [row] = await db.select({
-    encodingSec: sql<string | number | null>`COALESCE(SUM(${usageMonthly.encodingSec}), 0)`,
-    aiSec: sql<string | number | null>`COALESCE(SUM(${usageMonthly.aiSec}), 0)`,
-  })
-    .from(usageMonthly)
-    .where(trial
-      ? eq(usageMonthly.orgId, orgId)
-      : and(eq(usageMonthly.orgId, orgId), eq(usageMonthly.month, usageMonthKey())));
-  return { limits, encodingSec: Number(row?.encodingSec ?? 0), aiSec: Number(row?.aiSec ?? 0), trial };
+async function admitMinutes(orgId: string | null, jobKey: string, kind: UsageKind, seconds: number): Promise<{ ticket: MinutesTicket | null; refusal: string | null }> {
+  if (!env.HOVOD_CLOUD || !orgId) return { ticket: null, refusal: null };
+  const id = `${kind}:${jobKey}`;
+  const admission = await reserveUsage(db, { id, orgId, kind, seconds });
+  if (!admission.ok) return { ticket: null, refusal: admission.message };
+  return { ticket: { id, orgId, kind, seconds, reserved: admission.reserved }, refusal: null };
+}
+
+/** Record the minutes of a finished step exactly once. Best effort: never fails the job. */
+async function settleMinutes(orgId: string | null, ticket: MinutesTicket | null, kind: UsageKind, seconds: number): Promise<void> {
+  if (!ticket) {
+    await recordUsage(orgId, kind === 'encoding' ? { encodingSec: seconds } : { aiSec: seconds });
+    return;
+  }
+  try {
+    await settleUsage(db, { ...ticket, seconds });
+  } catch (err) {
+    console.warn(`[worker] Could not record usage for org ${ticket.orgId}: ${(err as Error).message}`);
+  }
+}
+
+async function releaseMinutes(ticket: MinutesTicket | null): Promise<void> {
+  if (!ticket?.reserved) return;
+  await releaseUsage(db, ticket.id).catch((err) => {
+    console.warn(`[worker] Could not release reservation ${ticket.id}: ${(err as Error).message}`);
+  });
+}
+
+/**
+ * Set `assets.storage_bytes`, refusing (cloud) when the org's other assets plus
+ * `bytes` would cross its storage limit. Atomic with every other storage
+ * decision of the org. Returns the refusal message, or `null` once written.
+ */
+async function claimStorage(orgId: string | null, assetId: string, bytes: number): Promise<string | null> {
+  if (!env.HOVOD_CLOUD || !orgId) {
+    await writeStorageBytes(assetId, bytes);
+    return null;
+  }
+  const outcome = await reserveStorage(db, { orgId, assetId, bytes });
+  return outcome.ok ? null : outcome.message;
 }
 
 /** Total size of every regular file under `dir` (what `uploadDirectory` ships to S3). */
@@ -508,6 +533,8 @@ function describeSource(probe: SourceProbe, toneMap: boolean): string {
 interface PostReadyContext {
   asset: typeof assets.$inferSelect;
   assetId: string;
+  /** Job id: keys the job's usage reservations. */
+  jobKey: string;
   sourcePath: string;
   tmpDir: string;
   probe: SourceProbe;
@@ -520,8 +547,9 @@ interface PostReadyContext {
  * Everything that happens after the asset is READY. Nothing in here may flip
  * the asset back to error — every step is individually guarded.
  */
-async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cleanupSourceDir, storageBytes }: PostReadyContext): Promise<void> {
+async function runPostReadyPhase({ asset, assetId, jobKey, sourcePath, tmpDir, probe, cleanupSourceDir, storageBytes }: PostReadyContext): Promise<void> {
   /* AI Processing — enrichment only */
+  let aiTicket: MinutesTicket | null = null;
   try {
     let meta: Record<string, unknown> = {};
     try {
@@ -546,14 +574,15 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
     }
 
     if (isAiConfigured()) {
-      // Cloud: the AI phase has its own monthly budget — skip (never fail) when exhausted.
-      const quota = aiOptions?.transcription === false ? null : await loadOrgQuota(asset.orgId);
-      const message = quota
-        ? minutesQuotaRefusal('AI', { usedSec: quota.aiSec, limitMinutes: quota.limits.aiMinutes, trial: quota.trial }, probe.duration)
-        : null;
-      if (message) {
-        console.warn(`[worker] ${message} — skipping AI for asset ${assetId}`);
-        await db.insert(aiJobs).values({ id: nanoid(ID_LENGTH.AI_JOB), assetId, status: AI_JOB_STATUS.SKIPPED, errorMessage: message });
+      // Cloud: the AI phase has its own budget, reserved atomically like encoding —
+      // skip (never fail) when exhausted or when the subscription lapsed meanwhile.
+      const admission = aiOptions?.transcription === false
+        ? { ticket: null, refusal: null }
+        : await admitMinutes(asset.orgId, jobKey, 'ai', probe.duration);
+      aiTicket = admission.ticket;
+      if (admission.refusal) {
+        console.warn(`[worker] ${admission.refusal} — skipping AI for asset ${assetId}`);
+        await db.insert(aiJobs).values({ id: nanoid(ID_LENGTH.AI_JOB), assetId, status: AI_JOB_STATUS.SKIPPED, errorMessage: admission.refusal });
       } else {
         const aiJobId = nanoid(ID_LENGTH.AI_JOB);
         await db.insert(aiJobs).values({ id: aiJobId, assetId, status: AI_JOB_STATUS.QUEUED });
@@ -563,20 +592,29 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
         });
         if (ran) {
           const aiDir = path.join(tmpDir, 'ai');
-          await uploadDirectory(aiDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/ai`);
-          console.log(`[worker] AI outputs uploaded for asset ${assetId}`);
-          await writeStorageBytes(assetId, storageBytes + await directorySize(aiDir));
+          // The outputs are published only if they fit in the org's storage.
+          const refusal = await claimStorage(asset.orgId, assetId, storageBytes + await directorySize(aiDir));
+          if (refusal) {
+            console.warn(`[worker] ${refusal} — AI outputs of asset ${assetId} not published`);
+            await db.update(aiJobs).set({ status: AI_JOB_STATUS.FAILED, errorMessage: refusal }).where(eq(aiJobs.id, aiJobId)).catch(() => {});
+          } else {
+            await uploadDirectory(aiDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/ai`);
+            console.log(`[worker] AI outputs uploaded for asset ${assetId}`);
 
-          // Transcription minutes count only when Whisper actually transcribed the source.
-          const [aiJob] = await db.select({ transcriptionStatus: aiJobs.transcriptionStatus }).from(aiJobs).where(eq(aiJobs.id, aiJobId)).limit(1);
-          if (aiJob?.transcriptionStatus === AI_STEP_STATUS.COMPLETED) {
-            await recordUsage(asset.orgId, { aiSec: probe.duration });
+            // Transcription minutes count only when Whisper actually transcribed the source.
+            const [aiJob] = await db.select({ transcriptionStatus: aiJobs.transcriptionStatus }).from(aiJobs).where(eq(aiJobs.id, aiJobId)).limit(1);
+            if (aiJob?.transcriptionStatus === AI_STEP_STATUS.COMPLETED) {
+              await settleMinutes(asset.orgId, aiTicket, 'ai', probe.duration);
+            }
           }
         }
       }
     }
   } catch (aiError) {
     console.error('[worker] AI processing failed (non-fatal):', (aiError as Error).message);
+  } finally {
+    // Whatever was not settled above (skipped, failed, nothing transcribed) is given back.
+    await releaseMinutes(aiTicket);
   }
 
   /* Fire webhook (fire-and-forget) */
@@ -626,6 +664,16 @@ async function processTranscodeJob(job: Job): Promise<void> {
     return;
   }
 
+  // Cloud: a canceled / read-only / pending org gets no new processing, even for a
+  // job queued while it was still active (same state machine as the API guard).
+  if (env.HOVOD_CLOUD && asset.orgId) {
+    const inactive = await orgWriteRefusal(db, asset.orgId);
+    if (inactive) {
+      await markAssetFailed(assetId, jobId, inactive);
+      throw new UnrecoverableError(inactive);
+    }
+  }
+
   const setStep = (step: string) => db.update(jobs).set({ currentStep: step }).where(eq(jobs.id, jobId)).catch(() => {});
 
   await db.update(jobs)
@@ -640,6 +688,8 @@ async function processTranscodeJob(job: Job): Promise<void> {
   await mkdir(outputDir, { recursive: true });
 
   let cleanupSourceDir: string | null = null;
+  let encodingTicket: MinutesTicket | null = null;
+  let storageClaimed = false;
 
   try {
     const source = await resolveSource(asset, tmpDir);
@@ -659,12 +709,11 @@ async function processTranscodeJob(job: Job): Promise<void> {
     console.log(`[worker] Source: ${describeSource(probe, toneMap)}`);
     if (probe.duration <= 0) console.warn('[worker] Source duration unknown — timeouts fall back to defaults');
 
-    /* Cloud: authoritative monthly encoding quota check, now that the duration is known */
-    const quota = await loadOrgQuota(asset.orgId);
-    const refusal = quota
-      ? minutesQuotaRefusal('encoding', { usedSec: quota.encodingSec, limitMinutes: quota.limits.encodingMinutes, trial: quota.trial }, probe.duration)
-      : null;
-    if (refusal) throw new UnrecoverableError(refusal);
+    /* Cloud: authoritative encoding admission now that the duration is known —
+       reserved atomically so parallel jobs cannot share the same remaining minutes */
+    const admission = await admitMinutes(asset.orgId, jobId, 'encoding', probe.duration);
+    if (admission.refusal) throw new UnrecoverableError(admission.refusal);
+    encodingTicket = admission.ticket;
 
     /* Transcode each rendition (skip resolutions above source) */
     const ladder = filterLadder(probe.width, probe.height);
@@ -728,25 +777,35 @@ async function processTranscodeJob(job: Job): Promise<void> {
     /* Create master playlist and upload */
     await createMasterPlaylist(outputDir, outputs);
 
+    /* Storage: source object + everything about to be published (AI outputs are added
+       later). Checked against the org's limit before anything is uploaded; the local
+       output is discarded with the job directory when it does not fit. */
+    const storageBytes = source.sizeBytes + await directorySize(outputDir);
+    const storageRefusal = await claimStorage(asset.orgId, assetId, storageBytes);
+    if (storageRefusal) throw new UnrecoverableError(storageRefusal);
+    storageClaimed = true;
+
     await setStep(PROCESSING_STEP.UPLOADING);
     console.log('[worker] Uploading to S3...');
     await uploadDirectory(outputDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`);
-
-    /* Storage accounting: source object + everything just uploaded (AI outputs are added later) */
-    const storageBytes = source.sizeBytes + await directorySize(outputDir);
 
     /* Mark as ready — the job is complete from here on */
     await db.update(assets).set({ status: ASSET_STATUS.READY, durationSec: Math.round(probe.duration), storageBytes, errorMessage: null }).where(eq(assets.id, assetId));
     await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, errorMessage: null }).where(eq(jobs.id, jobId));
     console.log(`[worker] Asset ${assetId} is ready (${(storageBytes / (1024 * 1024)).toFixed(1)} MB stored)`);
 
-    /* Monthly encoding usage — the probed duration, once per successful transcode */
-    await recordUsage(asset.orgId, { encodingSec: probe.duration });
+    /* Encoding usage — the probed duration, settled once per successful transcode */
+    await settleMinutes(asset.orgId, encodingTicket, 'encoding', probe.duration);
+    encodingTicket = null;
 
-    await runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cleanupSourceDir, storageBytes });
+    await runPostReadyPhase({ asset, assetId, jobKey: jobId, sourcePath, tmpDir, probe, cleanupSourceDir, storageBytes });
 
     console.log(`[worker] Job ${jobId} completed successfully`);
   } catch (error) {
+    // Give back what this attempt reserved: a retry reserves again.
+    await releaseMinutes(encodingTicket);
+    if (storageClaimed) await writeStorageBytes(assetId, asset.storageBytes);
+
     const message = sanitizeErrorMessage(error);
     const willRetry = !(error instanceof UnrecoverableError) && attempt < maxAttempts;
     console.error(`[worker] Job ${jobId} failed (attempt ${attempt}/${maxAttempts}${willRetry ? ', will retry' : ''}):`, message);

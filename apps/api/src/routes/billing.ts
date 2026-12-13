@@ -12,7 +12,6 @@ import {
   createPortalSession,
   retrieveCheckoutSession,
   syncSubscription,
-  applySubscription,
   endTrialNow,
   claimStripeEvent,
   releaseStripeEvent,
@@ -25,14 +24,23 @@ import { users } from '@hovod/db';
 /**
  * Billing routes — registered only in cloud mode (`HOVOD_CLOUD=true`).
  *
- *   POST /v1/billing/checkout { plan }     → { checkoutUrl }   (409 when already subscribed)
+ *   POST /v1/billing/checkout { plan, expectTrial? } → { checkoutUrl, trial }  (409 already_subscribed / trial_unavailable)
  *   POST /v1/billing/sync { sessionId }    → { status, entitlement }  (Checkout return, beats the webhook)
  *   POST /v1/billing/portal                → { url }
- *   POST /v1/billing/end-trial             → { status, entitlement, plan, trial }  (start paying now, lifts trial limits)
+ *   POST /v1/billing/orgs/:orgId/end-trial { plan } → { status, entitlement, plan, trial, paymentPending }
+ *                                            (start paying now, lifts the trial limits of that org)
  *   POST /v1/billing/webhook               ← Stripe (raw body, signature verified, deduped)
  */
 
-const checkoutBody = z.object({ plan: z.enum([PLAN.PRO, PLAN.BUSINESS]) });
+const checkoutBody = z.object({
+  plan: z.enum([PLAN.PRO, PLAN.BUSINESS]),
+  /** The paywall promised a free trial: refuse (409 trial_unavailable) rather than open a paid Checkout. */
+  expectTrial: z.boolean().optional(),
+});
+const endTrialBody = z.object({
+  /** The plan the confirmation showed — refused when the org's plan changed meanwhile. */
+  plan: z.enum([PLAN.PRO, PLAN.BUSINESS]),
+});
 const syncBody = z.object({ sessionId: z.string().min(1).max(255) });
 
 /** Statuses for which a new Checkout makes no sense — the portal is the right tool. */
@@ -76,14 +84,14 @@ export async function billingRoutes(app: FastifyInstance) {
       .from(users).where(eq(users.id, request.userId!)).limit(1);
     if (!me) throw new AppError(401, 'Account not found');
 
-    const checkoutUrl = await startCheckout(org, body.plan, { email: me.email, name: me.name, userId: request.userId });
+    const checkout = await startCheckout(org, body.plan, { email: me.email, name: me.name, userId: request.userId }, { expectTrial: body.expectTrial });
     // Remember the plan the user picked so the paywall / limits know it before activation.
     if (org.plan !== body.plan) {
       await db.update(organizations).set({ plan: body.plan }).where(eq(organizations.id, org.id));
       invalidateEntitlement(org.id);
     }
 
-    return { data: { checkoutUrl, url: checkoutUrl } };
+    return { data: { checkoutUrl: checkout.url, url: checkout.url, trial: checkout.trial } };
   });
 
   /* ─── Checkout return: sync right away (no webhook race) ─── */
@@ -98,11 +106,10 @@ export async function billingRoutes(app: FastifyInstance) {
       || (!!sessionCustomer && sessionCustomer === org.stripeCustomerId);
     if (!belongsToOrg) throw new AppError(403, 'This checkout session belongs to another organization');
 
-    const sub = session.subscription;
-    if (sub && typeof sub !== 'string') {
-      await applySubscription(sub as Stripe.Subscription);
-    } else if (typeof sub === 'string') {
-      await syncSubscription(sub);
+    // Re-read from Stripe under the org lock; a session opened for this org may replace an ended subscription.
+    const subscriptionId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id ?? null;
+    if (subscriptionId) {
+      await syncSubscription(subscriptionId, new Date(), { checkoutOrgId: session.client_reference_id === org.id ? org.id : null });
     }
 
     const entitlement = await getOrgEntitlement(org.id);
@@ -110,17 +117,34 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   /* ─── End the free trial now (lifts the trial limits) ────── */
-  app.post('/v1/billing/end-trial', async (request) => {
-    await requireMember(request.userId, request.orgId, BILLING_ADMINS);
-    const org = await loadOrg(request.orgId!);
+  // The org comes from the path, never from the session token: a dashboard tab
+  // left on another org must not convert (and charge) the one currently selected.
+  app.post<{ Params: { orgId: string } }>('/v1/billing/orgs/:orgId/end-trial', async (request) => {
+    const orgId = request.params.orgId;
+    await requireMember(request.userId, orgId, BILLING_ADMINS);
+    const body = endTrialBody.parse(request.body ?? {});
+    const org = await loadOrg(orgId);
     if (org.subscriptionStatus !== SUBSCRIPTION_STATUS.TRIALING || !org.stripeSubscriptionId) {
       throw new AppError(409, 'This organization is not on a free trial', 'not_trialing');
     }
+    if (org.plan !== body.plan) {
+      throw new AppError(409, 'The plan of this organization changed — review it before starting the subscription', 'plan_changed');
+    }
 
-    await endTrialNow(org.stripeSubscriptionId);
+    const result = await endTrialNow({ id: org.id, stripeCustomerId: org.stripeCustomerId, stripeSubscriptionId: org.stripeSubscriptionId });
 
     const entitlement = await getOrgEntitlement(org.id);
-    return { data: { status: entitlement.status, entitlement: entitlement.mode, plan: entitlement.plan, trial: entitlement.trial } };
+    return {
+      data: {
+        orgId: org.id,
+        status: result?.status ?? entitlement.status,
+        entitlement: entitlement.mode,
+        plan: entitlement.plan,
+        trial: entitlement.trial,
+        // The first invoice failed or needs authentication: the card must be fixed in the portal.
+        paymentPending: (result?.status ?? entitlement.status) !== SUBSCRIPTION_STATUS.ACTIVE,
+      },
+    };
   });
 
   /* ─── Customer portal ────────────────────────────────────── */

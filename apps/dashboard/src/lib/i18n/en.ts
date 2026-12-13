@@ -486,6 +486,10 @@ export const en: Translations = {
     trialLeftTitle: 'Your free trial ends on {date}. Reduced quotas apply until then.',
     endTrialNow: 'Start my subscription now',
     failedEndTrial: 'Could not start the subscription. Please try again.',
+    endTrialConfirm: 'The {plan} plan of {org} starts now: the card on file is charged today and the trial limits are lifted.',
+    endTrialConfirmButton: 'Charge and start now',
+    endTrialPaymentPending: 'The first payment did not go through. Open billing to update the card or confirm the payment.',
+    trialUnavailable: 'The free trial is no longer available for this account. Choose a plan again to continue with a paid subscription.',
   },
   password: {
     forgotTitle: 'Reset your password',

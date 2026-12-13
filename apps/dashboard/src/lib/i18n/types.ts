@@ -483,6 +483,10 @@ export interface Translations {
     trialLeftTitle: string;
     endTrialNow: string;
     failedEndTrial: string;
+    endTrialConfirm: string;
+    endTrialConfirmButton: string;
+    endTrialPaymentPending: string;
+    trialUnavailable: string;
   };
   password: {
     forgotTitle: string;
