@@ -264,6 +264,11 @@ export function Sidebar({ variant, collapsed: collapsedProp = false, onToggleCol
           </h2>
         )}
         <ul aria-labelledby={collapsed ? undefined : workspaceId} aria-label={collapsed ? t.nav.workspace : undefined}>
+          <NavItem to="/assistants" label={t.assistants.nav} collapsed={collapsed} icon={
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
+              <path d="m10 3 2.5 7 7 2.5-7 2.5-2.5 7-2.5-7-6-2.5 6-2.5zM19 1v7m-3.5-3.5h7" />
+            </svg>
+          } />
           <NavItem to="/api-keys" label={t.nav.apiKeys} icon={<IconKey size={19} />} collapsed={collapsed} />
           <NavItem to="/members" label={t.nav.members} icon={<IconUsers size={19} />} collapsed={collapsed} />
           <NavItem to="/settings" label={t.nav.settings} icon={<IconSettings size={19} />} collapsed={collapsed} />

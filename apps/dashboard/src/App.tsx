@@ -12,6 +12,8 @@ import { NewVideoPage } from './pages/NewVideoPage.js';
 import { VideoDetailPage } from './pages/VideoDetailPage.js';
 import { AnalyticsPage } from './pages/AnalyticsPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
+import { AssistantsPage } from './pages/AssistantsPage.js';
+import { OAuthConsentPage } from './pages/OAuthConsentPage.js';
 import { ApiKeysPage } from './pages/ApiKeysPage.js';
 import { MembersPage } from './pages/MembersPage.js';
 import { BillingSuccessPage } from './pages/BillingSuccessPage.js';
@@ -44,7 +46,11 @@ const PUBLIC_ROUTE_RE = import.meta.env.DEV
   : /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing)(\/|$)/;
 
 function AuthGuard() {
+  const { pathname, search } = useLocation();
   if (!isLoggedIn()) {
+    if (pathname === '/oauth/consent') {
+      return <Navigate replace to={`/login?from=${encodeURIComponent(pathname + search)}`} />;
+    }
     return <LoginPage />;
   }
   return <Outlet />;
@@ -81,6 +87,7 @@ export function App() {
         {/* Signed in, but outside the gate: this page is what makes the org active */}
         <Route element={<AuthGuard />}>
           <Route path="/billing/success" element={<BillingSuccessPage />} />
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
         </Route>
 
         {/* Dashboard routes — with sidebar */}
@@ -94,6 +101,7 @@ export function App() {
               <Route path="/videos/new" element={<NewVideoPage />} />
               <Route path="/videos/:id" element={<VideoDetailPage />} />
               <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/assistants" element={<AssistantsPage />} />
               <Route path="/api-keys" element={<ApiKeysPage />} />
               <Route path="/members" element={<MembersPage />} />
               <Route path="/settings" element={<SettingsPage />} />

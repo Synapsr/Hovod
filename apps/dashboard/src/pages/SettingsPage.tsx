@@ -455,6 +455,8 @@ function CloudSettings() {
               <p className="text-xs text-fg-subtle">{me.user.email}</p>
             </div>
           </div>
+          <Link className="mt-4 inline-block text-sm font-semibold text-accent-text hover:underline" to="/assistants">{t.assistants.ask} →</Link>
+          <p className="mt-1 text-xs text-fg-muted">{t.assistants.account}</p>
         </section>
       )}
 
