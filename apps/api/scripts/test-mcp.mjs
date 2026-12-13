@@ -364,10 +364,12 @@ writeGrants({});
     assert.equal(res.error, null, JSON.stringify(res.error)); assert.equal(res.data.status, 'queued'); assert.ok(res.data.jobId);
     ok('create_video_upload → presigned PUT to storage → finish_video_upload → queued');
 
+    // The caption, chapter and moderation routes come with the video detail page work.
+    const editorRoutes = (await api(port, 'GET', `/v1/assets/${videoId}/transcript`, undefined, ownerToken)).status === 200;
     res = await call(owner, 'get_video', { videoId });
     assert.equal(res.data.video.status, 'queued'); assert.equal(res.data.video.metadata.campaign, 'q4');
     assert.equal(res.data.video.links.watch, null); assert.ok(res.data.notice);
-    assert.equal(res.data.video.chapters, null, 'chapters need a later server version');
+    assert.deepEqual(res.data.video.chapters, editorRoutes ? [] : null, 'chapters are null when the server cannot read them');
     res = await call(owner, 'update_video', { videoId, title: 'Launch film (final)', description: 'Our Q4 keynote recording', publicPage: { allowDownload: true } });
     assert.equal(res.error, null, JSON.stringify(res.error));
     assert.deepEqual(res.data.video.publicPage, { allowDownload: true, showTranscript: true, showChapters: true, showComments: true });
@@ -445,17 +447,73 @@ writeGrants({});
     assert.match(res.data.video.links.hls, /master\.m3u8$/);
     ok('analytics (overview and per video) and share links of a ready video');
 
-    for (const [tool, args] of [
-      ['get_transcript', { videoId: readyId }],
-      ['update_transcript', { videoId: readyId, version: null, replace: [{ find: 'a', replace: 'b' }] }],
-      ['set_chapters', { videoId: readyId, chapters: [{ title: 'Intro', startSec: 0 }] }],
-      ['delete_comment', { videoId: readyId, commentId: 'x' }],
-    ]) {
-      res = await call(owner, tool, args);
-      assert.equal(res.error.status, 501, tool); assert.equal(res.error.code, 'not_available');
-      assert.match(res.error.message, /not available on this server version/);
+    if (!editorRoutes) {
+      for (const [tool, args] of [
+        ['get_transcript', { videoId: readyId }],
+        ['update_transcript', { videoId: readyId, version: null, replace: [{ find: 'a', replace: 'b' }] }],
+        ['set_chapters', { videoId: readyId, chapters: [{ title: 'Intro', startSec: 0 }] }],
+        ['delete_comment', { videoId: readyId, commentId: 'x' }],
+      ]) {
+        res = await call(owner, tool, args);
+        assert.equal(res.error.status, 501, tool); assert.equal(res.error.code, 'not_available');
+        assert.match(res.error.message, /not available on this server version/);
+      }
+      ok('transcript, chapter and comment-deletion tools → "not available on this server version" without their routes');
+    } else {
+      res = await call(owner, 'get_transcript', { videoId: readyId });
+      assert.equal(res.error.code, 'no_transcript');
+      r = await api(port, 'PATCH', `/v1/assets/${readyId}/transcript`, {
+        transcript: {
+          language: 'en', duration: 600, text: 'Welcome to hovod. This is hovod speaking.',
+          segments: [
+            { id: 0, start: 0, end: 4, text: 'Welcome to hovod.', words: [{ word: 'Welcome', start: 0, end: 1 }] },
+            { id: 1, start: 4, end: 9, text: 'This is hovod speaking.' },
+          ],
+        },
+      }, ownerToken);
+      assert.equal(r.status, 200);
+      res = await call(owner, 'get_transcript', { videoId: readyId, format: 'segments' });
+      assert.equal(res.data.segments.length, 2); assert.match(res.data.notice, /speakers/);
+      const version = res.data.version;
+      assert.ok(version);
+      res = await call(owner, 'get_transcript', { videoId: readyId, fromSec: 5 });
+      assert.equal(res.data.text, '[0:04] This is hovod speaking.');
+      res = await call(owner, 'update_transcript', { videoId: readyId, version: 'stale', replace: [{ find: 'hovod', replace: 'Hovod' }] });
+      assert.equal(res.error.status, 409); assert.equal(res.error.code, 'version_conflict');
+      res = await call(owner, 'update_transcript', { videoId: readyId, version, edits: [{ segmentId: 1, text: 'This is hovod talking.' }], replace: [{ find: 'HOVOD', replace: 'Hovod' }] });
+      assert.equal(res.error, null, JSON.stringify(res.error));
+      assert.equal(res.data.segmentsChanged, 2); assert.equal(res.data.replacements, 2); assert.notEqual(res.data.version, version);
+      r = await api(port, 'GET', `/v1/assets/${readyId}/transcript`, undefined, ownerToken);
+      assert.deepEqual(r.json.data.transcript.segments.map((x) => x.text), ['Welcome to Hovod.', 'This is Hovod talking.']);
+      assert.equal(r.json.data.transcript.text, 'Welcome to Hovod. This is Hovod talking.');
+      assert.equal(r.json.data.transcript.segments[0].words, undefined, 'word timings of an edited segment are dropped');
+      res = await call(owner, 'update_transcript', { videoId: readyId, version, replace: [{ find: 'x', replace: 'y' }] });
+      assert.equal(res.error.code, 'version_conflict');
+      ok('get_transcript (pages, fromSec) and update_transcript (edits, find-and-replace, versioned save, conflict)');
+
+      res = await call(owner, 'set_chapters', { videoId: readyId, chapters: [{ title: 'Demo', startSec: 120 }, { title: 'Intro', startSec: 0 }] });
+      assert.equal(res.error, null, JSON.stringify(res.error));
+      assert.deepEqual(res.data.chapters, [{ title: 'Intro', startSec: 0, endSec: 120 }, { title: 'Demo', startSec: 120, endSec: 600 }]);
+      res = await call(owner, 'get_video', { videoId: readyId });
+      assert.deepEqual(res.data.video.chapters, [{ title: 'Intro', startSec: 0 }, { title: 'Demo', startSec: 120 }]);
+      const chaptersVersion = res.data.video.chaptersVersion;
+      assert.ok(chaptersVersion);
+      res = await call(owner, 'set_chapters', { videoId: readyId, chapters: [], version: 'stale' });
+      assert.equal(res.error.code, 'version_conflict');
+      res = await call(owner, 'set_chapters', { videoId: readyId, chapters: [{ title: 'Late', startSec: 700 }] });
+      assert.equal(res.error.code, 'invalid_chapters');
+      res = await call(owner, 'fetch', { id: readyId });
+      assert.match(res.data.text, /## Chapters\n\[0:00\] Intro\n\[2:00\] Demo/); assert.match(res.data.text, /## Transcript\n\[0:00\] Welcome to Hovod\./);
+      ok('set_chapters (sorted, end times computed, versioned), get_video chapters, fetch includes chapters and transcript');
+
+      const commentId = (await call(owner, 'list_comments', { videoId: readyId })).data.comments[0].id;
+      res = await call(owner, 'delete_comment', { videoId: readyId, commentId });
+      assert.equal(res.error, null, JSON.stringify(res.error)); assert.equal(res.data.deleted, true);
+      res = await call(owner, 'delete_comment', { videoId: readyId, commentId });
+      assert.equal(res.error.status, 404);
+      assert.equal((await call(owner, 'list_comments', { videoId: readyId })).data.total, 2);
+      ok('delete_comment (owners and admins; a second delete → 404)');
     }
-    ok('transcript, chapter and comment-deletion tools → "not available on this server version" without their routes');
 
     /* ── Organizations ── */
     res = await call(owner, 'list_organizations');
