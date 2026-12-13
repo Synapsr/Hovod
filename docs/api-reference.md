@@ -794,6 +794,7 @@ For export, `?period=all&format=daily` returns only `data.timeSeries`, with one 
     "timeSeries": [{ "date": "2026-08-06", "views": 4, "uniqueViewers": 4, "watchTimeSec": 610 }],
     "retentionCurve": [100, 92.5, 80.1, 71.4, 62.0, 55.3, 48.9, 42.2, 37.0, 34.4],
     "peakHours": [{ "hour": 0, "views": 2 }],
+    "peakHourBuckets": [{ "bucket": "2026-08-06T20:00:00Z", "views": 2 }],
     "devices": { "desktop": 80, "mobile": 41, "tablet": 7 },
     "qualityDistribution": { "360": 12, "720": 70, "1080": 46 },
     "topReferrers": [{ "referrer": "example.com", "views": 88 }, { "referrer": "(direct)", "views": 20 }]
@@ -801,11 +802,17 @@ For export, `?period=all&format=daily` returns only `data.timeSeries`, with one 
 }
 ```
 
-`timeSeries.date` is `YYYY-MM-DD` for daily buckets and `YYYY-MM-DDTHH:00:00Z` for hourly ones; missing buckets are zero-filled. `peakHours` always has 24 entries (UTC hours). `topReferrers` groups `http(s)` referrers by host.
+`timeSeries.date` is `YYYY-MM-DD` for daily buckets and `YYYY-MM-DDTHH:00:00Z` for hourly ones. Ranges up to 1,098 days (or 31 days for hourly buckets) are zero-filled; longer `all` ranges emit every nonempty UTC day sparsely so recent history is never truncated. `peakHours` always has 24 entries (UTC hours); `peakHourBuckets` lists nonempty dated UTC hourly buckets (`YYYY-MM-DDTHH:00:00Z`) so clients can project peak hours into local time with date-specific daylight-saving offsets. `topReferrers` groups `http(s)` referrers by host (top 5).
 
 ### `GET /v1/analytics/overview?period=30d`
 
-Same periods. `summary` has the same shape plus `totalAssets`; `topAssets` lists the 10 most viewed assets over the period.
+Requires read access (authenticated member JWT or API key with `read` scope). Same `period` values (`7d` | `30d` default | `90d` | `all`) and bucket rules. `summary` has the same shape plus `totalAssets`; `topAssets` lists the 10 most viewed non-deleted assets over the period; `topReferrers` lists the top 5 referrer hosts across the organization.
+
+`deltas` is `null` for `all`. For `7d`, `30d` and `90d`, it compares against the immediately preceding UTC window of equal length using the same view definition (`watched_sec >= 1 OR max_position_sec >= 1`):
+
+- `views`, `uniqueViewers`, `watchTimeSec`, `errorCount` — relative percentage change (`%`, rounded to 1 decimal); `null` when the previous-period baseline is `0`.
+- `avgWatchPercent`, `completionRate`, `bufferRatio` — percentage-point difference (`pp`, rounded to 1 decimal); `null` when either period has `0` views.
+- `engagementScore` — score-point difference (`pts`, integer); `null` when either period has `0` views.
 
 ```json
 {
@@ -815,14 +822,32 @@ Same periods. `summary` has the same shape plus `totalAssets`; `topAssets` lists
     "summary": { "views": 512, "uniqueViewers": 380, "watchTimeSec": 60210, "avgWatchPercent": 58.0,
                  "completionRate": 31.2, "engagementScore": 54, "errorSessions": 4, "errorCount": 5,
                  "bufferRatio": 0.9, "bufferCount": 120, "peakHour": 21, "totalAssets": 14 },
+    "deltas": { "views": 18.2, "uniqueViewers": 12.5, "watchTimeSec": 24.0, "avgWatchPercent": -1.4,
+                "completionRate": 3.1, "engagementScore": 2, "bufferRatio": -0.3, "errorCount": null },
     "timeSeries": [{ "date": "2026-08-06", "views": 18, "uniqueViewers": 15, "watchTimeSec": 2200 }],
     "topAssets": [{ "assetId": "abc123def456", "title": "Product demo", "views": 128,
                     "uniqueViewers": 97, "watchTimeSec": 15420, "avgWatchPercent": 61.3,
                     "completionRate": 34.4, "engagementScore": 57 }],
+    "topReferrers": [{ "referrer": "example.com", "views": 320 }, { "referrer": "(direct)", "views": 192 }],
     "peakHours": [{ "hour": 0, "views": 6 }],
+    "peakHourBuckets": [{ "bucket": "2026-08-06T21:00:00Z", "views": 6 }],
     "devices": { "desktop": 300, "mobile": 190, "tablet": 22 }
   }
 }
+```
+
+### `GET /v1/analytics/overview/export?period=30d`
+
+Requires read access (authenticated member JWT or API key with `read` scope). Downloads the organization's daily UTC analytics series as an RFC 4180 CSV file (CRLF line endings).
+
+- `period`: `7d` | `30d` (default) | `90d` | `all`. Invalid values return `400`.
+- **Granularity & range**: always grouped by UTC calendar day (`YYYY-MM-DD`), including for `7d` so `unique_viewers` reflects exact per-day distinct viewers. Spans up to 1,098 days are zero-filled from the start of the window (or earliest view for `all`) through today; longer `all` spans emit every nonempty UTC day sparsely without truncating recent history.
+- **Columns**: `date,views,unique_viewers,watch_time_sec` (numeric metrics only).
+- **Headers**: `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="hovod-analytics-<period>.csv"`, `Cache-Control: no-store`.
+
+```csv
+date,views,unique_viewers,watch_time_sec
+2026-08-06,18,15,2200
 ```
 
 ---

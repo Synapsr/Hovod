@@ -46,73 +46,89 @@ export function ViewsChart({
     );
   }
 
-  // Hour buckets over 7 days = 168 points: thin the axis so labels stay legible.
-  const tickInterval = granularity === 'hour' ? 23 : Math.max(0, Math.floor(data.length / 8) - 1);
-
   return (
-    <div className="h-52">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-          <defs>
-            <linearGradient id="viewsGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity={0.3} />
-              <stop offset="95%" stopColor={color} stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid
-            strokeDasharray="3 3"
-            stroke="var(--hv-border)"
-            vertical={false}
+    <div>
+      <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted" aria-label={t.analytics.viewsOverTime}>
+        <span className="inline-flex items-center gap-2">
+          <span className="inline-block h-0.5 w-4 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
+          <span>{t.analytics.totalViews}</span>
+        </span>
+        <span className="inline-flex items-center gap-2">
+          <span
+            className="inline-block h-0 w-4 border-t-2 border-dashed"
+            style={{ borderColor: color, opacity: 0.6 }}
+            aria-hidden="true"
           />
-          <XAxis
-            dataKey="date"
-            tickFormatter={(v: string) => formatBucket(v, granularity, locale)}
-            stroke="var(--hv-fg-faint)"
-            fontSize={11}
-            tickLine={false}
-            axisLine={false}
-            interval={tickInterval}
-            minTickGap={24}
-          />
-          <YAxis
-            stroke="var(--hv-fg-faint)"
-            fontSize={11}
-            tickLine={false}
-            axisLine={false}
-            allowDecimals={false}
-          />
-          <Tooltip
-            contentStyle={{
-              backgroundColor: 'var(--hv-surface)',
-              border: '1px solid var(--hv-border-strong)',
-              borderRadius: '8px',
-              fontSize: '12px',
-              color: 'var(--hv-fg)',
-            }}
-            labelFormatter={(label: unknown) => formatBucket(String(label), granularity, locale, true)}
-            formatter={(value: unknown, name: unknown) => [
-              fmt.integer(Number(value)),
-              name === 'uniqueViewers' ? t.analytics.uniqueViewers : t.analytics.totalViews,
-            ]}
-          />
-          <Area
-            type="monotone"
-            dataKey="views"
-            stroke={color}
-            strokeWidth={2}
-            fill="url(#viewsGradient)"
-          />
-          <Area
-            type="monotone"
-            dataKey="uniqueViewers"
-            stroke={color}
-            strokeOpacity={0.45}
-            strokeWidth={1.5}
-            strokeDasharray="4 3"
-            fill="none"
-          />
-        </AreaChart>
-      </ResponsiveContainer>
+          <span>{t.analytics.uniqueViewers}</span>
+        </span>
+      </div>
+
+      <div className="h-52">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 4, right: 16, left: -20, bottom: 0 }}>
+            <defs>
+              <linearGradient id="viewsGradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={0.28} />
+                <stop offset="95%" stopColor={color} stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid
+              strokeDasharray="3 3"
+              stroke="var(--hv-border)"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="date"
+              tickFormatter={(v: string) => formatBucket(v, granularity, locale)}
+              stroke="var(--hv-fg-faint)"
+              fontSize={11}
+              tickLine={false}
+              axisLine={false}
+              interval="preserveStartEnd"
+              minTickGap={36}
+            />
+            <YAxis
+              stroke="var(--hv-fg-faint)"
+              fontSize={11}
+              tickLine={false}
+              axisLine={false}
+              allowDecimals={false}
+            />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: 'var(--hv-surface-raised)',
+                border: '1px solid var(--hv-border-strong)',
+                borderRadius: '8px',
+                fontSize: '12px',
+                color: 'var(--hv-fg)',
+              }}
+              labelFormatter={(label: unknown) => formatBucket(String(label), granularity, locale, true)}
+              formatter={(value: unknown, name: unknown) => [
+                fmt.integer(Number(value)),
+                name === 'uniqueViewers' ? t.analytics.uniqueViewers : t.analytics.totalViews,
+              ]}
+            />
+            <Area
+              type="linear"
+              dataKey="views"
+              stroke={color}
+              strokeWidth={2}
+              fill="url(#viewsGradient)"
+              isAnimationActive={false}
+            />
+            <Area
+              type="linear"
+              dataKey="uniqueViewers"
+              stroke={color}
+              strokeOpacity={0.55}
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+              fill="none"
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 }
