@@ -10,8 +10,9 @@ import { AppError, NotFoundError } from '../middleware/error-handler.js';
 export const REACTION_RATE_LIMIT = {
   max: 60,
   timeWindow: '1 minute',
+  // Playback ids are compared case-insensitively, so one video is one bucket whatever the URL's case.
   keyGenerator: (request: { ip: string; params: unknown }) =>
-    `reactions:${request.ip}:${(request.params as { playbackId?: string }).playbackId ?? ''}`,
+    `reactions:${request.ip}:${((request.params as { playbackId?: string }).playbackId ?? '').toLowerCase()}`,
 };
 
 /**
