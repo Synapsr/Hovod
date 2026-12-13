@@ -28,6 +28,9 @@ import language from './language.js';
 import routeError from './routeError.js';
 import library from './library.js';
 import upload from './upload.js';
+import assistants from './assistants.js';
+import oauth from './oauth.js';
+import comments from './comments.js';
 import type { LocaleMessages } from '../../types.js';
 
 const messages: LocaleMessages = {
@@ -61,6 +64,9 @@ const messages: LocaleMessages = {
   routeError,
   library,
   upload,
+  assistants,
+  oauth,
+  comments,
 };
 
 export default messages;
