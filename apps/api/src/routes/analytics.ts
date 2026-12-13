@@ -5,6 +5,7 @@ import { findAssetOrFail } from '../services/asset.js';
 import {
   ingestEvents,
   getAssetAnalytics,
+  getDailySessions,
   getOverviewAnalytics,
   type IngestEvent,
 } from '../services/analytics.js';
@@ -99,11 +100,14 @@ export async function analyticsRoutes(app: FastifyInstance) {
   );
 
   /* Per-asset analytics */
-  app.get<{ Params: { id: string }; Querystring: { period?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { period?: string; format?: string } }>(
     '/v1/assets/:id/analytics',
     async (request) => {
       await findAssetOrFail(request.params.id, request.orgId);
       const period = periodSchema.parse(request.query.period);
+      if (request.query.format === 'daily') {
+        return { data: { timeSeries: await getDailySessions(request.params.id, period) } };
+      }
       const data = await getAssetAnalytics(request.params.id, period);
       return { data };
     },

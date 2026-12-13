@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -9,7 +9,7 @@ import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMult
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
+import { assets, comments, reactions, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
@@ -188,6 +188,62 @@ export async function assetRoutes(app: FastifyInstance) {
         } : null,
       },
     };
+  });
+
+  // Playback routes only cover ready assets and expose aggregate reactions.
+  const exportQuery = z.object({
+    offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+    limit: z.coerce.number().int().min(1).max(200).default(200),
+  });
+  app.get<{ Params: { id: string } }>('/v1/assets/:id/export', async (request) => {
+    const { id } = await findAssetOrFail(request.params.id, request.orgId);
+    const { offset, limit } = exportQuery.parse(request.query);
+    const [messages, votes] = await Promise.all([
+      db.select({
+        id: comments.id, authorName: comments.authorName, body: comments.body,
+        timestampSec: comments.timestampSec, createdAt: comments.createdAt,
+      }).from(comments).where(eq(comments.assetId, id))
+        .orderBy(comments.createdAt, comments.id).limit(limit + 1).offset(offset),
+      db.select({ id: reactions.id, emoji: reactions.emoji, createdAt: reactions.createdAt })
+        .from(reactions).where(eq(reactions.assetId, id))
+        .orderBy(reactions.createdAt, reactions.id).limit(limit + 1).offset(offset),
+    ]);
+
+    // Manual edits can create tracks even when there is no job record.
+    const tracks: Record<string, string> = {};
+    if (offset === 0) {
+      const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${id}/`;
+      const objects = await s3Client.send(new ListObjectsV2Command({
+        Bucket: env.S3_BUCKET, Prefix: prefix + S3_PATHS.AI_DIR + '/',
+      }));
+      for (const key of [S3_PATHS.AI_TRANSCRIPT, S3_PATHS.AI_SUBTITLES, S3_PATHS.AI_CHAPTERS]) {
+        if (objects.Contents?.some((object) => object.Key === prefix + key)) {
+          tracks[path.basename(key)] = `${env.S3_PUBLIC_BASE_URL}/${prefix}${key}`;
+        }
+      }
+    }
+    return {
+      data: { comments: messages.slice(0, limit), reactions: votes.slice(0, limit), tracks },
+      pagination: { offset, limit, hasMore: messages.length > limit || votes.length > limit },
+    };
+  });
+
+  // Direct uploads live on the shared volume until archival after processing.
+  app.get<{ Params: { id: string } }>('/v1/assets/:id/export/source', async (request, reply) => {
+    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    if (!asset.sourceKey || asset.status === ASSET_STATUS.CREATED) throw new NotFoundError('No local source');
+    const file = await open(path.join(env.UPLOAD_DIR, asset.id, 'input.mp4'), 'r').catch((err) => {
+      if (err.code === 'ENOENT') throw new NotFoundError('No local source');
+      throw err;
+    });
+    try {
+      const { size } = await file.stat();
+      return reply.type('application/octet-stream').header('Content-Length', size)
+        .header('Cache-Control', 'private, no-store').send(file.createReadStream());
+    } catch (err) {
+      await file.close();
+      throw err;
+    }
   });
 
   /* Get upload URL */
