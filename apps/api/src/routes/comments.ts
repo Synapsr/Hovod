@@ -3,10 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, desc, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
-import { assets, comments, reactions, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS, readPublicSettings } from '@hovod/db';
+import { assets, comments, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS, readPublicSettings } from '@hovod/db';
 import { db } from '../db.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { hasOrgReadAccess } from '../middleware/auth.js';
+import { REACTION_RATE_LIMIT, getReactionState, reactionStateQuery, resolveReactionTarget, setReaction } from '../services/reactions.js';
 
 function emailToGravatarHash(email: string): string {
   return createHash('md5').update(email.trim().toLowerCase()).digest('hex');
@@ -27,6 +28,8 @@ const listCommentsQuery = z.object({
 const createReactionBody = z.object({
   emoji: z.enum(REACTION_EMOJIS),
   sessionId: z.string().min(1).max(64),
+  /** Desired state; without it the reaction is toggled. */
+  active: z.boolean().optional(),
 });
 
 /** The ready asset behind a playback id. */
@@ -138,68 +141,14 @@ export async function commentRoutes(app: FastifyInstance) {
 
   /* ─── Reactions ─────────────────────────────────────────── */
 
-  /* POST /v1/playback/:playbackId/reactions — Toggle a reaction (public) */
+  /* POST /v1/playback/:playbackId/reactions — Add, remove or toggle a reaction (public) */
   app.post<{ Params: { playbackId: string }; Body: z.infer<typeof createReactionBody> }>(
     '/v1/playback/:playbackId/reactions',
+    { config: { rateLimit: REACTION_RATE_LIMIT } },
     async (request) => {
-      const { playbackId } = request.params;
       const body = createReactionBody.parse(request.body);
-
-      const [asset] = await db
-        .select({ id: assets.id })
-        .from(assets)
-        .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
-        .limit(1);
-
-      if (!asset) throw new NotFoundError('Playback not found');
-
-      // Check if this session already reacted with this emoji
-      const [existing] = await db
-        .select({ id: reactions.id })
-        .from(reactions)
-        .where(and(
-          eq(reactions.playbackId, playbackId),
-          eq(reactions.emoji, body.emoji),
-          eq(reactions.sessionId, body.sessionId),
-        ))
-        .limit(1);
-
-      if (existing) {
-        // Remove reaction (toggle off)
-        await db.delete(reactions).where(eq(reactions.id, existing.id));
-      } else {
-        // Add reaction (toggle on)
-        await db.insert(reactions).values({
-          id: nanoid(ID_LENGTH.REACTION),
-          assetId: asset.id,
-          playbackId,
-          emoji: body.emoji,
-          sessionId: body.sessionId,
-        });
-      }
-
-      // Return updated counts
-      const counts = await db
-        .select({ emoji: reactions.emoji, count: sql<number>`COUNT(*)` })
-        .from(reactions)
-        .where(eq(reactions.playbackId, playbackId))
-        .groupBy(reactions.emoji);
-
-      // Get this session's reactions
-      const sessionReactions = await db
-        .select({ emoji: reactions.emoji })
-        .from(reactions)
-        .where(and(eq(reactions.playbackId, playbackId), eq(reactions.sessionId, body.sessionId)));
-
-      const countsMap: Record<string, number> = {};
-      for (const c of counts) countsMap[c.emoji] = Number(c.count);
-
-      return {
-        data: {
-          counts: countsMap,
-          userReactions: sessionReactions.map((r) => r.emoji),
-        },
-      };
+      const target = await resolveReactionTarget(request.params.playbackId);
+      return { data: await setReaction(target, body.sessionId, body.emoji, body.active) };
     },
   );
 
@@ -207,33 +156,9 @@ export async function commentRoutes(app: FastifyInstance) {
   app.get<{ Params: { playbackId: string }; Querystring: { sessionId?: string } }>(
     '/v1/playback/:playbackId/reactions',
     async (request) => {
-      const { playbackId } = request.params;
-      const sessionId = (request.query as { sessionId?: string }).sessionId;
-
-      const counts = await db
-        .select({ emoji: reactions.emoji, count: sql<number>`COUNT(*)` })
-        .from(reactions)
-        .where(eq(reactions.playbackId, playbackId))
-        .groupBy(reactions.emoji);
-
-      const countsMap: Record<string, number> = {};
-      for (const c of counts) countsMap[c.emoji] = Number(c.count);
-
-      let userReactions: string[] = [];
-      if (sessionId) {
-        const rows = await db
-          .select({ emoji: reactions.emoji })
-          .from(reactions)
-          .where(and(eq(reactions.playbackId, playbackId), eq(reactions.sessionId, sessionId)));
-        userReactions = rows.map((r) => r.emoji);
-      }
-
-      return {
-        data: {
-          counts: countsMap,
-          userReactions,
-        },
-      };
+      const { sessionId } = reactionStateQuery.parse(request.query);
+      const target = await resolveReactionTarget(request.params.playbackId);
+      return { data: await getReactionState(target.playbackId, sessionId) };
     },
   );
 }

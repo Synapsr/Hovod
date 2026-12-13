@@ -125,6 +125,7 @@ A key past its `expiresAt` answers `401`. Keys are revoked automatically, in the
 | `POST /v1/auth/{signup,login,change-password}`, `POST /v1/invitations/:token/accept` | 10 / minute / IP |
 | `POST /v1/auth/{forgot-password,reset-password}` | 5 / minute / IP |
 | `POST /v1/analytics/events` | 300 / minute / IP (its own bucket) |
+| `POST /v1/playback/:playbackId/reactions` | 60 / minute per IP and video (its own bucket) |
 
 Exceeding a limit returns `429` with a `Retry-After` header.
 
@@ -627,6 +628,8 @@ Authenticated and **org-scoped**: an asset id belonging to another organization 
     "title": "My Video",
     "description": null,
     "durationSec": 128,
+    "createdAt": "2026-09-04T12:00:00.000Z",
+    "organization": { "name": "Acme Studio" },
     "canEdit": false,
     "publicSettings": { "allowDownload": false, "showTranscript": true, "showChapters": true, "showComments": true },
     "settings": { "primaryColor": "#4f46e5", "theme": "dark", "logoUrl": null },
@@ -637,6 +640,8 @@ Authenticated and **org-scoped**: an asset id belonging to another organization 
   }
 }
 ```
+
+`createdAt` is when the asset was created (shown as the video's date on the watch page). `organization` carries only the publishing organization's display name (`null` for an asset without an organization); no other organization data is public.
 
 `canEdit` is `true` when the request carries a valid bearer token for the owning organization (current `token_version`, user still a member) — the dashboard preview uses it, and the player then suppresses its own analytics so owner previews are never counted as views. `ai` is `null` when there is no AI output.
 
@@ -662,7 +667,7 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ## Comments & reactions
 
-All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. When it is `false`, both comment endpoints answer `403` with code `interactions_disabled`: no comment can be posted, and comments already stored are not served to viewers until the owner turns comments back on. The video's organization can still list them to moderate (see below).
+All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. When it is `false`, both comment endpoints answer `403` with code `interactions_disabled`: no comment can be posted, and comments already stored are not served to viewers until the owner turns comments back on. The video's organization can still list them to moderate (see below). The watch page then hides both comments and reactions, and the reaction endpoints answer `403` with code `interactions_disabled`.
 
 ### `POST /v1/playback/:playbackId/comments`
 
@@ -681,7 +686,7 @@ All four endpoints are public and resolve the asset from the playback id; they o
 
 ### `POST /v1/playback/:playbackId/reactions`
 
-`{ emoji, sessionId }` — toggles the reaction for that session. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`.
+`{ emoji, sessionId, active? }` — sets that session's reaction: `active: true` adds it, `active: false` removes it, and without `active` it is toggled. Each write is a single statement and a session holds at most one reaction per emoji, so repeated or concurrent requests never inflate the counts. `emoji` is one of `fire`, `heart`, `laugh`, `clap`, `mindblown`, `sad`; `sessionId` (≤ 64 characters) is an opaque id chosen by the client — the built-in pages use a random per-browser id, separate from the analytics viewer id. Answers with the same body as the `GET` below. Rate limited per IP and video (see [Rate limits](#rate-limits)).
 
 ### `GET /v1/playback/:playbackId/reactions?sessionId=…`
 
@@ -850,7 +855,9 @@ Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscr
 https://<APP_URL>/embed/:playbackId
 ```
 
-`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. A ready-made public page is also available at `/watch/:playbackId`.
+`/embed/*` is served as a standalone, lightweight bundle — third-party pages never download the dashboard. The player uses [hls.js](https://github.com/video-dev/hls.js) and falls back to native HLS on iPhone Safari. It starts at the quality its bandwidth estimate allows (the browser's last measurement, else its network hint), never above what the player's size can show, then adapts. A ready-made public page is also available at `/watch/:playbackId`; it accepts the same `t` parameter (e.g. `/watch/p1b2c3d4e5f6g7h8?t=90`, what its **Share** dialog's "Start at" option produces).
+
+A playback is counted as a view only once one second has actually been played; opening a link with `t` and leaving without playing records nothing.
 
 Size the iframe with the video's aspect ratio (the dashboard's **Share** dialog generates this snippet with the real ratio); the player fills the iframe and letterboxes anything of a different ratio, so the frame never scrolls:
 
@@ -879,6 +886,8 @@ All optional query-string parameters, e.g. `/embed/p1b2c3d4e5f6g7h8?autoplay=1&m
 | `title` | text | Title overlay shown while the controls are visible (≤ 200 characters, URL-encoded) |
 
 Unknown values are ignored; `1` and `true` are both accepted for flags.
+
+**Controls**: play/pause, seek bar (segmented by chapters when the asset has some), volume, captions, playback speed (0.5×–2×), quality (Auto or a fixed rendition), picture-in-picture where the browser supports it, and fullscreen. On narrow players speed, quality and picture-in-picture move into the Settings menu.
 
 **Keyboard shortcuts** (when the player is focused): `Space`/`K` play-pause, `←`/`→` ±5 s, `J`/`L` ±10 s, `↑`/`↓` volume, `M` mute, `F` fullscreen, `C` captions, `0`–`9` seek to 0–90 %. On touch devices the first tap reveals the controls and the second toggles playback.
 

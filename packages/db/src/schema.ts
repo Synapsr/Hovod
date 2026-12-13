@@ -204,6 +204,8 @@ export const reactions = mysqlTable('reactions', {
 }, (table) => ({
   playbackEmojiIdx: index('idx_reactions_playback_emoji').on(table.playbackId, table.emoji),
   assetIdIdx: index('idx_reactions_asset_id').on(table.assetId),
+  /** One reaction per viewer and emoji (migration 0010). */
+  viewerEmojiUnique: uniqueIndex('uq_reactions_playback_session_emoji').on(table.playbackId, table.sessionId, table.emoji),
 }));
 
 /* ─── Auth & Organization tables ─────────────────────────── */

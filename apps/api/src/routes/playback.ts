@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { assets, aiJobs, settings, ASSET_STATUS, S3_PATHS, DEFAULT_SETTINGS, readPublicSettings } from '@hovod/db';
+import { assets, aiJobs, organizations, settings, ASSET_STATUS, S3_PATHS, DEFAULT_SETTINGS, readPublicSettings } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3PublicClient } from '../s3.js';
@@ -64,6 +64,11 @@ export async function playbackRoutes(app: FastifyInstance) {
     const settingsCondition = asset.orgId ? eq(settings.orgId, asset.orgId) : isNull(settings.orgId);
     const [settingsRow] = await db.select().from(settings).where(settingsCondition).limit(1);
 
+    // Publisher shown on the public page: the organization's display name only.
+    const [org] = asset.orgId
+      ? await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, asset.orgId)).limit(1)
+      : [];
+
     const publicSettings = readPublicSettings(asset.publicSettings);
 
     return {
@@ -73,6 +78,8 @@ export async function playbackRoutes(app: FastifyInstance) {
         title: asset.title,
         description: asset.description ?? null,
         durationSec: asset.durationSec,
+        createdAt: asset.createdAt.toISOString(),
+        organization: org ? { name: org.name } : null,
         canEdit,
         publicSettings,
         settings: {
