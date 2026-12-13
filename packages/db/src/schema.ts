@@ -1,37 +1,35 @@
 import { bigint, char, customType, int, mysqlTable, primaryKey, text, timestamp, tinyint, varchar, index, uniqueIndex } from 'drizzle-orm/mysql-core';
+import { decodeJsonArray, decodeJsonObject } from './json-columns.js';
 
-// mysql2 decodes native MySQL JSON but returns MariaDB's LONGTEXT alias as a
-// string. Keep the same JSON column type and write format on both engines.
-function decodeJson(value: unknown): unknown {
-  // Older rows can have one extra layer of JSON encoding.
-  for (let depth = 0; depth < 2 && typeof value === 'string'; depth++) {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  return value;
-}
+// Every JSON column is declared with one of the types below. mysql2 decodes
+// native MySQL JSON but returns MariaDB's LONGTEXT alias as text, and older
+// releases double-encoded some rows: the column decodes all of these, so
+// rows read through Drizzle carry objects and arrays on both engines. SQL NULL
+// never reaches `fromDriver` (Drizzle maps it to null itself).
 
-const jsonObject = (name: string, stringsOnly = false) => customType<{ data: unknown }>({
+/** A JSON object column. A stored value that is not an object (or fails `accept`) reads as `null`. */
+const jsonObject = <T extends Record<string, unknown>>(
+  name: string,
+  accept: (value: Record<string, unknown>) => boolean = () => true,
+) => customType<{ data: T | null; driverData: unknown }>({
   dataType: () => 'json',
   toDriver: (value) => JSON.stringify(value),
   fromDriver: (value) => {
-    const parsed = decodeJson(value);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    if (stringsOnly && Object.values(parsed).some(entry => typeof entry !== 'string')) return null;
-    return parsed;
+    const parsed = decodeJsonObject(value);
+    return parsed && accept(parsed) ? (parsed as T) : null;
   },
 })(name);
 
-const keyScopes = customType<{ data: string[] | null }>({
+const onlyStrings = (value: Record<string, unknown>) => Object.values(value).every((entry) => typeof entry === 'string');
+
+const keyScopes = customType<{ data: string[] | null; driverData: unknown }>({
   dataType: () => 'json',
   toDriver: (value) => JSON.stringify(value),
   fromDriver: (value) => {
-    const parsed = decodeJson(value);
-    // SQL NULL is handled by Drizzle. Malformed scopes must never grant legacy full access.
-    return Array.isArray(parsed) ? parsed : [];
+    // Malformed scopes read as an empty list, which never grants access to
+    // writes: only SQL NULL is a legacy full-access key.
+    const parsed = decodeJsonArray(value);
+    return parsed ? parsed.filter((scope): scope is string => typeof scope === 'string') : [];
   },
 });
 
@@ -44,10 +42,10 @@ export const assets = mysqlTable('assets', {
   sourceUrl: varchar('source_url', { length: 2048 }),
   title: varchar('title', { length: 255 }).notNull(),
   playbackId: varchar('playback_id', { length: 64 }).notNull().unique(),
-  metadata: jsonObject('metadata'),
-  customMetadata: jsonObject('custom_metadata', true),
+  metadata: jsonObject<Record<string, unknown>>('metadata'),
+  customMetadata: jsonObject<Record<string, string>>('custom_metadata', onlyStrings),
   description: text('description'),
-  publicSettings: jsonObject('public_settings'),
+  publicSettings: jsonObject<Record<string, unknown>>('public_settings'),
   customThumbnailKey: varchar('custom_thumbnail_key', { length: 512 }),
   durationSec: int('duration_sec'),
   /** Source + every rendition + thumbnails + AI outputs, in bytes. Written by the worker at job end. */

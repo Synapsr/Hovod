@@ -479,10 +479,8 @@ interface PostReadyContext {
 async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, storageBytes }: PostReadyContext): Promise<void> {
   /* AI Processing — enrichment only */
   try {
-    let meta: Record<string, unknown> = {};
-    try {
-      meta = asset.metadata ? (typeof asset.metadata === 'string' ? JSON.parse(asset.metadata as string) : asset.metadata) as Record<string, unknown> : {};
-    } catch { /* malformed metadata — treat as empty */ }
+    // The column type decodes the JSON on both engines; malformed metadata reads as null.
+    const meta = asset.metadata ?? {};
     let aiOptions = meta.aiOptions as { transcription?: boolean; subtitles?: boolean; chapters?: boolean } | undefined;
 
     /* Read platform AI defaults from settings table if no per-asset override */

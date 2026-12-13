@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { assets, aiJobs, settings, ASSET_STATUS, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
+import { assets, aiJobs, settings, ASSET_STATUS, S3_PATHS, DEFAULT_SETTINGS, readPublicSettings } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3PublicClient } from '../s3.js';
@@ -64,10 +64,7 @@ export async function playbackRoutes(app: FastifyInstance) {
     const settingsCondition = asset.orgId ? eq(settings.orgId, asset.orgId) : isNull(settings.orgId);
     const [settingsRow] = await db.select().from(settings).where(settingsCondition).limit(1);
 
-    const defaultPublicSettings = { allowDownload: false, showTranscript: true, showChapters: true, showComments: true };
-    const publicSettings = (asset.publicSettings as Record<string, unknown> | null)
-      ? { ...defaultPublicSettings, ...(asset.publicSettings as Record<string, boolean>) }
-      : defaultPublicSettings;
+    const publicSettings = readPublicSettings(asset.publicSettings);
 
     return {
       data: {
@@ -105,8 +102,7 @@ export async function playbackRoutes(app: FastifyInstance) {
 
     if (!asset) throw new NotFoundError('Playback not found');
 
-    const ps = asset.publicSettings as Record<string, boolean> | null;
-    if (!ps?.allowDownload) throw new AppError(403, 'Download is not enabled for this video');
+    if (!readPublicSettings(asset.publicSettings).allowDownload) throw new AppError(403, 'Download is not enabled for this video');
     if (!asset.sourceKey) throw new NotFoundError('No source file available');
 
     const command = new GetObjectCommand({

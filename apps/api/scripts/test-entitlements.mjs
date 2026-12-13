@@ -123,3 +123,22 @@ test('only legacy or explicitly writable keys may write', async () => {
   assert.equal(scopesAllowWrite(['read', 'write']), true);
   for (const scopes of [[], ['read'], '["read"]', {}]) assert.equal(scopesAllowWrite(scopes), false);
 });
+
+test('stored scopes, decoded by the column, never let a malformed, empty or string scope write', async () => {
+  const { scopesAllowWrite } = await import('../dist/services/cloud.js');
+  const { apiKeys } = await import('@hovod/db');
+  const read = (raw) => scopesAllowWrite(raw === null ? null : apiKeys.scopes.mapFromDriverValue(raw));
+  // SQL NULL is the legacy full-access key.
+  assert.equal(read(null), true);
+  for (const raw of [['read', 'write'], '["read","write"]', JSON.stringify('["read","write"]')]) {
+    assert.equal(read(raw), true, `write scopes ${JSON.stringify(raw)}`);
+  }
+  for (const raw of [
+    [], '[]', JSON.stringify('[]'), // empty
+    ['read'], '["read"]', JSON.stringify('["read"]'), // read-only, plain or double-encoded
+    '"write"', JSON.stringify('"write"'), '"read"', // a string instead of a list
+    '{}', '{"write":true}', '42', 'true', 'null', 'not json', '[1, 2]', // malformed
+  ]) {
+    assert.equal(read(raw), false, `scopes ${JSON.stringify(raw)}`);
+  }
+});
