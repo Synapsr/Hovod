@@ -3,6 +3,7 @@ import type { Messages } from '../../types.js';
 const settings: Messages<'settings'> = {
   title: 'Einstellungen',
   subtitle: 'Branding und Angaben Ihrer Organisation, Abrechnung und Ihr eigenes Konto',
+  subtitleSelfHost: 'Branding und Angaben Ihrer Organisation und Ihr eigenes Konto',
   sections: 'Bereiche der Einstellungen',
   tabBranding: 'Branding & Player',
   tabBrandingShort: 'Branding',
@@ -21,7 +22,13 @@ const settings: Messages<'settings'> = {
   settingsSaved: 'Einstellungen gespeichert',
   failedSave: 'Die Einstellungen konnten nicht gespeichert werden',
   failedLoadSettings: 'Die Einstellungen konnten nicht geladen werden',
-  adminOnly: 'Nur Inhaber und Admins können dies ändern.',
+  membersReadOnly: 'Nur Inhaber und Admins können Branding, Logo und KI-Standards ändern. Wenden Sie sich an eine dieser Personen, wenn etwas geändert werden soll.',
+  billingMembersOnly: 'Nur Inhaber und Admins können die Abrechnung verwalten und den Tarif ändern.',
+  sessionChangedTitle: 'Anderswo angemeldet',
+  sessionChanged: 'Sie haben in einem anderen Tab die Organisation oder das Konto gewechselt. Änderungen hier können nicht gespeichert werden. Laden Sie die Seite neu, um die aktuelle Sitzung zu sehen.',
+  reload: 'Neu laden',
+  refreshFailed: 'Die Einstellungen konnten nicht aktualisiert werden. Sie sehen die zuletzt geladenen Werte.',
+  savedRefreshFailed: 'Gespeichert, aber die neuesten Werte konnten nicht geladen werden. Versuchen Sie es erneut, um sie zu sehen.',
 
   accentTitle: 'Akzentfarbe',
   accentDesc: 'Für Schaltflächen, Links, die Fortschrittsleiste des Players und Hervorhebungen, im Dashboard und auf Ihren öffentlichen Seiten. Hovod passt den Farbton an, damit Text in beiden Designs lesbar bleibt.',
@@ -60,6 +67,9 @@ const settings: Messages<'settings'> = {
   logoTooLarge: 'Dieses Bild ist größer als {size}. Wählen Sie eine kleinere Datei.',
   failedUploadLogo: 'Das Logo konnte nicht hochgeladen werden',
   failedRemoveLogo: 'Das Logo konnte nicht entfernt werden',
+  logoUnreadable: 'Diese Datei ist kein lesbares Bild. Wählen Sie eine andere PNG-, JPEG- oder WebP-Datei.',
+  logoTooManyPixels: 'Dieses Bild hat zu viele Pixel. Verwenden Sie eines mit weniger als 16.384 Pixeln pro Seite.',
+  logoBusy: 'Eine andere Logo-Änderung läuft gerade. Versuchen Sie es gleich noch einmal.',
 
   orgDetails: 'Angaben zur Organisation',
   orgDetailsDesc: 'Der Name erscheint in der Organisationsauswahl, in Einladungen und auf Ihren öffentlichen Seiten.',

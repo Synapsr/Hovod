@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useT } from '../../lib/i18n/index.js';
+import { isLeavingPage, setLeaveAsker } from '../../lib/leave-guard.js';
 import { Button, ConfirmDialog, cn } from '../ui/index.js';
 
 /**
  * While `dirty`, anything that would drop the edits asks first: switching tabs
- * (through `guard`), following an in-app link, Back/Forward, and closing or
- * reloading the browser tab (the browser's own prompt).
+ * (through `guard`), following an in-app link, Back/Forward, switching or
+ * creating an organization and signing out (through `confirmLeave`), and
+ * closing or reloading the browser tab (the browser's own prompt, skipped once
+ * the user already agreed here).
  *
  * The app uses a declarative router, which has no navigation blocker, so links
  * are intercepted before the router sees the click and Back/Forward is undone
@@ -25,10 +28,17 @@ export function useLeaveGuard(dirty: boolean) {
     else setPending({ proceed: action, cancel: onCancel });
   }, [dirty]);
 
+  // Organization switch, creation and sign-out (outside the page): asked before any side effect.
+  useEffect(() => {
+    if (!dirty) return;
+    return setLeaveAsker((proceed) => setPending({ proceed }));
+  }, [dirty]);
+
   // Closing or reloading the browser tab.
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isLeavingPage()) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -130,9 +140,33 @@ export function SaveBar({
   onRevert: () => void;
 }) {
   const { t } = useT();
-  if (!dirty && !saving) return null;
+  const visible = dirty || saving;
+  const barRef = useRef<HTMLDivElement>(null);
+
+  // Toasts rise above the bar while it is shown, so Revert and Save stay reachable.
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!visible || !bar) return;
+    const root = document.documentElement;
+    const update = () => {
+      const offset = parseFloat(getComputedStyle(bar).bottom) || 0;
+      root.style.setProperty('--hv-bottom-bar', `${Math.ceil(bar.offsetHeight + offset)}px`);
+    };
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(bar);
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+      root.style.removeProperty('--hv-bottom-bar');
+    };
+  }, [visible]);
+
+  if (!visible) return null;
   return (
     <div
+      ref={barRef}
       role="region"
       aria-label={t.settings.saveBarLabel}
       className={cn(

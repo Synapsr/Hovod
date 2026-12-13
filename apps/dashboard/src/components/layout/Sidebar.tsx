@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink } from 'react-router-dom';
 import { OrgSwitcher } from './OrgSwitcher.js';
 import { logout } from '../../lib/auth.js';
+import { confirmLeave } from '../../lib/leave-guard.js';
 import { ME_QUERY_KEY, useSubscription } from '../SubscriptionGate.js';
 import { useT, LOCALE_INFO } from '../../lib/i18n/index.js';
 import { useLanguageChoice } from '../../lib/account-locale.js';
@@ -194,7 +195,7 @@ function AccountMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolea
         {t.nav.language}
       </MenuItem>
       <MenuSeparator />
-      <MenuItem icon={<IconLogOut size={16} />} onSelect={logout}>
+      <MenuItem icon={<IconLogOut size={16} />} onSelect={() => confirmLeave(logout)}>
         {t.nav.signOut}
       </MenuItem>
     </DropdownMenu>

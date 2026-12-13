@@ -8,6 +8,8 @@ import { BillingTab } from '../components/settings/BillingTab.js';
 import { BrandingTab } from '../components/settings/BrandingTab.js';
 import { OrganizationTab } from '../components/settings/OrganizationTab.js';
 import { DEFAULT_SETTINGS_TAB, resolveSettingsTab } from '../components/settings/rules.js';
+import { SessionChangedBanner } from '../components/settings/notices.js';
+import { SettingsSessionProvider, useBoundSession } from '../components/settings/session.js';
 import { useLeaveGuard } from '../components/settings/unsaved.js';
 
 /**
@@ -23,6 +25,8 @@ export function SettingsPage() {
   const tab = resolveSettingsTab(searchParams.get('tab'), cloud);
   const [dirty, setDirty] = useState(false);
   const { guard, dialog: leaveDialog } = useLeaveGuard(dirty);
+  // Every write on the page is bound to the account and organization it was loaded for.
+  const session = useBoundSession();
 
   const changeTab = useCallback((next: string) => {
     if (next === tab) return;
@@ -52,25 +56,29 @@ export function SettingsPage() {
     <div className="mx-auto w-full max-w-[1100px]">
       <header className="mb-6">
         <h1 className="text-page-title text-fg">{t.settings.title}</h1>
-        <p className="mt-1 text-sm text-fg-muted">{t.settings.subtitle}</p>
+        <p className="mt-1 text-sm text-fg-muted">{cloud ? t.settings.subtitle : t.settings.subtitleSelfHost}</p>
       </header>
 
-      <Tabs items={items} value={tab} onValueChange={changeTab} label={t.settings.sections}>
-        <TabPanel value="branding" className="pt-6">
-          <BrandingTab onDirtyChange={setDirty} />
-        </TabPanel>
-        <TabPanel value="organization" className="pt-6">
-          <OrganizationTab onDirtyChange={setDirty} />
-        </TabPanel>
-        {cloud && (
-          <TabPanel value="billing" className="pt-6">
-            <BillingTab />
+      {session.changed && <SessionChangedBanner />}
+
+      <SettingsSessionProvider value={session}>
+        <Tabs items={items} value={tab} onValueChange={changeTab} label={t.settings.sections}>
+          <TabPanel value="branding" className="pt-6">
+            <BrandingTab onDirtyChange={setDirty} />
           </TabPanel>
-        )}
-        <TabPanel value="account" className="pt-6">
-          <AccountTab onDirtyChange={setDirty} />
-        </TabPanel>
-      </Tabs>
+          <TabPanel value="organization" className="pt-6">
+            <OrganizationTab onDirtyChange={setDirty} />
+          </TabPanel>
+          {cloud && (
+            <TabPanel value="billing" className="pt-6">
+              <BillingTab />
+            </TabPanel>
+          )}
+          <TabPanel value="account" className="pt-6">
+            <AccountTab onDirtyChange={setDirty} />
+          </TabPanel>
+        </Tabs>
+      </SettingsSessionProvider>
       {leaveDialog}
     </div>
   );

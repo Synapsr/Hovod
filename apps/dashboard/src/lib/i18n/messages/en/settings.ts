@@ -1,6 +1,7 @@
 export default {
   title: 'Settings',
   subtitle: 'Your organization’s branding and details, billing, and your own account',
+  subtitleSelfHost: 'Your organization’s branding and details, and your own account',
   sections: 'Settings sections',
   tabBranding: 'Branding & Player',
   tabBrandingShort: 'Branding',
@@ -20,7 +21,13 @@ export default {
   settingsSaved: 'Settings saved',
   failedSave: 'Couldn’t save the settings',
   failedLoadSettings: 'Couldn’t load the settings',
-  adminOnly: 'Only owners and admins can change this.',
+  membersReadOnly: 'Only owners and admins can change the branding, the logo and the AI defaults. Ask one of them if something needs to change.',
+  billingMembersOnly: 'Only owners and admins can manage billing and change the plan.',
+  sessionChangedTitle: 'Signed in elsewhere',
+  sessionChanged: 'You switched organization or account in another tab, so changes made here can’t be saved. Reload to see the current one.',
+  reload: 'Reload',
+  refreshFailed: 'Couldn’t refresh the settings. You’re seeing the last values loaded.',
+  savedRefreshFailed: 'Saved, but the latest values couldn’t be loaded. Retry to see them.',
 
   // Branding & Player
   accentTitle: 'Accent color',
@@ -60,6 +67,9 @@ export default {
   logoTooLarge: 'This image is larger than {size}. Choose a smaller file.',
   failedUploadLogo: 'Couldn’t upload the logo',
   failedRemoveLogo: 'Couldn’t remove the logo',
+  logoUnreadable: 'This file isn’t a readable image. Choose another PNG, JPEG or WebP file.',
+  logoTooManyPixels: 'This image has too many pixels. Use one under 16,384 pixels per side.',
+  logoBusy: 'Another logo change is in progress. Try again in a moment.',
 
   // Organization
   orgDetails: 'Organization details',

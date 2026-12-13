@@ -3,6 +3,7 @@ import type { Messages } from '../../types.js';
 const settings: Messages<'settings'> = {
   title: 'Configuración',
   subtitle: 'La imagen y los datos de tu organización, la facturación y tu propia cuenta',
+  subtitleSelfHost: 'La imagen y los datos de tu organización, y tu propia cuenta',
   sections: 'Secciones de la configuración',
   tabBranding: 'Marca y reproductor',
   tabBrandingShort: 'Marca',
@@ -21,7 +22,13 @@ const settings: Messages<'settings'> = {
   settingsSaved: 'Configuración guardada',
   failedSave: 'No se pudo guardar la configuración',
   failedLoadSettings: 'No se pudo cargar la configuración',
-  adminOnly: 'Solo los propietarios y administradores pueden cambiar esto.',
+  membersReadOnly: 'Solo los propietarios y administradores pueden cambiar la marca, el logotipo y los valores predeterminados de IA. Pídeselo a uno de ellos si hay que cambiar algo.',
+  billingMembersOnly: 'Solo los propietarios y administradores pueden gestionar la facturación y cambiar de plan.',
+  sessionChangedTitle: 'Sesión cambiada en otra pestaña',
+  sessionChanged: 'Cambiaste de organización o de cuenta en otra pestaña, así que los cambios hechos aquí no se pueden guardar. Recarga para ver la sesión actual.',
+  reload: 'Recargar',
+  refreshFailed: 'No se pudo actualizar la configuración. Ves los últimos valores cargados.',
+  savedRefreshFailed: 'Guardado, pero no se pudieron cargar los valores más recientes. Reintenta para verlos.',
 
   accentTitle: 'Color de acento',
   accentDesc: 'Se usa en botones, enlaces, la barra de progreso del reproductor y los elementos destacados, en el panel y en tus páginas públicas. Hovod ajusta el tono para que el texto siga siendo legible en ambos temas.',
@@ -60,6 +67,9 @@ const settings: Messages<'settings'> = {
   logoTooLarge: 'Esta imagen supera {size}. Elige un archivo más pequeño.',
   failedUploadLogo: 'No se pudo subir el logotipo',
   failedRemoveLogo: 'No se pudo quitar el logotipo',
+  logoUnreadable: 'Este archivo no es una imagen legible. Elige otro archivo PNG, JPEG o WebP.',
+  logoTooManyPixels: 'Esta imagen tiene demasiados píxeles. Usa una de menos de 16 384 píxeles por lado.',
+  logoBusy: 'Hay otro cambio de logotipo en curso. Inténtalo de nuevo en un momento.',
 
   orgDetails: 'Datos de la organización',
   orgDetailsDesc: 'El nombre aparece en el selector de organización, en las invitaciones y en tus páginas públicas.',

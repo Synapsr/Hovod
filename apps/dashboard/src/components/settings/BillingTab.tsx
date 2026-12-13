@@ -3,6 +3,8 @@ import { useBillingPortal } from '../../lib/billing.js';
 import { useT } from '../../lib/i18n/index.js';
 import { useMe } from '../SubscriptionGate.js';
 import { Button, EmptyState, IconCircleAlert, Skeleton } from '../ui/index.js';
+import { RefreshFailed } from './notices.js';
+import { canManageOrg } from './rules.js';
 import { SubscriptionCard } from './SubscriptionCard.js';
 
 /** Plan, usage and the Stripe portal (Hovod Cloud only). */
@@ -16,7 +18,8 @@ export function BillingTab() {
 
   if (isPending) return <Skeleton className="h-72 rounded-lg" aria-busy="true" />;
 
-  if (isError || !me) {
+  // A failed refresh keeps the last loaded plan on screen.
+  if (!me) {
     return (
       <div className="py-12">
         <EmptyState
@@ -36,7 +39,8 @@ export function BillingTab() {
           <Button size="sm" variant="ghost" onClick={() => setError('')}>{t.common.dismiss}</Button>
         </div>
       )}
-      <SubscriptionCard me={me} portal={portalMutation} />
+      {isError && <RefreshFailed onRetry={() => { void refetch(); }} retrying={isFetching} />}
+      <SubscriptionCard me={me} portal={portalMutation} canManage={canManageOrg(me.org.role)} />
     </div>
   );
 }

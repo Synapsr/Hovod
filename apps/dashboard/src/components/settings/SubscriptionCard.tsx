@@ -14,9 +14,12 @@ import type { MeData } from '../../lib/types.js';
 export function SubscriptionCard({
   me,
   portal,
+  canManage = true,
 }: {
   me: MeData;
   portal: ReturnType<typeof useBillingPortal>;
+  /** The Stripe portal is for owners and admins (the API checks it too): members get a note instead. */
+  canManage?: boolean;
 }) {
   const { t, locale } = useT();
   const org = me.org;
@@ -72,24 +75,28 @@ export function SubscriptionCard({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 mt-5">
-        <button
-          type="button"
-          onClick={() => portal.mutate()}
-          disabled={portal.isPending}
-          className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {portal.isPending ? t.billing.opening : t.billing.manageBilling}
-        </button>
-        <button
-          type="button"
-          onClick={() => portal.mutate()}
-          disabled={portal.isPending}
-          className="h-9 px-4 text-sm font-medium rounded-lg border border-border-strong text-fg-secondary hover:bg-surface-raised transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {t.billing.changePlan}
-        </button>
-      </div>
+      {!canManage ? (
+        <p className="mt-5 text-sm text-fg-muted">{t.settings.billingMembersOnly}</p>
+      ) : (
+        <div className="flex flex-wrap gap-2 mt-5">
+          <button
+            type="button"
+            onClick={() => portal.mutate()}
+            disabled={portal.isPending}
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {portal.isPending ? t.billing.opening : t.billing.manageBilling}
+          </button>
+          <button
+            type="button"
+            onClick={() => portal.mutate()}
+            disabled={portal.isPending}
+            className="h-9 px-4 text-sm font-medium rounded-lg border border-border-strong text-fg-secondary hover:bg-surface-raised transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t.billing.changePlan}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

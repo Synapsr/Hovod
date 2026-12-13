@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, INVALID_PASSWORD_CODE } from '../../lib/api.js';
+import { api, ApiError, INVALID_PASSWORD_CODE, SESSION_CHANGED_CODE } from '../../lib/api.js';
 import { useLanguageChoice } from '../../lib/account-locale.js';
 import { setToken } from '../../lib/auth.js';
 import { LOCALE_INFO, useT } from '../../lib/i18n/index.js';
@@ -8,8 +8,10 @@ import type { MeData } from '../../lib/types.js';
 import { LanguageDialog } from '../LanguagePicker.js';
 import { ME_QUERY_KEY, useMe } from '../SubscriptionGate.js';
 import { Avatar, Button, ConfirmDialog, EmptyState, IconCircleAlert, IconLanguages, IconLogOut, Input, Skeleton, useToast } from '../ui/index.js';
+import { RefreshFailed } from './notices.js';
 import { SettingsCard } from './SettingsCard.js';
 import { PASSWORD_MAX, PASSWORD_MIN, passwordProblems } from './rules.js';
+import { useSettingsSession, writeErrorMessage } from './session.js';
 import { SaveBar } from './unsaved.js';
 
 const NAME_MAX = 255;
@@ -31,7 +33,8 @@ export function AccountTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) 
     );
   }
 
-  if (isError || !me) {
+  // The full error screen only when there is nothing to show: a failed refresh keeps the form (and its draft) mounted.
+  if (!me) {
     return (
       <div className="py-12">
         <EmptyState
@@ -43,13 +46,23 @@ export function AccountTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) 
     );
   }
 
-  return <AccountContent me={me} onDirtyChange={onDirtyChange} />;
+  return (
+    <>
+      {isError && (
+        <div className="mb-6">
+          <RefreshFailed onRetry={() => { void refetch(); }} retrying={isFetching} />
+        </div>
+      )}
+      <AccountContent me={me} onDirtyChange={onDirtyChange} />
+    </>
+  );
 }
 
 function AccountContent({ me, onDirtyChange }: { me: MeData; onDirtyChange: (dirty: boolean) => void }) {
   const { t } = useT();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { identity, changed: sessionChanged } = useSettingsSession();
   const [draft, setDraft] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -73,19 +86,23 @@ function AccountContent({ me, onDirtyChange }: { me: MeData; onDirtyChange: (dir
 
   const save = async () => {
     if (!nameDirty || nameError) return;
+    const submitted = draft;
     setSaving(true);
     try {
       const res = await api<{ user: { id: string; name: string | null } }>('/v1/auth/me', {
         method: 'PATCH',
         body: JSON.stringify({ name: name.trim() }),
+        session: identity,
       });
       // The account menu reads the same cache entry.
       queryClient.setQueryData<MeData>(ME_QUERY_KEY, (prev) => (
         prev && prev.user.id === res.user.id ? { ...prev, user: { ...prev.user, name: res.user.name ?? '' } } : prev));
-      revert();
+      // A name typed while the request ran stays as an unsaved change.
+      setDraft((d) => (d === submitted ? null : d));
+      setTouched(false);
       toast({ tone: 'success', title: t.settings.profileSaved });
     } catch (err) {
-      toast({ tone: 'danger', title: t.settings.failedSaveProfile, description: err instanceof Error ? err.message : undefined });
+      toast({ tone: 'danger', title: t.settings.failedSaveProfile, description: writeErrorMessage(err, t) });
     } finally {
       setSaving(false);
     }
@@ -104,7 +121,7 @@ function AccountContent({ me, onDirtyChange }: { me: MeData; onDirtyChange: (dir
         <PasswordCard onDirtyChange={setPasswordDirty} />
         <SessionsCard />
       </div>
-      <SaveBar dirty={nameDirty} saving={saving} canSave={!nameError} onSave={save} onRevert={revert} />
+      <SaveBar dirty={nameDirty} saving={saving} canSave={!nameError && !sessionChanged} onSave={save} onRevert={revert} />
     </>
   );
 }
@@ -193,7 +210,11 @@ function ProfileCard({
 function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
   const { t } = useT();
   const { toast } = useToast();
+  const { identity } = useSettingsSession();
   const formId = useId();
+  const currentRef = useRef<HTMLInputElement>(null);
+  const nextRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -219,12 +240,19 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
     setSubmitted(true);
     setFormError('');
     setCurrentError('');
-    if (current === '' || problems.next || problems.confirm) return;
+    // Focus goes to the first field to fix, once it shows (and announces) its error.
+    const focus = (ref: RefObject<HTMLInputElement>) => { requestAnimationFrame(() => ref.current?.focus()); };
+    const firstInvalid = current === '' ? currentRef : problems.next ? nextRef : problems.confirm ? confirmRef : null;
+    if (firstInvalid) {
+      focus(firstInvalid);
+      return;
+    }
     setSaving(true);
     try {
       const res = await api<{ success: boolean; token: string }>('/v1/auth/change-password', {
         method: 'POST',
         body: JSON.stringify({ currentPassword: current, newPassword: next }),
+        session: identity,
       });
       // Every earlier token is now refused: keep this device signed in with the new one.
       setToken(res.token);
@@ -236,6 +264,9 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && err.code === INVALID_PASSWORD_CODE) {
         setCurrentError(t.settings.wrongCurrentPassword);
+        focus(currentRef);
+      } else if (err instanceof ApiError && err.code === SESSION_CHANGED_CODE) {
+        setFormError(t.settings.sessionChanged);
       } else if (err instanceof ApiError && err.status === 429) {
         setFormError(t.settings.tooManyAttempts);
       } else {
@@ -252,9 +283,12 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
         {/* Lets password managers pair the new password with the account. */}
         <input type="text" name="username" autoComplete="username" className="hidden" tabIndex={-1} aria-hidden="true" readOnly value="" />
         <Input
+          ref={currentRef}
           label={t.settings.currentPassword}
           type="password"
           autoComplete="current-password"
+          // Locked while the change is sent: success clears exactly what was sent.
+          disabled={saving}
           value={current}
           onChange={(e) => { setCurrent(e.target.value); setCurrentError(''); }}
           error={currentError || missingCurrent}
@@ -262,9 +296,11 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
         />
         <div className="grid gap-5 md:grid-cols-2">
           <Input
+            ref={nextRef}
             label={t.settings.newPassword}
             type="password"
             autoComplete="new-password"
+            disabled={saving}
             value={next}
             maxLength={PASSWORD_MAX + 1}
             onChange={(e) => setNext(e.target.value)}
@@ -272,9 +308,11 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
             error={nextError}
           />
           <Input
+            ref={confirmRef}
             label={t.settings.confirmPassword}
             type="password"
             autoComplete="new-password"
+            disabled={saving}
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             error={confirmError}
@@ -295,14 +333,16 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
 function SessionsCard() {
   const { t } = useT();
   const { toast } = useToast();
+  const { identity } = useSettingsSession();
   const [confirming, setConfirming] = useState(false);
 
   const signOutOthers = async () => {
     try {
-      const res = await api<{ success: boolean; token: string }>('/v1/auth/logout-all', { method: 'POST', body: '{}' });
+      const res = await api<{ success: boolean; token: string }>('/v1/auth/logout-all', { method: 'POST', body: '{}', session: identity });
       setToken(res.token);
     } catch (err) {
-      throw new Error(err instanceof Error && err.message ? `${t.settings.failedSignOutOthers}: ${err.message}` : t.settings.failedSignOutOthers);
+      const message = writeErrorMessage(err, t);
+      throw new Error(message ? `${t.settings.failedSignOutOthers}: ${message}` : t.settings.failedSignOutOthers);
     }
     setConfirming(false);
     toast({ tone: 'success', title: t.settings.signedOutOthers });

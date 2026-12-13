@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from 'react';
+import { useId } from 'react';
 import { DEFAULT_ORG_ACCENT, HOVOD_DEFAULT_ACCENT, isCustomAccent } from '../../lib/accent.js';
 import { useT } from '../../lib/i18n/index.js';
 import { cn, fieldClasses, IconCheck } from '../ui/index.js';
-import { HEX_RE, normalizeHexInput } from './rules.js';
+import { HEX_RE } from './rules.js';
 
 // The first entry is the stored default: it shows the Hovod accent.
 const PRESETS = [
@@ -18,25 +18,32 @@ const PRESETS = [
 
 /**
  * Preset swatches, the native colour picker and a hex field. Everything wraps,
- * so nothing overflows on a 360 px screen. `value` is always a complete hex;
- * the field keeps partial input to itself until it is a full colour.
+ * so nothing overflows on a 360 px screen. `value` is always a complete hex
+ * (swatches, picker, preview); `text` is the field's own text, which may be a
+ * partial colour the parent keeps in its draft so it is never saved as is.
  */
-export function AccentPicker({ value, onChange, disabled }: { value: string; onChange: (hex: string) => void; disabled?: boolean }) {
+export function AccentPicker({
+  value,
+  text,
+  showError,
+  onPick,
+  onText,
+  onBlur,
+  disabled,
+}: {
+  value: string;
+  text: string;
+  /** Show the error for an incomplete colour (after leaving the field or trying to save). */
+  showError: boolean;
+  onPick: (hex: string) => void;
+  onText: (raw: string) => void;
+  onBlur: () => void;
+  disabled?: boolean;
+}) {
   const { t } = useT();
   const id = useId();
   const current = value.toLowerCase();
-  const isDefault = current === DEFAULT_ORG_ACCENT;
-  // The stored default stands for the Hovod accent: the field shows it empty.
-  const [text, setText] = useState(isDefault ? '' : current);
-  const [touched, setTouched] = useState(false);
-
-  // Follow changes made elsewhere (swatches, native picker, Revert).
-  useEffect(() => {
-    setText((prev) => (prev.toLowerCase() === current ? prev : isDefault ? '' : current));
-    setTouched(false);
-  }, [current, isDefault]);
-
-  const invalid = touched && text !== '' && !HEX_RE.test(text);
+  const invalid = showError && text !== '' && !HEX_RE.test(text);
   const isPreset = PRESETS.includes(current);
 
   return (
@@ -50,7 +57,7 @@ export function AccentPicker({ value, onChange, disabled }: { value: string; onC
               key={c}
               type="button"
               disabled={disabled}
-              onClick={() => onChange(c)}
+              onClick={() => onPick(c)}
               aria-pressed={selected}
               aria-label={label}
               title={label}
@@ -87,7 +94,7 @@ export function AccentPicker({ value, onChange, disabled }: { value: string; onC
             data-focus-ring="parent"
             disabled={disabled}
             value={isCustomAccent(current) ? current : HOVOD_DEFAULT_ACCENT}
-            onChange={(e) => onChange(e.target.value.toLowerCase())}
+            onChange={(e) => onPick(e.target.value.toLowerCase())}
             className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
           />
         </label>
@@ -105,17 +112,8 @@ export function AccentPicker({ value, onChange, disabled }: { value: string; onC
             placeholder={t.settings.hexPlaceholder}
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? `${id}-hex-error` : `${id}-hex-hint`}
-            onChange={(e) => {
-              if (e.target.value === '') {
-                setText('');
-                return;
-              }
-              const next = normalizeHexInput(e.target.value);
-              if (next === null) return;
-              setText(next);
-              if (HEX_RE.test(next)) onChange(next.toLowerCase());
-            }}
-            onBlur={() => setTouched(true)}
+            onChange={(e) => onText(e.target.value)}
+            onBlur={onBlur}
             className={cn(fieldClasses, 'h-[38px] px-3 font-mono text-[13px] uppercase placeholder:normal-case')}
           />
           {invalid ? (

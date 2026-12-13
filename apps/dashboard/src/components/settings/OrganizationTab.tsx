@@ -1,15 +1,16 @@
 import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api.js';
-import { getUser } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n/index.js';
 import { useServerConfig } from '../../lib/server-config.js';
 import { useSettings } from '../../lib/settings-context.js';
 import type { PlatformSettings } from '../../lib/types.js';
 import { ME_QUERY_KEY, useSubscription } from '../SubscriptionGate.js';
 import { Badge, Button, CopyField, EmptyState, IconCircleAlert, IconCircleCheck, IconInfo, Input, Skeleton, Switch, useToast } from '../ui/index.js';
+import { LoadFailed, ReadOnlyNotice, RefreshFailed } from './notices.js';
+import { canManageOrg, settleDraft } from './rules.js';
+import { useSettingsSession, writeErrorMessage } from './session.js';
 import { SettingsCard } from './SettingsCard.js';
-import { canManageOrg } from './rules.js';
 import { SaveBar } from './unsaved.js';
 
 interface OrgData {
@@ -28,17 +29,20 @@ const NAME_MAX = 255;
 
 /**
  * Name, slug and ID of the organization, and the AI defaults for new uploads
- * with the server's real AI status. One save bar for both.
+ * with the server's real AI status. One save bar for both, shown to owners and
+ * admins only: members see the same values read-only.
  */
 export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
   const { t } = useT();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const orgId = getUser()?.org;
+  const { identity, changed: sessionChanged } = useSettingsSession();
+  const orgId = identity?.orgId;
   const { me } = useSubscription();
-  const { settings, loading: settingsLoading, refetch: refetchSettings } = useSettings();
-  const canEditName = canManageOrg(me?.org.role);
+  const { settings, loading: settingsLoading, loaded: settingsLoaded, error: settingsError, refetch: refetchSettings, replace } = useSettings();
+  const canEdit = canManageOrg(me?.org.role);
   const nameId = useId();
+  const [retrying, setRetrying] = useState(false);
 
   const orgQuery = useQuery({
     queryKey: ['org-settings', orgId],
@@ -51,15 +55,16 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
   const [saving, setSaving] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
 
-  const name = draft.name ?? org?.name ?? '';
-  const aiAutoTranscribe = draft.aiAutoTranscribe ?? settings.aiAutoTranscribe;
-  const aiAutoChapter = draft.aiAutoChapter ?? settings.aiAutoChapter;
+  const effective = canEdit ? draft : {};
+  const name = effective.name ?? org?.name ?? '';
+  const aiAutoTranscribe = effective.aiAutoTranscribe ?? settings.aiAutoTranscribe;
+  const aiAutoChapter = effective.aiAutoChapter ?? settings.aiAutoChapter;
 
   const nameChanged = !!org && name.trim() !== org.name;
   const settingsChanges: Partial<PlatformSettings> = {};
   if (aiAutoTranscribe !== settings.aiAutoTranscribe) settingsChanges.aiAutoTranscribe = aiAutoTranscribe;
   if (aiAutoChapter !== settings.aiAutoChapter) settingsChanges.aiAutoChapter = aiAutoChapter;
-  const dirty = nameChanged || Object.keys(settingsChanges).length > 0;
+  const dirty = canEdit && (nameChanged || Object.keys(settingsChanges).length > 0);
   const nameError = nameChanged && name.trim() === '' ? t.settings.nameRequired : '';
 
   useEffect(() => {
@@ -77,25 +82,28 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
     setSaving(true);
     const failures: string[] = [];
     // Two endpoints: a failure on one keeps its draft and still saves the other.
+    // Each success drops only what it sent, so edits made meanwhile stay unsaved.
     if (nameChanged) {
+      const submittedName = draft.name;
       try {
-        const saved = await api<OrgData>(`/v1/orgs/${orgId}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) });
+        const saved = await api<OrgData>(`/v1/orgs/${orgId}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }), session: identity });
         queryClient.setQueryData(['org-settings', orgId], saved);
-        setDraft(({ name: _name, ...rest }) => rest);
+        setDraft((d) => settleDraft(d, { name: submittedName }));
         // The org switcher and the account menu show the name too.
         void queryClient.invalidateQueries({ queryKey: ['orgs'] });
         void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
       } catch (err) {
-        failures.push(err instanceof Error ? err.message : t.settings.failedUpdateName);
+        failures.push(writeErrorMessage(err, t) ?? t.settings.failedUpdateName);
       }
     }
-    if (Object.keys(settingsChanges).length > 0) {
+    const submittedSettings = { ...settingsChanges };
+    if (Object.keys(submittedSettings).length > 0) {
       try {
-        await api<PlatformSettings>('/v1/settings', { method: 'PATCH', body: JSON.stringify(settingsChanges) });
-        await refetchSettings();
-        setDraft(({ aiAutoTranscribe: _a, aiAutoChapter: _c, ...rest }) => rest);
+        const saved = await api<PlatformSettings>('/v1/settings', { method: 'PATCH', body: JSON.stringify(submittedSettings), session: identity });
+        replace(saved);
+        setDraft((d) => settleDraft(d, submittedSettings));
       } catch (err) {
-        failures.push(err instanceof Error ? err.message : t.settings.failedSave);
+        failures.push(writeErrorMessage(err, t) ?? t.settings.failedSave);
       }
     }
     setSaving(false);
@@ -107,6 +115,12 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
     }
   };
 
+  const retrySettings = async () => {
+    setRetrying(true);
+    await refetchSettings();
+    setRetrying(false);
+  };
+
   if (orgQuery.isPending || settingsLoading) {
     return (
       <div className="space-y-6" aria-busy="true">
@@ -116,7 +130,7 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
     );
   }
 
-  if (orgQuery.isError || !org) {
+  if (!org) {
     return (
       <div className="py-12">
         <EmptyState
@@ -128,9 +142,15 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
     );
   }
 
+  // Without the real AI defaults, editing would start from defaults posing as settings.
+  if (!settingsLoaded) return <LoadFailed onRetry={retrySettings} retrying={retrying} />;
+
   return (
     <>
       <div className="space-y-6">
+        {!canEdit && <ReadOnlyNotice />}
+        {settingsError && <RefreshFailed onRetry={retrySettings} retrying={retrying} />}
+        {orgQuery.isError && <RefreshFailed onRetry={() => { void orgQuery.refetch(); }} retrying={orgQuery.isFetching} />}
         <SettingsCard title={t.settings.orgDetails} description={t.settings.orgDetailsDesc}>
           <div className="grid gap-5 md:grid-cols-2">
             <Input
@@ -139,10 +159,9 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
               value={name}
               maxLength={NAME_MAX}
               autoComplete="organization"
-              readOnly={!canEditName}
-              hint={canEditName ? undefined : t.settings.adminOnly}
+              readOnly={!canEdit}
               error={nameTouched ? nameError : ''}
-              onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+              onChange={(e) => { if (canEdit) setDraft((d) => ({ ...d, name: e.target.value })); }}
               onBlur={() => setNameTouched(true)}
             />
             <Input label={t.settings.slug} value={org.slug} readOnly hint={t.settings.slugHint} className="font-mono text-[13px]" />
@@ -158,12 +177,15 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
         <AiDefaults
           transcribe={aiAutoTranscribe}
           chapter={aiAutoChapter}
+          readOnly={!canEdit}
           onTranscribe={(v) => setDraft((d) => ({ ...d, aiAutoTranscribe: v }))}
           onChapter={(v) => setDraft((d) => ({ ...d, aiAutoChapter: v }))}
         />
       </div>
 
-      <SaveBar dirty={dirty} saving={saving} canSave={!nameError} onSave={save} onRevert={revert} />
+      {canEdit && (
+        <SaveBar dirty={dirty} saving={saving} canSave={!nameError && !sessionChanged} onSave={save} onRevert={revert} />
+      )}
     </>
   );
 }
@@ -176,11 +198,13 @@ export function OrganizationTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
 function AiDefaults({
   transcribe,
   chapter,
+  readOnly,
   onTranscribe,
   onChapter,
 }: {
   transcribe: boolean;
   chapter: boolean;
+  readOnly: boolean;
   onTranscribe: (v: boolean) => void;
   onChapter: (v: boolean) => void;
 }) {
@@ -210,14 +234,14 @@ function AiDefaults({
       <div className="space-y-5">
         <Switch
           checked={aiAvailable && transcribe}
-          disabled={!aiAvailable}
+          disabled={!aiAvailable || readOnly}
           onCheckedChange={onTranscribe}
           label={t.settings.autoTranscribe}
           description={t.settings.autoTranscribeDesc}
         />
         <Switch
           checked={chaptersAvailable && chapter}
-          disabled={!chaptersAvailable}
+          disabled={!chaptersAvailable || readOnly}
           onCheckedChange={onChapter}
           label={t.settings.autoChapter}
           description={known && config.aiAvailable && !config.chaptersAvailable ? t.settings.chaptersNotConfigured : t.settings.autoChapterDesc}

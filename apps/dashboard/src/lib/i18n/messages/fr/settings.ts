@@ -3,6 +3,7 @@ import type { Messages } from '../../types.js';
 const settings: Messages<'settings'> = {
   title: 'Paramètres',
   subtitle: 'L’identité visuelle et les informations de votre organisation, la facturation et votre compte',
+  subtitleSelfHost: 'L’identité visuelle et les informations de votre organisation, et votre compte',
   sections: 'Sections des paramètres',
   tabBranding: 'Marque et lecteur',
   tabBrandingShort: 'Marque',
@@ -21,7 +22,13 @@ const settings: Messages<'settings'> = {
   settingsSaved: 'Paramètres enregistrés',
   failedSave: 'Impossible d’enregistrer les paramètres',
   failedLoadSettings: 'Impossible de charger les paramètres',
-  adminOnly: 'Seuls les propriétaires et les administrateurs peuvent modifier ce champ.',
+  membersReadOnly: 'Seuls les propriétaires et les administrateurs peuvent modifier l’image de marque, le logo et les réglages IA par défaut. Demandez à l’un d’eux si quelque chose doit changer.',
+  billingMembersOnly: 'Seuls les propriétaires et les administrateurs peuvent gérer la facturation et changer d’offre.',
+  sessionChangedTitle: 'Session changée ailleurs',
+  sessionChanged: 'Vous avez changé d’organisation ou de compte dans un autre onglet : les modifications faites ici ne peuvent pas être enregistrées. Rechargez pour voir la session actuelle.',
+  reload: 'Recharger',
+  refreshFailed: 'Impossible d’actualiser les paramètres. Les dernières valeurs chargées sont affichées.',
+  savedRefreshFailed: 'Enregistré, mais les dernières valeurs n’ont pas pu être chargées. Réessayez pour les voir.',
 
   accentTitle: 'Couleur d’accent',
   accentDesc: 'Utilisée pour les boutons, les liens, la barre de progression du lecteur et les éléments mis en avant, dans le tableau de bord et sur vos pages publiques. Hovod ajuste la teinte pour que le texte reste lisible dans les deux thèmes.',
@@ -60,6 +67,9 @@ const settings: Messages<'settings'> = {
   logoTooLarge: 'Cette image dépasse {size}. Choisissez un fichier plus léger.',
   failedUploadLogo: 'Impossible d’importer le logo',
   failedRemoveLogo: 'Impossible de supprimer le logo',
+  logoUnreadable: 'Ce fichier n’est pas une image lisible. Choisissez un autre fichier PNG, JPEG ou WebP.',
+  logoTooManyPixels: 'Cette image a trop de pixels. Utilisez une image de moins de 16 384 pixels de côté.',
+  logoBusy: 'Un autre changement de logo est en cours. Réessayez dans un instant.',
 
   orgDetails: 'Informations de l’organisation',
   orgDetailsDesc: 'Le nom apparaît dans le sélecteur d’organisation, dans les invitations et sur vos pages publiques.',
