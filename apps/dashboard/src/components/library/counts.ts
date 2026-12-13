@@ -17,6 +17,13 @@ export const STATUS_QUERY = {
 /** Every status that is not ready, `created` included. */
 export const NOT_READY = ['created', ...STATUS_QUERY.processing, 'error'];
 
+/**
+ * What a list request asks the API to add: each video's 30-day views always,
+ * and the per-tab totals on the request that checks whether the API sorts and
+ * counts. APIs without these options ignore the parameter.
+ */
+export const listInclude = (probe: boolean): string => (probe ? 'counts,views' : 'views');
+
 /** The API's `sort` value for each library order. */
 export const SORT_PARAM: Record<SortKey, string> = {
   newest: '-created_at',

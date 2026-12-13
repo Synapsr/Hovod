@@ -9,7 +9,7 @@ import { plural } from '../src/components/library/plural.ts';
 import { createTransferMeter } from '../src/components/upload/transfer.ts';
 import { isImportableUrl, isVideoSitePage } from '../src/components/upload/url.ts';
 import { MAX_TITLE_LENGTH, clampTitle, titleFromFileName, titleFromUrl } from '../src/components/upload/title.ts';
-import { NOT_READY, SORT_PARAM, STATUS_QUERY, countFromRows, readCounts } from '../src/components/library/counts.ts';
+import { NOT_READY, SORT_PARAM, STATUS_QUERY, countFromRows, listInclude, readCounts } from '../src/components/library/counts.ts';
 import type { Asset } from '../src/lib/types.ts';
 
 test('progress: nothing to show before processing, 100 once ready', () => {
@@ -145,4 +145,10 @@ test('tabs: server counts are used only when complete', () => {
   assert.equal(readCounts({ all: 7, ready: '4', processing: 1, error: 1 }), null);
   assert.equal(readCounts({ all: 7, ready: 4, processing: -1, error: 1 }), null);
   assert.deepEqual(SORT_PARAM, { newest: '-created_at', oldest: 'created_at', title: 'title', duration: '-duration' });
+});
+
+test('list requests always ask for 30-day views, and for the tab totals when probing', () => {
+  assert.equal(listInclude(false), 'views');
+  assert.equal(listInclude(true), 'counts,views');
+  assert.deepEqual(listInclude(true).split(','), ['counts', 'views']);
 });

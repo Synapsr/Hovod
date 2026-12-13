@@ -4,7 +4,7 @@ import { api, apiEnvelope, ApiError, type PaginatedResponse, type Pagination } f
 import { getCurrentOrgId } from '../../lib/auth.js';
 import type { Asset, AssetDetail, OverviewAnalytics } from '../../lib/types.js';
 import type { SortKey, StatusFilter } from './params.js';
-import { MOVING, NOT_READY, SORT_PARAM, STATUS_QUERY, countFromRows, readCounts, type ServerCounts } from './counts.js';
+import { MOVING, NOT_READY, SORT_PARAM, STATUS_QUERY, countFromRows, listInclude, readCounts, type ServerCounts } from './counts.js';
 import { sortAssets } from './sort.js';
 
 export const POLL_INTERVAL = 5000;
@@ -80,14 +80,14 @@ export function useAssetList({ status, q, sort, locale, keepPolling }: { status:
       const cursor = typeof pageParam === 'string' ? pageParam : undefined;
       const base = { status: statusParam, q: q || undefined };
       if (sort === 'newest') {
-        return fetchList({ ...base, limit: String(PAGE_SIZE), cursor });
+        return fetchList({ ...base, include: listInclude(false), limit: String(PAGE_SIZE), cursor });
       }
       if (serverLists !== false) {
         const probe = serverLists === null && !cursor;
         const res = await fetchList({
           ...base,
           sort: SORT_PARAM[sort],
-          include: probe ? 'counts' : undefined,
+          include: listInclude(probe),
           limit: String(PAGE_SIZE),
           cursor,
         });
