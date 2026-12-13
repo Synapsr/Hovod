@@ -22,9 +22,17 @@ const listAssetsQuery = z.object({
     .optional(),
   sourceType: z.enum([SOURCE_TYPE.UPLOAD, SOURCE_TYPE.URL]).optional(),
   limit: z.coerce.number().int().min(1).max(LIST_MAX_LIMIT).optional(),
-  cursor: z.string().max(512).optional(),
+  sort: z.enum(['created_at', '-created_at', 'title', '-title', 'duration', '-duration', 'views', '-views'])
+    .default('-created_at'),
+  include: z.string().max(64).transform((value) => value.split(',').map((part) => part.trim()))
+    .pipe(z.array(z.enum(['counts', 'views']))).optional(),
+  // A 255-character title can exceed 512 bytes after JSON and base64url encoding.
+  cursor: z.string().min(1).max(3072).regex(/^[A-Za-z0-9_-]+$/).optional(),
   fields: z.enum(['default', 'full']).optional(),
-});
+}).refine(
+  ({ sort, cursor }) => sort === 'title' || sort === '-title' || !cursor || cursor.length <= 512,
+  { path: ['cursor'], message: 'Cursor is too long' },
+);
 
 // Keep entries as pairs: metadata keys (including dots and quotes) are literal
 // object keys, not JSON paths. The limits match custom-metadata writes.

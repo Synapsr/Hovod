@@ -410,6 +410,18 @@ console.log('\n[B] ingestion → read model');
   await pool.end();
 }
 
+console.log('\n[C] asset list pagination, counts and views');
+{
+  const { checkAssetList } = await import('./asset-list-checks.mjs');
+  const { db, pool } = createDb(dbUrl('hovod_wpa_ingest'));
+  try {
+    await checkAssetList(db);
+    console.log('  ok   all eight sorts, filters and analytics');
+  } finally {
+    await pool.end();
+  }
+}
+
 const cleanup = await mysql.createConnection(rootUrl);
 for (const db of ['hovod_wpa_legacy', 'hovod_wpa_ingest']) await cleanup.query(`DROP DATABASE IF EXISTS \`${db}\``);
 await cleanup.end();

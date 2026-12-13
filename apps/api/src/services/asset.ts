@@ -1,3 +1,4 @@
+import type { AssetListQuery } from './asset-list.js';
 import { eq, and } from 'drizzle-orm';
 import { assets } from '@hovod/db';
 import { S3_PATHS } from '@hovod/db';
@@ -50,31 +51,47 @@ export function getSourceKey(assetId: string): string {
 
 /* ─── Keyset pagination ──────────────────────────────────── */
 
-/** Position in the `(created_at DESC, id DESC)` ordering of a list page. */
-export interface AssetCursor {
-  /** `created_at` of the last row of the previous page, as an ISO string. */
-  createdAt: string;
-  /** `id` of that same row — breaks ties between rows sharing a timestamp. */
+type Sort = AssetListQuery['sort'];
+interface AssetCursor {
+  key: string | number | null;
   id: string;
 }
 
-/** Encode a cursor as an opaque base64url token. */
-export function encodeCursor(cursor: AssetCursor): string {
-  return Buffer.from(JSON.stringify([cursor.createdAt, cursor.id]), 'utf8').toString('base64url');
+/** Preserve the original two-element token for newest-first clients. */
+export function encodeCursor({ key, id }: AssetCursor, sort: Sort): string {
+  const values = sort === '-created_at' ? [key, id] : [sort, key, id];
+  return Buffer.from(JSON.stringify(values)).toString('base64url');
 }
 
-/** Decode a cursor token. Returns null for anything that is not one we issued. */
-export function decodeCursor(token: string): AssetCursor | null {
-  if (!token || token.length > 512) return null;
+export function decodeCursor(token: string, sort: Sort): AssetCursor | null {
   try {
-    const parsed = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')) as unknown;
-    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
-    const [createdAt, id] = parsed as [unknown, unknown];
-    if (typeof createdAt !== 'string' || typeof id !== 'string') return null;
-    if (!id || id.length > 36) return null;
-    const date = new Date(createdAt);
-    if (Number.isNaN(date.getTime())) return null;
-    return { createdAt, id };
+    const bytes = Buffer.from(token, 'base64url');
+    if (bytes.toString('base64url') !== token) return null;
+    const values: unknown = JSON.parse(bytes.toString('utf8'));
+    if (!Array.isArray(values)) return null;
+    if (sort !== '-created_at' && values.shift() !== sort) return null;
+    if (values.length !== 2) return null;
+    const [key, id] = values;
+    if (typeof id !== 'string' || !id || id.length > 36) return null;
+    switch (sort) {
+      case 'created_at':
+      case '-created_at':
+        if (typeof key !== 'string' || new Date(key).toISOString() !== key) return null;
+        break;
+      case 'title':
+      case '-title':
+        if (typeof key !== 'string' || [...key].length > 255) return null;
+        break;
+      case 'duration':
+      case '-duration':
+        if (key === null) break;
+        if (!Number.isSafeInteger(key) || key < 0) return null;
+        break;
+      case 'views':
+      case '-views':
+        if (!Number.isSafeInteger(key) || key < 0) return null;
+    }
+    return { key, id };
   } catch {
     return null;
   }
