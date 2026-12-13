@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -10,11 +10,30 @@ interface RichTextEditorProps {
   onChange: (html: string) => void;
   placeholder?: string;
   maxLength?: number;
+  /** Id of the visible label of the field (the editor is named by it). */
+  labelledBy?: string;
 }
 
-export function RichTextEditor({ value, onChange, placeholder, maxLength }: RichTextEditorProps) {
+/** Only web and mail links: anything else (`javascript:`…) is refused. */
+function safeHref(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
+  try {
+    const url = new URL(withScheme);
+    return ['http:', 'https:', 'mailto:'].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function RichTextEditor({ value, onChange, placeholder, maxLength, labelledBy }: RichTextEditorProps) {
   const { t } = useT();
   const effectivePlaceholder = placeholder ?? t.richText.placeholder;
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState(false);
+  const linkId = useId();
 
   const editor = useEditor({
     extensions: [
@@ -24,6 +43,8 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
         code: false,
         blockquote: false,
         horizontalRule: false,
+        // Configured on its own below (StarterKit 3 bundles one too).
+        link: false,
       }),
       Link.configure({
         openOnClick: false,
@@ -42,6 +63,9 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
       attributes: {
         // The bordered box around the toolbar and the text shows the focus.
         'data-focus-ring': 'parent',
+        role: 'textbox',
+        'aria-multiline': 'true',
+        ...(labelledBy ? { 'aria-labelledby': labelledBy } : { 'aria-label': effectivePlaceholder }),
         class: 'outline-none min-h-[80px] max-h-[200px] overflow-y-auto px-3 py-2 text-sm text-fg prose prose-sm prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5',
       },
       handleKeyDown: maxLength ? (_view, event) => {
@@ -66,26 +90,43 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
     editor.commands.setContent(value || '', { emitUpdate: false });
   }, [value, editor]);
 
-  const addLink = useCallback(() => {
+  const openLink = useCallback(() => {
     if (!editor) return;
-    const prev = editor.getAttributes('link').href;
-    const url = window.prompt('URL', prev || 'https://');
-    if (url === null) return;
-    if (url === '') {
-      editor.chain().focus().extendMarkRange('link').unsetLink().run();
-    } else {
-      editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
-    }
+    setLinkDraft(editor.getAttributes('link').href || '');
+    setLinkError(false);
+    setLinkOpen(true);
   }, [editor]);
+
+  const closeLink = useCallback(() => {
+    setLinkOpen(false);
+    editor?.commands.focus();
+  }, [editor]);
+
+  const applyLink = useCallback((e: FormEvent) => {
+    e.preventDefault();
+    if (!editor) return;
+    if (!linkDraft.trim()) {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+      setLinkOpen(false);
+      return;
+    }
+    const href = safeHref(linkDraft);
+    if (!href) {
+      setLinkError(true);
+      return;
+    }
+    editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+    setLinkOpen(false);
+  }, [editor, linkDraft]);
 
   if (!editor) return null;
 
   const charCount = editor.state.doc.textContent.length;
 
   return (
-    <div className="bg-surface-raised/60 border border-border-strong rounded-lg focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring transition-colors">
+    <div className="bg-surface border border-border-strong rounded-md focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring transition-colors">
       {/* Toolbar */}
-      <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-border-strong/40">
+      <div role="toolbar" aria-label={t.richText.formatting} className="flex items-center gap-0.5 px-2 py-1.5 border-b border-border-strong/40">
         <ToolbarButton
           active={editor.isActive('bold')}
           onClick={() => editor.chain().focus().toggleBold().run()}
@@ -126,8 +167,10 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
         <div className="w-px h-4 bg-surface-hover/40 mx-1" />
         <ToolbarButton
           active={editor.isActive('link')}
-          onClick={addLink}
+          onClick={openLink}
           title={t.richText.link}
+          expanded={linkOpen}
+          controls={linkId}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
@@ -135,11 +178,45 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
           </svg>
         </ToolbarButton>
         {maxLength && (
-          <span className={`ml-auto text-[10px] tabular-nums ${charCount > maxLength * 0.9 ? 'text-warning' : 'text-fg-faint'}`}>
-            {maxLength - charCount}
+          <span className={`ml-auto text-[11px] tabular-nums ${charCount > maxLength * 0.9 ? 'text-warning' : 'text-fg-subtle'}`}>
+            <span aria-hidden="true">{maxLength - charCount}</span>
+            <span className="sr-only">{t.richText.charactersLeft.replace('{count}', String(maxLength - charCount))}</span>
           </span>
         )}
       </div>
+
+      {linkOpen && (
+        <form id={linkId} onSubmit={applyLink} className="flex flex-wrap items-center gap-2 px-2 py-2 border-b border-border-strong/40">
+          <input
+            type="text"
+            inputMode="url"
+            value={linkDraft}
+            onChange={(e) => { setLinkDraft(e.target.value); setLinkError(false); }}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLink(); } }}
+            placeholder="https://"
+            aria-label={t.richText.linkAddress}
+            aria-invalid={linkError || undefined}
+            autoFocus
+            className="h-8 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2.5 text-sm text-fg placeholder:text-fg-faint aria-[invalid=true]:border-danger"
+          />
+          <button type="submit" className="h-8 rounded-md bg-accent px-3 text-[13px] font-semibold text-accent-foreground hover:bg-accent-hover">
+            {t.richText.applyLink}
+          </button>
+          {editor.isActive('link') && (
+            <button
+              type="button"
+              onClick={() => { editor.chain().focus().extendMarkRange('link').unsetLink().run(); setLinkOpen(false); }}
+              className="h-8 rounded-md px-2.5 text-[13px] font-semibold text-fg-muted hover:bg-surface-hover hover:text-fg"
+            >
+              {t.richText.removeLink}
+            </button>
+          )}
+          <button type="button" onClick={closeLink} className="h-8 rounded-md px-2.5 text-[13px] font-semibold text-fg-muted hover:bg-surface-hover hover:text-fg">
+            {t.common.cancel}
+          </button>
+          {linkError && <p role="alert" className="basis-full text-xs font-semibold text-danger">{t.richText.invalidLink}</p>}
+        </form>
+      )}
 
       {/* Editor */}
       <EditorContent editor={editor} />
@@ -153,11 +230,15 @@ function ToolbarButton({
   active,
   onClick,
   title,
+  expanded,
+  controls,
   children,
 }: {
   active: boolean;
   onClick: () => void;
   title: string;
+  expanded?: boolean;
+  controls?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -165,7 +246,11 @@ function ToolbarButton({
       type="button"
       onClick={onClick}
       title={title}
-      className={`w-7 h-7 flex items-center justify-center rounded transition-colors cursor-pointer ${
+      aria-label={title}
+      aria-pressed={expanded === undefined ? active : undefined}
+      aria-expanded={expanded}
+      aria-controls={expanded ? controls : undefined}
+      className={`w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer ${
         active
           ? 'bg-surface-hover text-fg'
           : 'text-fg-subtle hover:text-fg hover:bg-surface-hover/50'

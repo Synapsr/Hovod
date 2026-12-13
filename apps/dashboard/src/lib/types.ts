@@ -39,6 +39,8 @@ export interface AssetPublicSettings {
 }
 
 export interface AssetDetail extends Asset {
+  /** Bytes the video occupies on the storage (source and outputs), once known. */
+  storageBytes?: number;
   renditions: Rendition[];
   currentStep?: string | null;
   aiJob?: AiJobInfo | null;

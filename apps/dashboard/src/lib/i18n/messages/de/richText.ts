@@ -7,6 +7,12 @@ const richText: Messages<'richText'> = {
   numberedList: 'Nummerierte Liste',
   link: 'Link',
   placeholder: 'Beschreibung hinzufügen...',
+  formatting: 'Formatierung',
+  linkAddress: 'Linkadresse',
+  applyLink: 'Übernehmen',
+  removeLink: 'Link entfernen',
+  invalidLink: 'Geben Sie eine Webadresse (https://…) oder einen E-Mail-Link (mailto:…) ein.',
+  charactersLeft: 'Noch {count} Zeichen',
 };
 
 export default richText;

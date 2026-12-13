@@ -1,7 +1,6 @@
 import type { Messages } from '../../types.js';
 
 const share: Messages<'share'> = {
-  embedVideo: 'Video einbetten',
   embedPreview: 'Einbettungsvorschau',
   accentColor: 'Akzentfarbe',
   titleOverlay: 'Titeleinblendung',
@@ -26,6 +25,20 @@ const share: Messages<'share'> = {
   colorRose: 'Rosa',
   colorPurple: 'Lila',
   colorWhite: 'Weiß',
+  title: 'Teilen und einbetten',
+  tabLink: 'Link',
+  tabEmbed: 'Einbetten',
+  linkIntro: 'Alle mit diesem Link können das Video auf seiner öffentlichen Seite ansehen.',
+  watchPageLink: 'Link zur öffentlichen Seite',
+  openPage: 'Seite öffnen',
+  onPublicPage: 'Auf der öffentlichen Seite',
+  on: 'an',
+  off: 'aus',
+  publicOptionsHint: 'Ändern Sie dies im Tab „Übersicht“ des Videos.',
+  autoplayMutedHint: 'Browser starten ein Video nur von selbst, wenn es stumm ist. Autoplay schaltet daher auch den Ton aus.',
+  startAt: 'Start bei',
+  startAtHint: 'Optional, zum Beispiel 1:30.',
+  startAtInvalid: 'Verwenden Sie eine Zeit wie 1:30 oder 0:01:30.',
 };
 
 export default share;
