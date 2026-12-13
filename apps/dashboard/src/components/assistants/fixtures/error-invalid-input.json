@@ -1,0 +1,4 @@
+{
+  "error": "Invalid request \u2014 allow: Invalid input: expected boolean, received string",
+  "code": "oauth_invalid_input"
+}

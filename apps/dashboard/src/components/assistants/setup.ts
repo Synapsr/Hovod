@@ -16,11 +16,18 @@ export function detectClient(name: string): Client {
   return 'other';
 }
 
-export function connection(grants: Grant[], client: Client) {
-  const grant = grants.filter(g => detectClient(g.client.name) === client)
+/**
+ * What the setup panel shows for the chosen assistant: its latest connection
+ * (once used, the organization it acts on). Apps Hovod cannot name ("Other")
+ * only count when they were connected or first used after `since`, so an
+ * older connection is never taken for the one being set up.
+ */
+export function connection(grants: Grant[], client: Client, since?: number) {
+  const recent = (g: Grant) => since === undefined || [g.createdAt, g.firstUsedAt].some(at => at !== null && Date.parse(at) >= since);
+  const grant = grants.filter(g => detectClient(g.client.name) === client && (client !== 'other' || recent(g)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   if (!grant) return;
-  const org = grant.orgs.find(o => o.id === grant.activeOrgId) ?? grant.orgs[0];
+  const org = grant.organizations.find(o => o.active) ?? grant.organizations[0];
   return { name: grant.client.name, org: grant.firstUsedAt ? org?.name : undefined, access: grant.access };
 }
 

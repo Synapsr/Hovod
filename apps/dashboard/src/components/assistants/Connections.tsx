@@ -5,7 +5,7 @@ import { getUser } from '../../lib/auth.js';
 import { QueryBlock } from '../team/Controls.js';
 import { Avatar, Button, ConfirmDialog, IconCircleCheck } from '../ui/index.js';
 import { assistants } from './api.js';
-import type { Grant } from './client.js';
+import { connectionAction, type Grant } from './client.js';
 
 function Activity({ id }: { id: string }) {
   const { t, fmt } = useT();
@@ -22,6 +22,7 @@ function Activity({ id }: { id: string }) {
               <code className="text-xs">{item.tool}</code>
               <bdi>{item.targetTitle || item.targetId}</bdi>
               <span>{item.outcome === 'error' ? t.assistants.failure : t.assistants[item.outcome]}</span>
+              {item.organization.name !== item.targetTitle && <bdi className="text-fg-subtle">{item.organization.name}</bdi>}
               <time className="ms-auto" dateTime={item.createdAt}>{fmt.date(item.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</time>
             </li>
           ))}
@@ -36,8 +37,15 @@ function Connection({ grant, org }: { grant: Grant; org?: string }) {
   const [confirm, setConfirm] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const client = useQueryClient();
-  const remove = org !== undefined && grant.userId !== getUser()?.sub;
+  // The organization view lists colleagues' connections too: an admin removes only this
+  // organization from theirs, while their own connection ends everywhere.
+  const kind = connectionAction(grant, getUser()?.sub, org !== undefined);
+  const remove = kind === 'remove';
   const action = remove ? a.remove : a.disconnect;
+  const owner = grant.user;
+  const ownerName = owner ? (remove ? owner.name || owner.email : `${owner.name || owner.email} (${a.you})`) : '';
+  const vars = (text: string) => text.replace('{client}', () => grant.client.name).replace('{org}', () => org ?? '').replace('{user}', () => ownerName);
+  const inactiveHere = org !== undefined && grant.activeOrgId === null;
 
   async function disconnect() {
     await assistants.disconnect(grant.id);
@@ -56,7 +64,10 @@ function Connection({ grant, org }: { grant: Grant; org?: string }) {
               ? <span className="flex items-center gap-1 text-xs text-success"><IconCircleCheck size={14} />{grant.client.domain}</span>
               : <span className="text-xs text-warning">{a.unverified} · <bdi>{grant.client.domain}</bdi></span>}
           </div>
-          <p className="mt-1 text-fg-muted">{org && <><bdi>{grant.userName}</bdi> · </>}{t.oauth[grant.access]} · {grant.orgs.map(o => o.name).join(', ')}</p>
+          <p className="mt-1 text-fg-muted">
+            {org && <><bdi>{ownerName}</bdi> · </>}{t.oauth[grant.access]} · {grant.organizations.map(o => o.name).join(', ')}
+            {inactiveHere && <> · {a.activeElsewhere}</>}
+          </p>
         </div>
         <div className="space-y-1 text-xs text-fg-muted">
           <p>{a.since} · {fmt.date(grant.createdAt, { dateStyle: 'medium' })}</p>
@@ -68,8 +79,8 @@ function Connection({ grant, org }: { grant: Grant; org?: string }) {
         <summary className="cursor-pointer font-semibold">{a.activity}</summary>
         {expanded && <Activity id={grant.id} />}
       </details>
-      {confirm && <ConfirmDialog title={(remove ? a.removeConfirm : a.confirm).replace('{client}', () => grant.client.name)}
-        description={remove ? a.removeLoss.replace('{org}', () => org) : a.loss}
+      {confirm && <ConfirmDialog title={vars(remove ? a.removeConfirm : a.confirm)}
+        description={vars(kind === 'remove' ? a.removeLoss : kind === 'disconnectEverywhere' ? a.ownInOrg : a.loss)}
         confirmLabel={action} onClose={() => setConfirm(false)} onConfirm={disconnect} />}
     </li>
   );

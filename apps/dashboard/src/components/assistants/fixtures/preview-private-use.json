@@ -1,0 +1,43 @@
+{
+  "data": {
+    "client": {
+      "id": "hvd_dcr_RNWb8YKjCv1OXgrR9nnU8g2U",
+      "name": "My Helper",
+      "kind": "dcr",
+      "verified": false,
+      "domain": "evilapp://",
+      "claimsToBe": null
+    },
+    "redirect": {
+      "uri": "evilapp://claude.ai/callback",
+      "host": "evilapp://",
+      "kind": "private_use"
+    },
+    "requestedAccess": "write",
+    "defaultAccess": "write",
+    "expiresAt": "2026-12-13T19:44:19.000Z",
+    "user": {
+      "id": "IG5UOTlF2kts",
+      "name": "Alice Martin",
+      "email": "alice@example.test"
+    },
+    "currentOrgId": "wl4SHlga8002",
+    "organizations": [
+      {
+        "id": "wl4SHlga8002",
+        "name": "Acme Studio",
+        "role": "owner",
+        "entitlement": "selfhost",
+        "maxAccess": "admin"
+      },
+      {
+        "id": "Boz55NiyIIMz",
+        "name": "Northwind Films",
+        "role": "member",
+        "entitlement": "selfhost",
+        "maxAccess": "write"
+      }
+    ],
+    "existingGrant": null
+  }
+}

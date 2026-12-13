@@ -1,48 +1,61 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { ApiError } from '../lib/api.js';
 import { clearToken, getUser, loginUrlFromHere } from '../lib/auth.js';
 import { useT } from '../lib/i18n/index.js';
 import { HovodLogo } from '../components/HovodLogo.js';
-import { useMe } from '../components/SubscriptionGate.js';
 import { Avatar, Button, Checkbox, IconCircleCheck, IconTriangleAlert, Skeleton } from '../components/ui/index.js';
 import { assistants } from '../components/assistants/api.js';
-import { allowedAccess, channelName, levels, type Access, type Preview } from '../components/assistants/client.js';
+import {
+  allowedAccess, channelName, decision, decisionProblem, initialSelection, levels, requestUnusable,
+  type Access, type DecisionProblem, type Preview,
+} from '../components/assistants/client.js';
 
-function invalid(error: unknown) {
-  return error instanceof ApiError && [400, 404, 410].includes(error.status);
+/** True once the signed request has expired (checked every few seconds while the screen is open). */
+function useExpired(expiresAt: string) {
+  const deadline = Date.parse(expiresAt);
+  const [expired, setExpired] = useState(() => Date.now() >= deadline);
+  useEffect(() => {
+    if (expired || Number.isNaN(deadline)) return;
+    const timer = window.setInterval(() => { if (Date.now() >= deadline) setExpired(true); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [deadline, expired]);
+  return expired;
 }
 
-function Consent({ preview, request, account }: { preview: Preview; request: string; account: string }) {
+function Consent({ preview, request, onRefresh }: { preview: Preview; request: string; onRefresh: () => void }) {
   const { t } = useT();
   const o = t.oauth;
-  const { client, orgs, requestedAccess } = preview;
+  const { client, organizations, requestedAccess, redirect, user } = preview;
   const clientName = client.claimsToBe ? o.claims.replace('{name}', () => client.name) : client.name;
-  const [userId] = useState(() => getUser()?.sub);
-  const [selected, setSelected] = useState(() => orgs.filter(org => org.id === getUser()?.org).map(org => org.id));
-  const [choice, setChoice] = useState<Access>('write');
+  const [selected, setSelected] = useState(() => initialSelection(preview));
+  const [choice, setChoice] = useState<Access>(() => preview.existingGrant?.access ?? preview.defaultAccess);
   const [pending, setPending] = useState<'allow' | 'deny'>();
   const [done, setDone] = useState(false);
-  const [error, setError] = useState('');
-  const access = allowedAccess(choice, orgs, selected, requestedAccess);
+  const [problem, setProblem] = useState<DecisionProblem>();
+  const expired = useExpired(preview.expiresAt);
+  const access = allowedAccess(choice, organizations, selected, requestedAccess);
+  const account = [user.name, user.email].filter(Boolean).join(' · ');
+  const destination = redirect.kind === 'loopback' ? o.thisComputer : redirect.host;
+  const verified = client.verified && !client.claimsToBe;
 
   function toggle(id: string) {
     const next = selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id];
     setSelected(next);
-    setChoice(allowedAccess(choice, orgs, next, requestedAccess));
+    setChoice(allowedAccess(choice, organizations, next, requestedAccess));
   }
 
   async function decide(allow: boolean) {
     if (pending || (allow && !selected.length)) return;
-    if (getUser()?.sub !== userId) {
+    // Another account signed in from a different tab: the preview belongs to someone else.
+    if (getUser()?.sub !== user.id) {
       window.location.reload();
       return;
     }
     setPending(allow ? 'allow' : 'deny');
-    setError('');
+    setProblem(undefined);
     try {
-      const { redirectTo } = await assistants.decide({ request, allow, orgIds: selected, activeOrgId: selected[0], access });
+      const { redirectTo } = await assistants.decide(decision(request, allow, preview, selected, access));
       if (allow) {
         setDone(true);
         try {
@@ -54,12 +67,12 @@ function Consent({ preview, request, account }: { preview: Preview; request: str
       window.location.replace(redirectTo);
     } catch (e) {
       setDone(false);
-      setError(invalid(e) ? o.expired : o.error);
+      setProblem(decisionProblem(e));
       setPending(undefined);
     }
   }
 
-  if (error === o.expired) return <p role="alert">{error}</p>;
+  if (expired || problem === 'expired') return <p role="alert">{o.expired}</p>;
   if (done) return <p role="status">{o.done.replace('{client}', () => clientName)}</p>;
   return (
     <div className="space-y-5">
@@ -69,11 +82,18 @@ function Consent({ preview, request, account }: { preview: Preview; request: str
           <Avatar size="lg" shape="square" name={clientName} />
         </div>
         <h1 className="text-center text-xl font-bold tracking-tight">{o.title.replace('{client}', () => clientName)}</h1>
-        {client.verified && !client.claimsToBe ?
-          <p className="flex items-center justify-center gap-1 font-semibold text-success"><IconCircleCheck size={16} />{o.verified.replace('{domain}', () => client.domain)}</p> :
+        {verified ? (
+          <div className="space-y-1 text-center">
+            <p className="flex items-center justify-center gap-1 font-semibold text-success"><IconCircleCheck size={16} />{o.verified.replace('{domain}', () => client.domain)}</p>
+            <p className="text-fg-muted">{o.returnsTo} <bdi dir="ltr" className="font-semibold text-fg">{destination}</bdi></p>
+          </div>
+        ) : (
           <p className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-subtle p-3 text-warning">
-            <IconTriangleAlert />{o.unverified.replace('{domain}', () => preview.redirectHost || client.domain)}
-          </p>}
+            <IconTriangleAlert className="mt-0.5 shrink-0" />
+            <span>{(redirect.kind === 'loopback' ? o.unverifiedLocal : o.unverified).split('{domain}').flatMap((part, i) =>
+              i ? [<bdi key={i} dir="ltr" className="font-semibold">{redirect.host}</bdi>, part] : [part])}</span>
+          </p>
+        )}
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border py-3 text-fg-muted">
         <p>{o.account} <bdi className="font-semibold text-fg">{account}</bdi></p>
@@ -81,7 +101,7 @@ function Consent({ preview, request, account }: { preview: Preview; request: str
       </div>
       <fieldset disabled={!!pending} className="min-w-0 space-y-3">
         <legend className="mb-3 font-bold">{o.orgs}</legend>
-        {orgs.map(org => (
+        {organizations.map(org => (
           <Checkbox key={org.id} checked={selected.includes(org.id)} onChange={() => toggle(org.id)}
             label={<><bdi>{org.name}</bdi> · {t.members[org.role]}</>}
             description={org.entitlement === 'pending' || org.entitlement === 'readonly' ? o.pending : undefined} />
@@ -91,7 +111,7 @@ function Consent({ preview, request, account }: { preview: Preview; request: str
       <fieldset disabled={!!pending} className="min-w-0 space-y-2">
         <legend className="mb-2 font-bold">{o.access}</legend>
         {levels.map(level => {
-          const disabled = allowedAccess(level, orgs, selected, requestedAccess) !== level;
+          const disabled = allowedAccess(level, organizations, selected, requestedAccess) !== level;
           const limited = level === 'admin' && disabled && requestedAccess === 'admin';
           return (
             <label key={level} title={limited ? o.limited : undefined}
@@ -106,8 +126,23 @@ function Consent({ preview, request, account }: { preview: Preview; request: str
           );
         })}
       </fieldset>
+      <details className="text-[13px] leading-5 text-fg-muted">
+        <summary className="cursor-pointer font-semibold">{o.readDetails}</summary>
+        <ul className="mt-2 list-disc space-y-1 ps-5">
+          <li>{o.readVideos}</li>
+          <li>{o.readSettings}</li>
+          <li>{o.readMembers}</li>
+          <li>{o.readAdmins}</li>
+          <li>{o.readKeys}</li>
+        </ul>
+      </details>
       <p className="text-[13px] leading-5 text-fg-muted">{o.note.replace('{client}', () => clientName)}</p>
-      {error && <p role="alert" className="text-danger">{error}</p>}
+      {problem && (
+        <div role="alert" className="space-y-2 text-danger">
+          <p>{o[problem]}</p>
+          {problem === 'changed' && <Button onClick={onRefresh}>{o.refresh}</Button>}
+        </div>
+      )}
       <div className="flex justify-end gap-3">
         <Button loading={pending === 'deny'} disabled={!!pending} onClick={() => decide(false)}>{o.deny}</Button>
         <Button variant="primary" loading={pending === 'allow'} disabled={!selected.length || !!pending}
@@ -121,20 +156,24 @@ export function OAuthConsentPage() {
   const { t } = useT();
   const [params] = useSearchParams();
   const request = params.get('request') ?? '';
-  const me = useMe();
+  const [version, setVersion] = useState(0);
   const preview = useQuery({
     queryKey: ['oauth-consent', getUser()?.sub, request], queryFn: () => assistants.preview(request),
     enabled: !!request, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
+  async function refresh() {
+    await preview.refetch();
+    setVersion(v => v + 1);
+  }
   return (
     <main className="min-h-screen bg-background px-3 py-5 text-sm text-fg sm:py-10">
       <div className="mx-auto max-w-xl rounded-xl border border-border bg-surface p-4 shadow-sm [overflow-wrap:anywhere] sm:p-7">
-        {!request || invalid(preview.error) ? <p role="alert">{t.oauth.expired}</p> :
-          preview.isError || me.isError ? <div role="alert">{t.oauth.error}{' '}
-            <Button onClick={() => { void preview.refetch(); void me.refetch(); }}>{t.common.retry}</Button>
+        {!request || requestUnusable(preview.error) ? <p role="alert">{t.oauth.expired}</p> :
+          preview.isError ? <div role="alert">{t.oauth.error}{' '}
+            <Button onClick={() => void preview.refetch()}>{t.common.retry}</Button>
           </div> :
-          !preview.data || !me.data ? <Skeleton className="h-52" /> :
-            <Consent key={request} request={request} preview={preview.data} account={[me.data.user.name, me.data.user.email].filter(Boolean).join(' · ')} />}
+          !preview.data ? <Skeleton className="h-52" /> :
+            <Consent key={`${request}:${version}`} request={request} preview={preview.data} onRefresh={() => void refresh()} />}
       </div>
     </main>
   );

@@ -30,6 +30,7 @@ function Connect({ url, privateStorage }: { url: URL; privateStorage?: boolean }
   });
   const all = useQuery({
     queryKey: ['assistant-grants', me?.user.id, me?.org.id], queryFn: () => assistants.grants(true), enabled: admin,
+    refetchInterval: () => Date.now() - start < 600000 ? 3000 : false, refetchIntervalInBackground: false,
   });
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -54,7 +55,7 @@ function Connect({ url, privateStorage }: { url: URL; privateStorage?: boolean }
           {ids.map(id => <TabPanel key={id} value={id}><Guide client={id} url={url.href} /></TabPanel>)}
         </Tabs>
         {mine.isSuccess && <div className="border-t border-border pt-4">
-          <Detection client={client} status={connection(mine.data, client)} />
+          <Detection client={client} status={connection(mine.data, client, start)} />
         </div>}
       </section>
       <section className="space-y-3">

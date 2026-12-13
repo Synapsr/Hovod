@@ -1,0 +1,4 @@
+{
+  "error": "Full control needs the owner or admin role in every selected organization",
+  "code": "oauth_access_exceeds_role"
+}
