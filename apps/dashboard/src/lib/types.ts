@@ -112,6 +112,10 @@ export interface PlaybackData {
   publicSettings?: AssetPublicSettings;
   settings?: PlaybackSettings | null;
   ai?: AiData | null;
+  /** Publishing organization, shown on the watch page when the API includes it. */
+  organization?: { name: string } | null;
+  /** Upload date (ISO 8601), shown on the watch page when the API includes it. */
+  createdAt?: string | null;
 }
 
 /* ─── Server Config / AI Options ───────────────────────── */

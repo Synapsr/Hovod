@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { api } from '../lib/api.js';
-import type { PlaybackData, Transcript, Chapter, Comment } from '../lib/types.js';
-import { Player } from './Player.js';
-import type { CommentMarker } from './Player.js';
-import { ChapterList } from './ChapterList.js';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import DOMPurify from 'dompurify';
+import { api, ApiError } from '../lib/api.js';
+import type { AssetDetail, Chapter, PlaybackData, Transcript } from '../lib/types.js';
+import { applyAccentColor } from '../lib/accent.js';
+import { useForcedTheme, type Theme } from '../lib/theme.js';
+import { useT } from '../lib/i18n/index.js';
+import { Player, type CommentMarker } from './Player.js';
 import { TranscriptPanel } from './TranscriptPanel.js';
 import { CommentSection } from './CommentSection.js';
 import { VideoSettingsModal } from './VideoSettingsModal.js';
-import type { AssetDetail } from '../lib/types.js';
 import { ReactionBar } from './ReactionBar.js';
-import { IdentityModal, getSavedIdentity, clearIdentity } from './IdentityModal.js';
-import type { UserIdentity } from './IdentityModal.js';
-import { applyAccentColor, playerAccent } from '../lib/accent.js';
-import { useForcedTheme } from '../lib/theme.js';
 import { HovodLogo } from './HovodLogo.js';
-import DOMPurify from 'dompurify';
-import { useT } from '../lib/i18n/index.js';
 import { LanguagePopover } from './LanguagePicker.js';
 import { useLanguageChoice } from '../lib/account-locale.js';
+import { Button, EmptyState, IconButton, IconChevronRight, IconDownload, IconMoon, IconPencil, IconSun, IconVideo, Skeleton, cn, useToast } from './ui/index.js';
+import { PlayerStringsContext } from './watch/player-strings.js';
+import { plural } from './watch/plural.js';
+import { useComments } from './watch/useComments.js';
+import { ShareDialog } from './watch/ShareDialog.js';
+import { WatchChapters } from './watch/WatchChapters.js';
+import { IconShare2 } from './watch/icons.js';
+
+const MAX_START_TIME = 60 * 60 * 24;
+/** Comments within this many seconds share one mark on the seek bar. */
+const MARKER_BUCKET_SEC = 2;
 
 /* ─── Meta tags ───────────────────────────────────────────── */
 
@@ -27,475 +34,454 @@ function useDocumentMeta(title: string | undefined, description?: string) {
     if (!title) return;
     document.title = title;
 
-    const setMeta = (name: string, content: string) => {
-      let el = document.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
+    const setMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
       if (!el) {
         el = document.createElement('meta');
-        el.name = name;
-        document.head.appendChild(el);
-      }
-      el.content = content;
-    };
-
-    const setOg = (property: string, content: string) => {
-      let el = document.querySelector(`meta[property="${property}"]`) as HTMLMetaElement | null;
-      if (!el) {
-        el = document.createElement('meta');
-        el.setAttribute('property', property);
+        el.setAttribute(attr, key);
         document.head.appendChild(el);
       }
       el.content = content;
     };
 
     const desc = description || title;
-    setMeta('description', desc);
-    setOg('og:title', title);
-    setOg('og:description', desc);
-    setOg('og:type', 'video.other');
-    setOg('og:url', window.location.href);
+    setMeta('name', 'description', desc);
+    setMeta('property', 'og:title', title);
+    setMeta('property', 'og:description', desc);
+    setMeta('property', 'og:type', 'video.other');
+    setMeta('property', 'og:url', window.location.href);
   }, [title, description]);
+}
+
+/** Plain text of the rich description, for the meta description. */
+function plainText(html: string | null | undefined): string | undefined {
+  if (!html) return undefined;
+  const doc = new DOMParser().parseFromString(DOMPurify.sanitize(html), 'text/html');
+  const text = doc.body.textContent?.replace(/\s+/g, ' ').trim();
+  return text ? text.slice(0, 200) : undefined;
+}
+
+function readStartTime(value: string | null): number | undefined {
+  if (value === null) return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_START_TIME) : undefined;
 }
 
 /* ─── WatchPage ───────────────────────────────────────────── */
 
+/**
+ * The public page of a video, owned by the publishing organization: its logo
+ * and name with Download and Share on top, the player with chapter marks, the
+ * title, reactions, chapters and description, and the timestamped discussion
+ * alongside (below on small screens). Follows the organization's theme and
+ * accent; the viewer can switch theme and language for themselves.
+ */
 export function WatchPage() {
   const { playbackId = '' } = useParams<{ playbackId: string }>();
-  const [data, setData] = useState<PlaybackData | null>(null);
-  const [transcript, setTranscript] = useState<Transcript | null>(null);
-  const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [error, setError] = useState('');
-  const [dark, setDark] = useState<boolean | null>(null);
-  const [accentColor, setAccentColor] = useState(() => playerAccent(null));
+  const [searchParams] = useSearchParams();
+  const startTime = useMemo(() => readStartTime(searchParams.get('t')), [searchParams]);
+  const { t, fmt, locale } = useT();
+  const chooseLanguage = useLanguageChoice();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [themeOverride, setThemeOverride] = useState<Theme | null>(null);
   const [vttVersion, setVttVersion] = useState(0);
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [shareAt, setShareAt] = useState<number | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
-  // Identity management
-  const [identity, setIdentity] = useState<UserIdentity | null>(getSavedIdentity);
-  const [showIdentityModal, setShowIdentityModal] = useState(false);
-  const pendingActionRef = useRef<((id: UserIdentity) => void) | null>(null);
+  const playback = useQuery({
+    queryKey: ['playback', playbackId],
+    queryFn: () => api<PlaybackData>(`/v1/playback/${playbackId}`),
+    retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 2,
+    refetchOnWindowFocus: false,
+  });
+  const data = playback.data;
 
-  const { t } = useT();
-  const chooseLanguage = useLanguageChoice();
-
-  const commentMarkers = useMemo<CommentMarker[]>(() => {
-    const timestamped = comments.filter((c) => c.timestampSec !== null);
-    const grouped = new Map<number, { timestampSec: number; authorName: string; body: string; count: number }>();
-    for (const c of timestamped) {
-      const bucket = Math.round(c.timestampSec! / 2) * 2;
-      if (!grouped.has(bucket)) {
-        grouped.set(bucket, { timestampSec: c.timestampSec!, authorName: c.authorName, body: c.body, count: 1 });
-      } else {
-        grouped.get(bucket)!.count++;
-      }
-    }
-    return Array.from(grouped.values()).map((g) => ({
-      timestampSec: g.timestampSec,
-      authorName: g.count > 1 ? `${g.count} comments` : g.authorName,
-      body: g.count > 1 ? `${g.authorName}: ${g.body}` : g.body,
-    }));
-  }, [comments]);
-
-  const handleCommentsLoaded = useCallback((loaded: Comment[]) => {
-    setComments(loaded);
-  }, []);
-
-  // Request identity — show modal, execute action after confirm
-  const requireIdentity = useCallback((action: (id: UserIdentity) => void) => {
-    const saved = getSavedIdentity();
-    if (saved) {
-      setIdentity(saved);
-      action(saved);
-    } else {
-      pendingActionRef.current = action;
-      setShowIdentityModal(true);
-    }
-  }, []);
-
-  const handleIdentityConfirm = useCallback((id: UserIdentity) => {
-    setIdentity(id);
-    setShowIdentityModal(false);
-    if (pendingActionRef.current) {
-      pendingActionRef.current(id);
-      pendingActionRef.current = null;
-    }
-  }, []);
-
-  const handleRequestIdentity = useCallback(() => {
-    setShowIdentityModal(true);
-  }, []);
-
-  const handleClearIdentity = useCallback(() => {
-    clearIdentity();
-    setIdentity(null);
-  }, []);
-
-  // Handle emoji reaction — post as a comment
-  const handleReact = useCallback((emoji: string) => {
-    requireIdentity(async (id) => {
-      try {
-        const timestampSec = videoRef.current ? Math.floor(videoRef.current.currentTime) : undefined;
-        const newComment = await api<Comment>(`/v1/playback/${playbackId}/comments`, {
-          method: 'POST',
-          body: JSON.stringify({
-            authorName: id.name,
-            authorEmail: id.email,
-            body: emoji,
-            timestampSec,
-          }),
-        });
-        setComments((prev) => {
-          const updated = [newComment, ...prev];
-          return updated;
-        });
-      } catch {
-        // silently fail
-      }
-    });
-  }, [playbackId, requireIdentity]);
-
-  useDocumentMeta(data?.title);
-
-  useEffect(() => {
-    api<PlaybackData>(`/v1/playback/${playbackId}`)
-      .then((d) => {
-        setData(d);
-        if (d.settings) {
-          setDark(d.settings.theme === 'dark');
-          setAccentColor(playerAccent(d.settings.primaryColor));
-          applyAccentColor(d.settings.primaryColor);
-        } else {
-          setDark(false);
-        }
-        if (d.ai?.transcriptUrl) {
-          fetch(d.ai.transcriptUrl).then(r => r.json()).then(setTranscript).catch(() => {});
-        }
-        if (d.ai?.chaptersUrl) {
-          fetch(d.ai.chaptersUrl).then(r => r.json()).then(c => setChapters(c.chapters || [])).catch(() => {});
-        }
-      })
-      .catch(() => {
-        setError('not_found');
-        setDark(false);
-      });
-  }, [playbackId]);
-
-  const seekTo = useCallback((time: number) => {
-    if (videoRef.current) {
-      videoRef.current.currentTime = time;
-      videoRef.current.play().catch(() => {});
-    }
-  }, []);
-
+  const showChapters = data?.publicSettings?.showChapters !== false;
+  const showTranscript = data?.publicSettings?.showTranscript !== false;
+  const showComments = data?.publicSettings?.showComments !== false;
+  const allowDownload = data?.publicSettings?.allowDownload === true;
   const canEdit = data?.canEdit ?? false;
 
-  const handleSettingsSaved = useCallback(() => {
-    api<PlaybackData>(`/v1/playback/${playbackId}`)
-      .then((d) => {
-        setData(d);
-      })
-      .catch(() => {});
-  }, [playbackId]);
+  const chaptersQuery = useQuery({
+    queryKey: ['playback-chapters', playbackId, data?.ai?.chaptersUrl],
+    queryFn: async () => {
+      const res = await fetch(data!.ai!.chaptersUrl!);
+      if (!res.ok) throw new Error(String(res.status));
+      const json = (await res.json()) as { chapters?: Chapter[] };
+      return Array.isArray(json.chapters) ? json.chapters : [];
+    },
+    enabled: !!data?.ai?.chaptersUrl && showChapters,
+    staleTime: Infinity,
+    retry: 1,
+  });
+  const chapters = useMemo(() => chaptersQuery.data ?? [], [chaptersQuery.data]);
 
-  const handleChapterTitleChange = useCallback(async (index: number, newTitle: string) => {
+  const transcriptQuery = useQuery({
+    queryKey: ['playback-transcript', playbackId, data?.ai?.transcriptUrl],
+    queryFn: async () => {
+      const res = await fetch(data!.ai!.transcriptUrl!);
+      if (!res.ok) throw new Error(String(res.status));
+      return (await res.json()) as Transcript;
+    },
+    enabled: !!data?.ai?.transcriptUrl && showTranscript,
+    staleTime: Infinity,
+    retry: 1,
+  });
+  const transcript = transcriptQuery.data ?? null;
+
+  const comments = useComments(playbackId, !!data && showComments);
+
+  /* The organization's theme and accent, unless the viewer picked a theme here. */
+  const theme: Theme = themeOverride ?? (data?.settings?.theme === 'light' ? 'light' : 'dark');
+  useForcedTheme(data ? theme : null);
+  const primaryColor = data?.settings?.primaryColor;
+  useEffect(() => {
+    if (data) applyAccentColor(primaryColor);
+  }, [data, primaryColor]);
+
+  useDocumentMeta(data?.title, useMemo(() => plainText(data?.description), [data?.description]));
+
+  const commentMarkers = useMemo<CommentMarker[]>(() => {
+    const groups = new Map<number, { timestampSec: number; first: { authorName: string; body: string }; count: number }>();
+    for (const c of comments.data?.comments ?? []) {
+      if (c.timestampSec === null) continue;
+      const bucket = Math.round(c.timestampSec / MARKER_BUCKET_SEC) * MARKER_BUCKET_SEC;
+      const group = groups.get(bucket);
+      if (group) group.count++;
+      else groups.set(bucket, { timestampSec: c.timestampSec, first: c, count: 1 });
+    }
+    return Array.from(groups.values()).map((g) => ({
+      timestampSec: g.timestampSec,
+      label: g.count > 1
+        ? plural(t.comments as unknown as Record<string, string>, 'markers', g.count, locale)
+        : `${g.first.authorName}: ${g.first.body}`,
+    }));
+  }, [comments.data, t.comments, locale]);
+
+  const seekTo = useCallback((time: number) => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.currentTime = time;
+    el.play().catch(() => {});
+  }, []);
+
+  const handleSettingsSaved = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['playback', playbackId] });
+  }, [queryClient, playbackId]);
+
+  const handleChapterRename = useCallback(async (index: number, title: string) => {
     if (!data) return;
-    const updated = chapters.map((ch, i) => i === index ? { ...ch, title: newTitle } : ch);
+    const updated = chapters.map((ch, i) => (i === index ? { ...ch, title } : ch));
     await api(`/v1/assets/${data.assetId}/chapters`, { method: 'PATCH', body: JSON.stringify({ chapters: updated }) });
-    setChapters(updated);
-  }, [data, chapters]);
+    queryClient.setQueryData(['playback-chapters', playbackId, data.ai?.chaptersUrl], updated);
+  }, [data, chapters, queryClient, playbackId]);
 
   const handleSegmentTextChange = useCallback(async (segId: number, newText: string) => {
     if (!data || !transcript) return;
-    const updatedSegments = transcript.segments.map(s => s.id === segId ? { ...s, text: newText } : s);
-    const updatedTranscript = { ...transcript, segments: updatedSegments, text: updatedSegments.map(s => s.text).join(' ') };
-    await api(`/v1/assets/${data.assetId}/transcript`, { method: 'PATCH', body: JSON.stringify({ transcript: updatedTranscript }) });
-    setTranscript(updatedTranscript);
-    setVttVersion(v => v + 1);
-  }, [data, transcript]);
+    const segments = transcript.segments.map((s) => (s.id === segId ? { ...s, text: newText } : s));
+    const updated = { ...transcript, segments, text: segments.map((s) => s.text).join(' ') };
+    await api(`/v1/assets/${data.assetId}/transcript`, { method: 'PATCH', body: JSON.stringify({ transcript: updated }) });
+    queryClient.setQueryData(['playback-transcript', playbackId, data.ai?.transcriptUrl], updated);
+    setVttVersion((v) => v + 1);
+  }, [data, transcript, queryClient, playbackId]);
 
-  const isDark = dark ?? false;
-  // The watch page follows the organization's theme, not the visitor's dashboard preference.
-  useForcedTheme(dark === null ? null : isDark ? 'dark' : 'light');
+  const download = useCallback(async () => {
+    setDownloading(true);
+    try {
+      const { downloadUrl } = await api<{ downloadUrl: string }>(`/v1/playback/${playbackId}/download`);
+      // The signed URL answers with Content-Disposition: attachment, so the page stays put.
+      window.location.assign(downloadUrl);
+    } catch {
+      toast({ title: t.watch.downloadFailed, tone: 'danger' });
+    } finally {
+      setDownloading(false);
+    }
+  }, [playbackId, toast, t.watch.downloadFailed]);
 
-  /* Error state */
-  if (error) {
+  const openShare = useCallback(() => setShareAt(videoRef.current?.currentTime ?? 0), []);
+
+  /* ─── States ─── */
+
+  if (playback.isError) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <div className="w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 bg-surface">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-fg-faint">
-              <circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" />
-            </svg>
-          </div>
-          <p className="text-sm text-fg-muted">{t.watch.videoNotFound}</p>
-        </div>
+      <div className="flex min-h-dvh items-center justify-center bg-background px-4 text-fg">
+        <EmptyState
+          icon={<IconVideo size={24} />}
+          title={t.watch.videoNotFound}
+          description={t.watch.videoNotFoundHint}
+          className="w-full max-w-md"
+        />
       </div>
     );
   }
 
-  /* Loading state */
-  if (!data || dark === null) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="flex items-center gap-2.5 text-sm text-fg-subtle">
-          <div className="w-4 h-4 rounded-full border-2 animate-spin border-border-strong border-t-fg-muted" />
-          {t.watch.loading}
-        </div>
-      </div>
-    );
-  }
+  if (!data) return <WatchSkeleton label={t.watch.loading} />;
 
-  const hasChapters = chapters.length > 0 && data.publicSettings?.showChapters !== false;
-  const hasTranscript = transcript !== null && data.publicSettings?.showTranscript !== false;
-  const allowDownload = data.publicSettings?.allowDownload === true;
-  const showComments = data.publicSettings?.showComments !== false;
+  /* Not in the public payload yet: shown as soon as the API provides them. */
+  const orgName = data.organization?.name?.trim() || null;
+  const publishedAt = data.createdAt ? fmt.date(data.createdAt, { year: 'numeric', month: 'short', day: 'numeric' }) : null;
+  const logoUrl = data.settings?.logoUrl ?? null;
+  const hasChapters = showChapters && chapters.length > 0;
+  const hasTranscript = showTranscript && transcript !== null;
+  const title = data.title || '';
 
   return (
-    <div className="min-h-screen flex flex-col bg-background text-fg" data-theme={isDark ? 'dark' : 'light'}>
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8">
-        {/* Logo + Title + Description */}
-        <div className="mb-6">
-          <div className="flex items-center gap-4">
-            {data.settings?.logoUrl && (
-              <img
-                src={data.settings.logoUrl}
-                alt=""
-                className="h-9 object-contain shrink-0"
-              />
-            )}
-            {data.title && (
-              <h1 className="text-page-title text-fg">
-                {data.title}
-              </h1>
-            )}
-            {canEdit && (
-              <button
-                onClick={() => setShowSettingsModal(true)}
-                className="ml-auto flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors shrink-0 bg-surface-raised text-fg-muted hover:text-fg hover:bg-surface-hover"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-                  <path d="m15 5 4 4" />
-                </svg>
-                {t.common.edit}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Video + Chapters layout */}
-        <div className={hasChapters ? 'flex gap-8' : 'max-w-5xl mx-auto'}>
-          {/* Main column */}
-          <div className={hasChapters ? 'flex-1 min-w-0' : ''}>
-            <div className="bg-black rounded-xl overflow-hidden shadow-lg shadow-overlay/5">
-              <Player
-                url={data.manifestUrl}
-                thumbnailVttUrl={data.thumbnailVttUrl}
-                poster={data.thumbnailUrl ?? undefined}
-                accentColor={accentColor}
-                assetId={data.assetId}
-                playbackId={playbackId}
-                playerType="watch"
-                owner={canEdit}
-                subtitlesUrl={data.ai?.subtitlesUrl ? `${data.ai.subtitlesUrl}${vttVersion ? `?v=${vttVersion}` : ''}` : undefined}
-                externalVideoRef={videoRef}
-                commentMarkers={commentMarkers}
-                logoUrl={data.settings?.logoUrl ?? undefined}
-                maxHeight="80vh"
-              />
+    <PlayerStringsContext.Provider value={t.player}>
+      <div className="flex min-h-dvh flex-col bg-background text-fg">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 sm:px-8 xl:px-12">
+          {/* Publisher bar */}
+          <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border sm:h-[84px]">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              {logoUrl && (
+                <img src={logoUrl} alt={orgName ?? ''} className="h-8 max-w-[160px] shrink-0 object-contain sm:h-9" />
+              )}
+              {orgName && <span className="truncate text-[17px] font-[720] tracking-[-0.02em]">{orgName}</span>}
             </div>
-
-            {/* Actions — below the player */}
-            <div className="mt-3 flex items-center justify-between">
-              {showComments && <ReactionBar onReact={handleReact} />}
+            <div className="flex shrink-0 items-center gap-2">
+              {canEdit && (
+                <IconButton label={t.common.edit} icon={<IconPencil size={17} />} variant="ghost" onClick={() => setShowSettingsModal(true)} />
+              )}
               {allowDownload && (
-                <button
-                  onClick={async () => {
-                    try {
-                      const { downloadUrl } = await api<{ downloadUrl: string }>(`/v1/playback/${playbackId}/download`);
-                      window.open(downloadUrl, '_blank');
-                    } catch { /* download not available */ }
-                  }}
-                  className="flex items-center gap-1.5 px-3 h-8 text-xs font-medium rounded-lg transition-colors bg-surface-raised text-fg-muted hover:text-fg hover:bg-surface-hover"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  {t.common.download}
-                </button>
+                <>
+                  <span className="hidden sm:inline-flex">
+                    <Button icon={<IconDownload size={17} />} onClick={download} loading={downloading}>
+                      {t.watch.download}
+                    </Button>
+                  </span>
+                  <span className="inline-flex sm:hidden">
+                    <IconButton label={t.watch.download} icon={<IconDownload size={17} />} variant="secondary" onClick={download} loading={downloading} />
+                  </span>
+                </>
+              )}
+              <span className="hidden sm:inline-flex">
+                <Button icon={<IconShare2 size={17} />} onClick={openShare}>
+                  {t.watch.share}
+                </Button>
+              </span>
+              <span className="inline-flex sm:hidden">
+                <IconButton label={t.watch.share} icon={<IconShare2 size={17} />} variant="secondary" onClick={openShare} />
+              </span>
+            </div>
+          </header>
+
+          <main
+            className={cn(
+              'grid flex-1 content-start gap-x-8 gap-y-8 pb-10 pt-0 sm:pt-8',
+              showComments || hasChapters ? 'lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_352px]' : 'mx-auto w-full max-w-[1100px]',
+            )}
+          >
+            <div className="min-w-0">
+              {/* Stage: the player keeps the video's ratio; a portrait video sits on its own blurred poster. */}
+              <div className="relative -mx-4 overflow-hidden bg-black sm:mx-0 sm:rounded-[10px]">
+                {data.thumbnailUrl && (
+                  <img src={data.thumbnailUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-2xl" />
+                )}
+                <Player
+                  url={data.manifestUrl}
+                  thumbnailVttUrl={data.thumbnailVttUrl}
+                  poster={data.thumbnailUrl ?? undefined}
+                  accentColor={primaryColor}
+                  assetId={data.assetId}
+                  playbackId={playbackId}
+                  playerType="watch"
+                  owner={canEdit}
+                  subtitlesUrl={data.ai?.subtitlesUrl ? `${data.ai.subtitlesUrl}${vttVersion ? `?v=${vttVersion}` : ''}` : undefined}
+                  externalVideoRef={videoRef}
+                  commentMarkers={showComments ? commentMarkers : undefined}
+                  chapters={hasChapters ? chapters : undefined}
+                  startTime={startTime}
+                  maxHeight="78dvh"
+                />
+              </div>
+
+              <h1 className="mt-5 text-[26px] font-[740] leading-[1.15] tracking-[-0.03em] text-fg [overflow-wrap:anywhere] sm:mt-6 sm:text-[30px]">
+                {title}
+              </h1>
+              {(orgName || publishedAt) && (
+                <p className="mt-2 flex flex-wrap items-center gap-x-2.5 text-sm text-fg-muted">
+                  {orgName && <span>{orgName}</span>}
+                  {orgName && publishedAt && <span aria-hidden="true">·</span>}
+                  {publishedAt && <time dateTime={data.createdAt!}>{publishedAt}</time>}
+                </p>
+              )}
+
+              <div className="mt-5">
+                <ReactionBar playbackId={playbackId} />
+              </div>
+
+              {data.description && (
+                <div className="mt-6 rounded-xl border border-border bg-surface p-4">
+                  <div
+                    id="watch-description"
+                    className={cn(
+                      'prose prose-sm max-w-none text-sm prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-text',
+                      !descExpanded && 'line-clamp-3',
+                    )}
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(data.description) }}
+                  />
+                  {data.description.length > 160 && (
+                    <button
+                      type="button"
+                      aria-expanded={descExpanded}
+                      aria-controls="watch-description"
+                      onClick={() => setDescExpanded((v) => !v)}
+                      className="mt-2 text-xs font-semibold text-fg-muted hover:text-fg"
+                    >
+                      {descExpanded ? t.watch.showLess : t.watch.showMore}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Chapters sit under the video when the side panel holds the comments. */}
+              {hasChapters && showComments && (
+                <WatchChapters
+                  className="mt-8"
+                  chapters={chapters}
+                  videoRef={videoRef}
+                  onSeek={seekTo}
+                  onRename={canEdit ? handleChapterRename : undefined}
+                />
+              )}
+
+              {hasTranscript && (
+                <div className="mt-8">
+                  <button
+                    type="button"
+                    onClick={() => setTranscriptOpen((v) => !v)}
+                    aria-expanded={transcriptOpen}
+                    className="flex items-center gap-2 text-lg font-bold tracking-[-0.035em] text-fg"
+                  >
+                    <IconChevronRight size={18} className={cn('text-fg-subtle transition-transform', transcriptOpen && 'rotate-90')} />
+                    {t.watch.transcript}
+                  </button>
+                  {transcriptOpen && (
+                    <div className="mt-4">
+                      <TranscriptPanel
+                        transcript={transcript}
+                        onSeek={seekTo}
+                        videoRef={videoRef}
+                        searchPlaceholder={t.watch.search}
+                        noResultsLabel={t.watch.noResults}
+                        canEdit={canEdit}
+                        onSegmentTextChange={handleSegmentTextChange}
+                        hideHeader
+                      />
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Description (YouTube-style box) */}
-            {data.description && (
-              <button
-                type="button"
-                onClick={() => setDescExpanded(!descExpanded)}
-                className="w-full mt-4 rounded-xl p-3 text-left transition-colors bg-surface hover:bg-surface-raised/80"
-              >
-                <div
-                  className={`text-sm prose prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-text prose-a:no-underline hover:prose-a:underline ${
-                    !descExpanded ? 'line-clamp-3' : ''
-                  }`}
-                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(data.description) }}
-                />
-                {data.description.length > 100 && (
-                  <span
-                    className="inline-block mt-1.5 text-xs font-medium transition-colors text-fg-subtle"
-                  >
-                    {descExpanded ? t.watch.showLess : t.watch.showMore}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* Chapters (mobile) */}
-            {hasChapters && (
-              <div className="lg:hidden mt-6">
-                <ChapterList chapters={chapters} onSeek={seekTo} videoRef={videoRef} label={t.watch.chapters} canEdit={canEdit} onChapterTitleChange={handleChapterTitleChange} />
-              </div>
-            )}
-
-            {/* Transcript (collapsed by default) */}
-            {hasTranscript && (
-              <div className="mt-8">
-                <button
-                  onClick={() => setTranscriptOpen(!transcriptOpen)}
-                  className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest transition-colors text-fg-subtle hover:text-fg-secondary"
-                >
-                  <svg
-                    width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                    className={`transition-transform duration-200 ${transcriptOpen ? 'rotate-90' : ''}`}
-                  >
-                    <path d="m9 18 6-6-6-6" />
-                  </svg>
-                  {t.watch.transcript}
-                </button>
-                {transcriptOpen && (
-                  <div className="mt-4">
-                    <TranscriptPanel
-                      transcript={transcript}
-                      onSeek={seekTo}
-                      videoRef={videoRef}
-                      searchPlaceholder={t.watch.search}
-                      noResultsLabel={t.watch.noResults}
-                      canEdit={canEdit}
-                      onSegmentTextChange={handleSegmentTextChange}
-                      hideHeader
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Comments */}
-            {showComments && <div className="mt-8">
+            {showComments ? (
               <CommentSection
                 playbackId={playbackId}
                 videoRef={videoRef}
-                identity={identity}
-                onRequestIdentity={handleRequestIdentity}
-                onClearIdentity={handleClearIdentity}
-                onCommentsLoaded={handleCommentsLoaded}
                 onSeek={seekTo}
-                labels={{
-                  comments: t.watch.comments,
-                  addComment: t.watch.addComment,
-                  send: t.watch.send,
-                  commentingAt: t.watch.commentingAt,
-                  noComments: t.watch.noComments,
-                  name: t.watch.name,
-                  email: t.watch.email,
-                }}
+                className="lg:sticky lg:top-6 lg:h-[min(calc(100dvh-3rem),43rem)] lg:self-start"
               />
-            </div>}
-          </div>
+            ) : hasChapters ? (
+              <aside className="rounded-xl border border-border bg-surface p-5 lg:sticky lg:top-6 lg:self-start">
+                <WatchChapters chapters={chapters} videoRef={videoRef} onSeek={seekTo} onRename={canEdit ? handleChapterRename : undefined} />
+              </aside>
+            ) : null}
+          </main>
 
-          {/* Chapter sidebar (desktop, sticky) */}
-          {hasChapters && (
-            <aside className="hidden lg:block w-72 shrink-0">
-              <div className="sticky top-6">
-                <ChapterList chapters={chapters} onSeek={seekTo} videoRef={videoRef} label={t.watch.chapters} canEdit={canEdit} onChapterTitleChange={handleChapterTitleChange} />
-              </div>
-            </aside>
-          )}
-        </div>
-      </main>
-
-      {/* Footer */}
-      <footer className="py-5 px-6 border-t border-border/60">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-subtle">
-            <span className="whitespace-nowrap">{t.watch.poweredBy}</span>
-            <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className="rounded-sm text-fg-muted transition-colors hover:text-fg" aria-label="Hovod">
-              <HovodLogo className="h-[18px] w-auto" title="" />
-            </a>
-            <span className="mx-1">·</span>
-            <span>{t.watch.by}</span>
-            <a href="https://synapsr.io" target="_blank" rel="noopener noreferrer" className="font-medium transition-colors text-fg-muted hover:text-fg">
-              Synapsr
-            </a>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* The viewer's own language, remembered in this browser only (never saved on an account). */}
-            <LanguagePopover side="top" align="end" onChange={(next) => { void chooseLanguage(next); }} />
-
-            {/* Theme toggle */}
-            <button
-              onClick={() => setDark(!isDark)}
-              className="p-2 rounded-lg transition-colors text-fg-subtle hover:text-fg-secondary hover:bg-surface-raised"
-              aria-label={isDark ? t.watch.lightMode : t.watch.darkMode}
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border py-5">
+            <a
+              href="https://hovod.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-sm text-xs text-fg-subtle transition-colors hover:text-fg"
             >
-              {isDark ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="5" /><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-                </svg>
-              ) : (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                </svg>
-              )}
-            </button>
-          </div>
+              {t.watch.poweredBy}
+              <HovodLogo className="h-[18px] w-auto text-fg-muted" title="Hovod" />
+            </a>
+            <div className="flex items-center gap-2">
+              {/* The viewer's own language, remembered in this browser only (never saved on an account). */}
+              <LanguagePopover side="top" align="end" onChange={(next) => { void chooseLanguage(next); }} />
+              <IconButton
+                label={theme === 'dark' ? t.watch.lightMode : t.watch.darkMode}
+                icon={theme === 'dark' ? <IconSun size={17} /> : <IconMoon size={17} />}
+                variant="ghost"
+                tooltipSide="top"
+                onClick={() => setThemeOverride(theme === 'dark' ? 'light' : 'dark')}
+              />
+            </div>
+          </footer>
         </div>
-      </footer>
 
-      {/* Identity Modal */}
-      <IdentityModal
-        open={showIdentityModal}
-        onConfirm={handleIdentityConfirm}
-        onClose={() => { setShowIdentityModal(false); pendingActionRef.current = null; }}
-        labels={{ name: t.watch.name, email: t.watch.email }}
-      />
+        {shareAt !== null && (
+          <ShareDialog
+            playbackId={playbackId}
+            title={title}
+            currentTime={shareAt}
+            aspectRatio={videoAspectRatio(videoRef.current)}
+            onClose={() => setShareAt(null)}
+          />
+        )}
 
-      {/* Video Settings Modal (admin) */}
-      {canEdit && showSettingsModal && (
-        <VideoSettingsModal
-          open={showSettingsModal}
-          onClose={() => setShowSettingsModal(false)}
-          asset={{
-            id: data.assetId,
-            title: data.title || '',
-            description: data.description,
-            status: 'ready',
-            playbackId: data.playbackId,
-            sourceType: 'upload',
-            createdAt: '',
-            durationSec: data.durationSec ?? null,
-            errorMessage: null,
-            thumbnailUrl: null,
-            renditions: [],
-            publicSettings: data.publicSettings,
-          } as AssetDetail}
-          onSaved={handleSettingsSaved}
-        />
-      )}
+        {canEdit && showSettingsModal && (
+          <VideoSettingsModal
+            open={showSettingsModal}
+            onClose={() => setShowSettingsModal(false)}
+            asset={{
+              id: data.assetId,
+              title,
+              description: data.description,
+              status: 'ready',
+              playbackId: data.playbackId,
+              sourceType: 'upload',
+              createdAt: data.createdAt ?? '',
+              durationSec: data.durationSec ?? null,
+              errorMessage: null,
+              thumbnailUrl: null,
+              renditions: [],
+              publicSettings: data.publicSettings,
+            } as AssetDetail}
+            onSaved={handleSettingsSaved}
+          />
+        )}
+      </div>
+    </PlayerStringsContext.Provider>
+  );
+}
+
+function videoAspectRatio(video: HTMLVideoElement | null): number {
+  return video && video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 16 / 9;
+}
+
+/** The page's shape while the video loads, so nothing jumps when it arrives. */
+function WatchSkeleton({ label }: { label: string }) {
+  return (
+    <div className="min-h-dvh bg-background" aria-busy="true">
+      <span className="sr-only" role="status">{label}</span>
+      <div className="mx-auto w-full max-w-[1440px] px-4 sm:px-8 xl:px-12" aria-hidden="true">
+        <div className="flex h-16 items-center gap-3 border-b border-border sm:h-[84px]">
+          <Skeleton className="h-8 w-8" />
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="ml-auto h-[38px] w-24" />
+        </div>
+        <div className="grid gap-8 pt-0 sm:pt-8 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_352px]">
+          <div>
+            <Skeleton className="-mx-4 aspect-video rounded-none sm:mx-0 sm:rounded-[10px]" />
+            <Skeleton className="mt-6 h-8 w-2/3" />
+            <Skeleton className="mt-3 h-4 w-48" />
+            <div className="mt-5 flex gap-2">
+              <Skeleton className="h-[38px] w-16 rounded-full" />
+              <Skeleton className="h-[38px] w-16 rounded-full" />
+              <Skeleton className="h-[38px] w-16 rounded-full" />
+            </div>
+          </div>
+          <Skeleton className="hidden h-[32rem] rounded-xl lg:block" />
+        </div>
+      </div>
     </div>
   );
 }
+

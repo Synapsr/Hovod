@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
-import { Modal } from './ui/index.js';
+import { useState, type FormEvent } from 'react';
+import { Button, Input, Modal } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 export interface UserIdentity {
@@ -9,6 +9,7 @@ export interface UserIdentity {
 
 const LS_NAME_KEY = 'hovod_comment_name';
 const LS_EMAIL_KEY = 'hovod_comment_email';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function getSavedIdentity(): UserIdentity | null {
   try {
@@ -35,104 +36,71 @@ export function clearIdentity() {
 
 interface IdentityModalProps {
   open: boolean;
+  /** Prefills the fields when the viewer changes a saved identity. */
+  initial?: UserIdentity | null;
   onConfirm: (identity: UserIdentity) => void;
   onClose: () => void;
-  labels: { name: string; email: string };
 }
 
-/** Mounted only while open so the fields always start empty. */
+/**
+ * Name and email asked once, before a first comment (reactions never ask).
+ * Mounted only while open so the fields start from `initial` each time.
+ */
 export function IdentityModal({ open, ...props }: IdentityModalProps) {
   if (!open) return null;
   return <IdentityForm {...props} />;
 }
 
-function IdentityForm({ onConfirm, onClose, labels }: Omit<IdentityModalProps, 'open'>) {
+function IdentityForm({ initial, onConfirm, onClose }: Omit<IdentityModalProps, 'open'>) {
   const { t } = useT();
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [name, setName] = useState(initial?.name ?? '');
+  const [email, setEmail] = useState(initial?.email ?? '');
   const [emailError, setEmailError] = useState(false);
 
-  const handleSubmit = useCallback(() => {
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
     const trimName = name.trim();
     const trimEmail = email.trim();
     if (!trimName || !trimEmail) return;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimEmail)) {
+    if (!EMAIL_RE.test(trimEmail)) {
       setEmailError(true);
       return;
     }
     const identity = { name: trimName, email: trimEmail };
     saveIdentity(identity);
     onConfirm(identity);
-  }, [name, email, onConfirm]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleSubmit();
-    }
-  }, [handleSubmit]);
-
-  const inputClass = (invalid: boolean) => `w-full h-11 px-4 text-sm rounded-xl outline-none transition-all border ${
-    invalid
-      ? 'border-danger-solid focus:border-danger-solid'
-      : 'bg-surface-raised/80 border-border-strong text-fg placeholder-fg-subtle focus:border-focus-ring'
-  }`;
+  };
 
   return (
-    <Modal
-      title={t.identity.beforeContinue}
-      onClose={onClose}
-      align="center"
-      size="sm"
-      showHeader={false}
-    >
-      <div className="p-6" onKeyDown={handleKeyDown}>
-        <h3 className="text-base font-semibold mb-1 text-fg">
-          {t.identity.beforeContinue}
-        </h3>
-        <p className="text-xs mb-5 text-fg-subtle">
-          {t.identity.emailHint}
-        </p>
-
-        <div className="space-y-3">
-          <input
-            autoFocus
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={labels.name}
-            aria-label={labels.name}
-            maxLength={100}
-            className={inputClass(false)}
-          />
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => { setEmail(e.target.value); setEmailError(false); }}
-            placeholder={labels.email}
-            aria-label={labels.email}
-            aria-invalid={emailError}
-            maxLength={255}
-            className={inputClass(emailError)}
-          />
-        </div>
-
-        <div className="flex gap-2 mt-5">
-          <button
-            onClick={onClose}
-            className="flex-1 h-10 rounded-md text-sm font-medium transition-colors text-fg-muted hover:bg-surface-raised"
-          >
-            {t.common.cancel}
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={!name.trim() || !email.trim()}
-            className="flex-1 h-10 rounded-md text-sm font-semibold bg-accent text-accent-foreground hover:bg-accent-hover transition-all disabled:opacity-40 active:scale-[0.98]"
-          >
+    <Modal title={t.identity.beforeContinue} description={t.identity.emailHint} onClose={onClose} align="center" size="sm">
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4 px-6 pb-6 pt-4">
+        <Input
+          autoFocus
+          label={t.comments.name}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="name"
+          maxLength={100}
+          required
+        />
+        <Input
+          type="email"
+          label={t.comments.email}
+          value={email}
+          onChange={(e) => { setEmail(e.target.value); setEmailError(false); }}
+          autoComplete="email"
+          maxLength={255}
+          required
+          aria-invalid={emailError || undefined}
+          error={emailError ? t.comments.invalidEmail : undefined}
+        />
+        <div className="mt-1 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>{t.common.cancel}</Button>
+          <Button type="submit" variant="primary" disabled={!name.trim() || !email.trim()}>
             {t.identity.continue}
-          </button>
+          </Button>
         </div>
-      </div>
+      </form>
     </Modal>
   );
 }

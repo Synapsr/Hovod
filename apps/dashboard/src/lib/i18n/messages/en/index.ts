@@ -9,6 +9,7 @@ import apiKeys from './apiKeys.js';
 import members from './members.js';
 import player from './player.js';
 import watch from './watch.js';
+import comments from './comments.js';
 import share from './share.js';
 import thumbnailModal from './thumbnailModal.js';
 import videoSettings from './videoSettings.js';
@@ -41,6 +42,7 @@ export const en = {
   members,
   player,
   watch,
+  comments,
   share,
   thumbnailModal,
   videoSettings,

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import type { Comment } from '../lib/types.js';
 import { formatTime } from '../lib/helpers.js';
 import { useT } from '../lib/i18n/index.js';
+import { Avatar } from './ui/index.js';
+import { fill } from './watch/player-strings.js';
 
 interface CommentItemProps {
   comment: Comment;
@@ -9,67 +11,45 @@ interface CommentItemProps {
   isNew?: boolean;
 }
 
+/** One comment: avatar, name and age, then the text led by its time chip (which seeks). */
 export function CommentItem({ comment, onSeek, isNew }: CommentItemProps) {
-  const { fmt } = useT();
+  const { t, fmt } = useT();
   const [imgError, setImgError] = useState(false);
-  const gravatarUrl = `https://www.gravatar.com/avatar/${comment.emailHash}?d=mp&s=80`;
-
-  const initials = comment.authorName
-    .split(' ')
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+  const gravatarUrl = `https://www.gravatar.com/avatar/${comment.emailHash}?d=404&s=64`;
+  const time = comment.timestampSec !== null ? formatTime(comment.timestampSec) : null;
 
   return (
-    <div
-      className={`group flex gap-3.5 px-1 py-3.5 rounded-xl transition-all ${
-        isNew ? 'animate-fadeSlideIn' : ''
-      } hover:bg-surface-raised/40`}
-    >
-      {/* Avatar */}
-      {imgError ? (
-        <div
-          className="w-9 h-9 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold bg-accent-subtle text-accent-text"
-        >
-          {initials}
-        </div>
-      ) : (
-        <img
-          src={gravatarUrl}
-          alt=""
-          className="w-9 h-9 rounded-full shrink-0 object-cover ring-1 ring-border"
-          loading="lazy"
-          onError={() => setImgError(true)}
-        />
-      )}
-
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-2 flex-wrap">
-          <span className="text-[13px] font-bold leading-tight text-fg">
-            {comment.authorName}
-          </span>
-          {comment.timestampSec !== null && (
-            <button
-              onClick={() => onSeek(comment.timestampSec!)}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm font-mono text-[11px] font-semibold bg-accent-subtle text-accent-text transition-all hover:bg-accent/20 active:scale-95"
-            >
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-              {formatTime(comment.timestampSec)}
-            </button>
-          )}
-          <span className="text-[11px] text-fg-subtle">
-            {fmt.relativeTime(comment.createdAt)}
-          </span>
-        </div>
-
-        <p className={`text-[13px] leading-relaxed mt-1 whitespace-pre-wrap break-words text-fg-muted`}>
-          {comment.body}
-        </p>
+    <article className={`py-3 ${isNew ? 'motion-safe:animate-fadeSlideIn' : ''}`}>
+      <div className="flex items-center gap-2.5">
+        {imgError ? (
+          <Avatar name={comment.authorName} size="sm" className="h-8 w-8" />
+        ) : (
+          <img
+            src={gravatarUrl}
+            alt=""
+            className="h-8 w-8 shrink-0 rounded-full object-cover"
+            loading="lazy"
+            onError={() => setImgError(true)}
+          />
+        )}
+        <span className="min-w-0 truncate text-sm font-bold text-fg">{comment.authorName}</span>
+        <time dateTime={comment.createdAt} title={fmt.date(comment.createdAt, { dateStyle: 'medium', timeStyle: 'short' })} className="ml-auto shrink-0 text-xs text-fg-subtle">
+          {fmt.relativeTime(comment.createdAt, { style: 'short' })}
+        </time>
       </div>
-    </div>
+      <p className="mt-2 pl-[42px] text-sm leading-[1.55] text-fg-muted whitespace-pre-wrap break-words">
+        {time && (
+          <button
+            type="button"
+            onClick={() => onSeek(comment.timestampSec!)}
+            aria-label={fill(t.comments.seekTo, { time })}
+            className="mr-[7px] inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-px align-[1px] font-mono text-xs font-semibold text-accent-text transition-colors hover:bg-accent/25"
+          >
+            {time}
+          </button>
+        )}
+        {comment.body}
+      </p>
+    </article>
   );
 }
