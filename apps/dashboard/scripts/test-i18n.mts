@@ -7,17 +7,22 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  RELATIVE_TIME_LOCALES,
   buildMessages,
   createLocaleLoader,
   en,
+  isRequiredKey,
   localeFromModulePath,
   missingKeys,
   pluralProblems,
+  requiredKeys,
   sameAsEnglishKeys,
   unknownKeys,
   type LocaleModuleLoader,
 } from '../src/lib/i18n/loader.ts';
-import { isPluralForms, requiredCategories, type PluralForms } from '../src/lib/i18n/plural.ts';
+import { RELATIVE_TIME_KEYS, createFormatters } from '../src/lib/i18n/format.ts';
+import { isPluralForms, plural, requiredCategories, type PluralForms } from '../src/lib/i18n/plural.ts';
+import { errorCount, reportRow, total } from './i18n-report.mts';
 import { DEFAULT_LOCALE, LOCALES, detectLocale, localeMatches, matchLocale, sortedLocales, textDirection } from '../src/lib/i18n/locales.ts';
 import type { LocaleMessages } from '../src/lib/i18n/types.ts';
 import { APP_LOCALES } from '../../../packages/db/src/constants.ts';
@@ -128,6 +133,104 @@ test('a plural entry is taken whole from the locale or from English, never mixed
   assert.ok(!missingKeys(partial).includes('library.results'));
   assert.ok(missingKeys(partial).includes('library.views'));
   assert.deepEqual(sameAsEnglishKeys({ library: { results: { ...en.library.results } } }), ['library.results']);
+});
+
+test('an English fallback picks its form with English rules, the number in the locale format', async () => {
+  const seen: string[] = [];
+  const partial: LocaleMessages = { common: { save: 'Išsaugoti' } };
+  const loaded = await createLocaleLoader({ './messages/lt/index.ts': async () => ({ default: partial }) })('lt');
+  for (const [path, t] of [
+    ['production', buildMessages('lt', partial)],
+    ['loader', loaded],
+    ['dev warning getter', buildMessages('lt', partial, (locale, key) => seen.push(`${locale}:${key}`))],
+  ] as const) {
+    const fmt = createFormatters('lt');
+    // Lithuanian rules give 21 the "one" form; the English one/other pair must still say "videos".
+    assert.equal(fmt.plural(21, t.library.results), '21 videos found', path);
+    assert.equal(fmt.plural(1, t.library.results), '1 video found', path);
+    assert.equal(fmt.plural(2, t.library.results), '2 videos found', path);
+    assert.equal(fmt.plural(1021, t.library.results).replace(/\s/g, ' '), '1 021 videos found', `${path}: Lithuanian digits`);
+  }
+  assert.ok(seen.includes('lt:library.results'), 'the dev build still reports the fallback');
+  // French and Portuguese give 0 the singular; Slovenian gives 101 the "one" form.
+  assert.equal(plural('fr', 0, buildMessages('fr', {}).library.results), '0 videos found');
+  assert.equal(plural('pt', 0, buildMessages('pt', {}).analytics.videoCount), '0 videos');
+  assert.equal(plural('sl', 101, buildMessages('sl', {}, () => {}).members.subtitle), plural('en', 101, en.members.subtitle));
+  assert.equal(plural('de', 1200, buildMessages('de', {}).library.results), '1.200 videos found', 'German digits');
+});
+
+test('a real translation still picks its form with its own language rules', () => {
+  const lt: PluralForms = { one: 'Rastas {count} vaizdo įrašas', few: 'Rasti {count} vaizdo įrašai', other: 'Rasta {count} vaizdo įrašų' };
+  for (const t of [buildMessages('lt', { library: { results: lt } }), buildMessages('lt', { library: { results: lt } }, () => {})]) {
+    const fmt = createFormatters('lt');
+    assert.equal(fmt.plural(21, t.library.results), 'Rastas 21 vaizdo įrašas');
+    assert.equal(fmt.plural(1, t.library.results), 'Rastas 1 vaizdo įrašas');
+    assert.equal(fmt.plural(3, t.library.results), 'Rasti 3 vaizdo įrašai');
+    assert.equal(fmt.plural(10, t.library.results), 'Rasta 10 vaizdo įrašų');
+  }
+  // A French entry left with the English text is the locale's own: French rules apply (the report flags it as same as English).
+  assert.equal(plural('fr', 0, buildMessages('fr', { library: { results: { ...en.library.results } } }).library.results), '0 video found');
+});
+
+test('the relative-time keys are required only where the browser cannot word them, and in the reference languages', () => {
+  assert.deepEqual([...RELATIVE_TIME_LOCALES].sort(), ['de', 'en', 'es', 'fr', 'ga', 'mt']);
+  assert.deepEqual([...RELATIVE_TIME_KEYS, 'justNow'].sort(), Object.keys(en.time).sort(), 'every time key but justNow');
+  assert.equal(requiredKeys('pl').length, total - RELATIVE_TIME_KEYS.length);
+  assert.equal(requiredKeys('ga').length, total);
+  assert.equal(requiredKeys('fr').length, total);
+  assert.ok(isRequiredKey('pl', 'time.justNow'));
+  assert.ok(!isRequiredKey('pl', 'time.minutesAgo'));
+  assert.ok(isRequiredKey('mt', 'time.minutesAgo'));
+
+  // A complete Polish translation without the relative times (Intl words them in Polish).
+  const complete: LocaleMessages = JSON.parse(JSON.stringify(en));
+  for (const key of RELATIVE_TIME_KEYS) delete (complete.time as Record<string, unknown>)[key];
+  assert.deepEqual(missingKeys(complete, 'pl'), []);
+  assert.ok(missingKeys(complete).length === RELATIVE_TIME_KEYS.length, 'without a locale, every English key counts');
+  const noJustNow: LocaleMessages = { ...complete, time: {} };
+  assert.deepEqual(missingKeys(noJustNow, 'pl'), ['time.justNow']);
+
+  // Irish and Maltese need every one of them.
+  const withoutMinutes: Partial<typeof en.time> = { ...en.time };
+  delete withoutMinutes.minutesAgo;
+  assert.deepEqual(missingKeys({ ...en, time: withoutMinutes }, 'ga'), ['time.minutesAgo']);
+  assert.deepEqual(missingKeys({ ...en, time: withoutMinutes }, 'mt'), ['time.minutesAgo']);
+  assert.deepEqual(missingKeys({ ...en, time: { ...en.time, tomorrow: '' } }, 'ga'), ['time.tomorrow']);
+
+  // Optional forms a locale supplies anyway are still checked.
+  assert.deepEqual(pluralProblems('pl', { time: { minutesAgo: { one: '{count} minutę temu', other: '{count} minuty temu' } } }),
+    ['time.minutesAgo: missing few, many']);
+});
+
+test('the report measures each locale against its own keys and fails on unknown keys and broken modules', async () => {
+  const complete: LocaleMessages = JSON.parse(JSON.stringify(en));
+  for (const key of RELATIVE_TIME_KEYS) delete (complete.time as Record<string, unknown>)[key];
+  // Dutch needs only one/other, so the English text passes its plural rule.
+  const nl = await reportRow('nl', async () => complete);
+  assert.equal(nl.required, total - RELATIVE_TIME_KEYS.length);
+  assert.equal(nl.translated, nl.required, 'complete: 100%');
+  assert.deepEqual(nl.missing, []);
+  assert.equal(errorCount([nl], []), 0);
+
+  const ga = await reportRow('ga', async () => complete);
+  assert.equal(ga.required, total);
+  assert.deepEqual(ga.missing, RELATIVE_TIME_KEYS.map((k) => `time.${k}`));
+
+  const absent = await reportRow('pl', async () => null);
+  assert.equal(absent.translated, 0);
+  assert.equal(absent.loadError, undefined);
+  assert.equal(errorCount([absent], []), 0, 'a locale without a module is English, not an error');
+
+  const broken = await reportRow('pl', async () => { throw new SyntaxError('Unexpected token'); });
+  assert.equal(broken.loadError, 'Unexpected token');
+  assert.equal(broken.translated, 0);
+  assert.equal(errorCount([broken], []), 1);
+
+  const unknown = await reportRow('pl', async () => ({ library: { results_one: '{count} film' } } as unknown as LocaleMessages));
+  assert.deepEqual(unknown.unknown, ['library.results_one']);
+  assert.equal(errorCount([unknown], []), 1);
+
+  assert.equal(errorCount([nl], ['library.results: "one" has no {count}']), 1, 'English plural errors fail too');
 });
 
 test('the categories a language needs come from its plural rules on whole counts', () => {

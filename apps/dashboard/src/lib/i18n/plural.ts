@@ -45,6 +45,20 @@ function formatNumber(locale: string, count: number): string {
   return nf.format(count);
 }
 
+/* Forms shown in place of a missing translation, with the language they are written in. */
+const formsLanguage = new WeakMap<PluralForms, string>();
+
+/**
+ * Marks `forms` as written in `language`: the English forms a locale falls
+ * back to (see the loader). `plural()` then picks among them with that
+ * language's rules, so a Lithuanian page shows "21 videos", not the `one`
+ * form Lithuanian rules give 21, while `{count}` keeps the interface
+ * locale's number format.
+ */
+export function markFormsLanguage(forms: PluralForms, language: string): void {
+  formsLanguage.set(forms, language);
+}
+
 /** The CLDR category of `count` in `locale` (`one`, `few`…). */
 export function pluralCategory(locale: string, count: number): PluralCategory {
   return pluralRules(locale).select(count);
@@ -59,9 +73,11 @@ export function isPluralForms(value: unknown): value is PluralForms {
  * The form `locale`'s rules pick for `count` (`other` when that form is
  * missing or empty), with `{count}` replaced by `formatted` or by the count in
  * the locale's number format. Other placeholders are left for the caller.
+ * Forms marked with `markFormsLanguage` (English fallbacks) are picked with
+ * their own language's rules; the number is still formatted for `locale`.
  */
 export function plural(locale: string, count: number, forms: PluralForms, formatted?: string): string {
-  const template = forms[pluralCategory(locale, count)] || forms.other;
+  const template = forms[pluralCategory(formsLanguage.get(forms) ?? locale, count)] || forms.other;
   return template.split('{count}').join(formatted ?? formatNumber(locale, count));
 }
 

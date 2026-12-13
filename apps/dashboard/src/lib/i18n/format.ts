@@ -54,6 +54,13 @@ const UNIT_MESSAGES = {
   year: ['yearsAgo', 'inYears'],
 } as const satisfies Record<RelativeUnit, readonly [keyof TimeMessages, keyof TimeMessages]>;
 
+/**
+ * The `time` keys only the relative-time fallback reads: every one but
+ * `justNow`, which all locales show. Only the locales of
+ * `RELATIVE_TIME_LOCALES` (loader) must translate them.
+ */
+export const RELATIVE_TIME_KEYS: readonly (keyof TimeMessages)[] = [...Object.values(UNIT_MESSAGES).flat(), 'yesterday', 'tomorrow'];
+
 /** One relative time to put into words: `amount` units from now (negative in the past). */
 type Distance =
   | { kind: 'justNow' }
