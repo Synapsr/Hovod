@@ -40,7 +40,7 @@
   --hv-fg-disabled: #4b4d53;
 
   --hv-accent-default: #2f5cff;
-  --hv-accent-hover-default: #4a71ff;
+  --hv-accent-hover-default: #3d66ff;
   --hv-accent-foreground-default: #ffffff;
   --hv-accent-text-default: #6ea2ff;
   --hv-accent-subtle-mix: 18%;
@@ -114,7 +114,7 @@
   --hv-accent-text-default: #1a3fe0;
   --hv-accent-subtle-mix: 10%;
 
-  --hv-success: #13774a;
+  --hv-success: #0f6a41;
   --hv-success-emphasis: #0c5c38;
   --hv-success-solid: #1a8a55;
   --hv-success-subtle: color-mix(in srgb, var(--hv-success) 8%, var(--hv-surface));
