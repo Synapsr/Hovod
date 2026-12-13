@@ -4,7 +4,7 @@ import { ZodError } from 'zod';
 import { env } from '../env.js';
 
 // Pino builds msg from err.message before running its error serializer.
-export const loggerOptions: FastifyServerOptions['logger'] = {
+export const loggerOptions = {
   hooks: {
     logMethod(args, method) {
       const [first] = args;
@@ -16,7 +16,7 @@ export const loggerOptions: FastifyServerOptions['logger'] = {
       method.apply(this, args);
     },
   },
-};
+} satisfies FastifyServerOptions['logger'];
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -67,7 +67,7 @@ export function registerErrorHandler(app: FastifyInstance) {
       return reply.code(status).send(status === 413 ? { error: message, code: 'payload_too_large' } : { error: message });
     }
 
-    request.log.error(unwrapDbError(error));
+    request.log.error({ err: error }, 'request failed');
     return reply.code(500).send({ error: 'Internal server error' });
   });
 }

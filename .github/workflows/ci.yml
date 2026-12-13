@@ -73,7 +73,7 @@ jobs:
           node packages/db/scripts/test-migrations.mjs --static
           node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs
           node --test scripts/test-export.mjs
-          node --test apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs
+          node --test apps/api/scripts/test-request-logging.mjs apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs
           npx tsx apps/api/scripts/test-body-limit.mts
           npm test -w @hovod/dashboard
           node scripts/check-endpoint-docs.mjs
@@ -83,6 +83,12 @@ jobs:
       - name: Translation report
         run: npm run i18n:report -w @hovod/dashboard
         continue-on-error: true
+
+      - name: Run cloud suites or report missing stack in the job summary
+        working-directory: apps/api
+        run: |
+          node scripts/test-cloud-integration.mjs
+          node scripts/test-cloud-worker.mjs
 
       - name: Asset filters, JSON repair, org access and account language (MySQL and MariaDB)
         run: |
@@ -235,18 +241,16 @@ jobs:
       - name: Sign up and create an asset
         run: |
           set -euo pipefail
-          signup=$(curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/auth/signup \
+          token=$(curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/auth/signup \
             -H 'Content-Type: application/json' \
-            -d '{"email":"ci@example.com","password":"ci-password-123","name":"CI"}')
-          echo "$signup" | head -c 300; echo
-          token=$(echo "$signup" | node -pe 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); d.data.token')
+            -d '{"email":"ci@example.com","password":"ci-password-123","name":"CI"}' \
+            | jq -r '.data.token | strings')
           test -n "$token" || { echo "::error::no token in signup response"; exit 1; }
-          asset=$(curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/assets \
+          curl -sS -f -X POST http://localhost:$HOVOD_PORT/v1/assets \
             -H "Authorization: Bearer $token" \
             -H 'Content-Type: application/json' \
-            -d '{"title":"CI smoke test"}')
-          echo "$asset" | head -c 300; echo
-          echo "$asset" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); if(!d.data?.id) process.exit(1); console.log("asset", d.data.id, d.data.status)'
+            -d '{"title":"CI smoke test"}' \
+            | jq -er 'if .data.id then "asset \(.data.id) \(.data.status)" else error("missing asset id") end'
 
       - name: Supervision, backup and processes
         run: |

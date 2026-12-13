@@ -15,6 +15,7 @@
  * Env overrides: HOVOD_ANALYTICS_TEST_PORT (default 33308), HOVOD_ANALYTICS_TEST_CONTAINER
  * (default hovod-analytics-test), HOVOD_ANALYTICS_TEST_IMAGE (default mysql:8.4).
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -79,7 +80,7 @@ async function waitForMysql() {
 
 if (!EXTERNAL) {
   if (sh('docker', ['version', '--format', '{{.Server.Version}}']).code !== 0) {
-    console.log('docker CLI unavailable and HOVOD_ANALYTICS_TEST_URL not set — nothing to test against');
+    reportSkipped('analytics tests', 'docker CLI unavailable and HOVOD_ANALYTICS_TEST_URL not set');
     process.exit(0);
   }
   sh('docker', ['rm', '-f', CONTAINER]);

@@ -87,12 +87,7 @@ export async function bootstrapDefaultOrg(): Promise<void> {
 
     defaultOrgId = orgId;
 
-    console.log('='.repeat(60));
-    console.log('MIGRATION: Created default organization and admin user');
-    console.log(`  Email:    admin@localhost`);
-    console.log(`  Password: ${tempPassword}`);
-    console.log('  IMPORTANT: Change this password after login!');
-    console.log('='.repeat(60));
+    console.log('MIGRATION: Created default organization. Run hovod-cli reset-password admin@localhost to sign in.');
   }
 
   // Assign orphaned assets and settings to the default org

@@ -20,6 +20,7 @@
  * Env overrides: HOVOD_MIG_TEST_PORT (default 33306), HOVOD_MIG_TEST_CONTAINER
  * (default hovod-mig-test), HOVOD_MIG_TEST_IMAGE (default mysql:8.4).
  */
+import { reportSkipped } from '../../../scripts/report-skipped.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, writeFile, cp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -465,7 +466,7 @@ async function dockerTests() {
 if (STATIC_ONLY) {
   console.log('\nDocker checks skipped (--static)');
 } else if (!dockerAvailable()) {
-  console.log('\nDocker checks skipped (docker CLI unavailable)');
+  reportSkipped('migration Docker checks', 'docker CLI unavailable');
 } else {
   await dockerTests();
 }

@@ -62,7 +62,7 @@ const jobDataSchema = z.object({
 
 function sanitizeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? unwrapDbError(error).message : 'Unknown worker error';
-  return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_MESSAGE_LENGTH) || 'Unknown worker error';
+  return raw.replace(/https?:\/\/\S+/gi, '[URL]').replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_MESSAGE_LENGTH) || 'Unknown worker error';
 }
 
 /* ─── Hardware-adaptive configuration ─────────────────────── */
@@ -416,7 +416,7 @@ async function resolveSource(asset: typeof assets.$inferSelect, tmpDir: string):
     const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000);
     try {
       const response = await fetchPublicUrl(asset.sourceUrl, controller.signal);
-      if (!response.ok) throw new Error(`Failed to fetch source URL: ${response.status} ${response.statusText}`);
+      if (!response.ok) throw new Error(`Failed to fetch source URL: ${response.status}`);
       if (!response.body) throw new Error('Response body is empty');
 
       const contentLength = Number(response.headers.get('content-length') || '0');

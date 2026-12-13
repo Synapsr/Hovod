@@ -49,15 +49,15 @@ export async function sendEmail(message: EmailMessage): Promise<SendResult> {
     });
 
     if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      console.warn(`[email] Resend responded ${response.status} for "${message.subject}" to ${message.to}: ${body.slice(0, 300)}`);
+      await response.body?.cancel();
+      console.warn(`[email] Resend responded ${response.status} for "${message.subject}" to ${message.to}`);
       return { sent: false, reason: `resend_${response.status}` };
     }
 
     const data = (await response.json().catch(() => ({}))) as { id?: string };
     return { sent: true, id: data.id };
   } catch (err) {
-    console.warn(`[email] Failed to send "${message.subject}" to ${message.to}: ${(err as Error).message}`);
+    console.warn(`[email] Failed to send "${message.subject}" to ${message.to}`);
     return { sent: false, reason: (err as Error).message };
   }
 }

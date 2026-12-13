@@ -27,7 +27,8 @@ const signupBody = z.object({
 });
 
 const loginBody = z.object({
-  email: z.string().email(),
+  // Legacy migrations create this local account. Signup still requires a public email format.
+  email: z.string().email().or(z.literal('admin@localhost')),
   password: z.string().min(1),
 });
 
