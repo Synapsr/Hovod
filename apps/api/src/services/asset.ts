@@ -13,14 +13,19 @@ import { NotFoundError } from '../middleware/error-handler.js';
  * exactly that). A missing org is treated like a missing asset — 404, never a
  * leak of whether the id exists.
  */
-export async function findAssetOrFail(id: string, orgId: string | undefined) {
+export async function findAssetOrFail(
+  id: string,
+  orgId: string | undefined,
+  lockIn?: Parameters<Parameters<typeof db.transaction>[0]>[0],
+) {
   if (!orgId) throw new NotFoundError('Asset not found');
 
-  const [asset] = await db
+  const query = (lockIn ?? db)
     .select()
     .from(assets)
     .where(and(eq(assets.id, id), eq(assets.orgId, orgId)))
     .limit(1);
+  const [asset] = await (lockIn ? query.for('update') : query);
   if (!asset) throw new NotFoundError('Asset not found');
   return asset;
 }

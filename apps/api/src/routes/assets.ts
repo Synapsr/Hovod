@@ -1,20 +1,21 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
-import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
+import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, AI_JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
 import { findAssetOrFail, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
+import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
 import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { generateVttFromSegments } from '../services/vtt.js';
@@ -70,6 +71,10 @@ const LIST_COLUMNS_FULL = {
 
 /** Transcripts and chapter lists are far bigger than the 1 MB global JSON limit. */
 const TEXT_TRACK_BODY_LIMIT = 10 * 1024 * 1024;
+
+const UPLOAD_URL_TTL_SEC = 3600;
+const JOB_ENQUEUE_GRACE_MS = 120_000;
+const uploadMarker = (assetId: string) => `hovod:upload-put:${assetId}`;
 
 export async function assetRoutes(app: FastifyInstance) {
   /* Create asset */
@@ -201,8 +206,13 @@ export async function assetRoutes(app: FastifyInstance) {
       ContentType: 'video/mp4',
     });
 
-    const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: 3600 });
-    await db.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
+    const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: UPLOAD_URL_TTL_SEC });
+    // A single signed PUT cannot be aborted or distinguished from multipart
+    // by sourceKey alone. Mark it until confirmation or signature expiry.
+    const redis = await transcodeQueue.client;
+    await redis.set(uploadMarker(asset.id), '1', 'EX', UPLOAD_URL_TTL_SEC);
+    const [result] = await db.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
+    if (!result.affectedRows) throw new NotFoundError('Asset not found');
 
     return { data: { uploadUrl, sourceKey, method: 'PUT' } };
   });
@@ -225,6 +235,8 @@ export async function assetRoutes(app: FastifyInstance) {
       .set({ status: ASSET_STATUS.UPLOADED })
       .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
 
+    const redis = await transcodeQueue.client;
+    await redis.del(uploadMarker(asset.id));
     return { data: { id: asset.id, status: ASSET_STATUS.UPLOADED } };
   });
 
@@ -249,19 +261,21 @@ export async function assetRoutes(app: FastifyInstance) {
 
   /* Start a multipart upload */
   app.post<{ Params: { id: string } }>('/v1/assets/:id/multipart/create', async (request) => {
-    const asset = await findAssetOrFail(request.params.id, request.orgId);
-    const sourceKey = getSourceKey(asset.id);
+    return db.transaction(async (tx) => {
+      const asset = await findAssetOrFail(request.params.id, request.orgId, tx);
+      const sourceKey = getSourceKey(asset.id);
 
-    const created = await s3Client.send(new CreateMultipartUploadCommand({
-      Bucket: env.S3_BUCKET,
-      Key: sourceKey,
-      ContentType: 'video/mp4',
-    }));
-    if (!created.UploadId) throw new AppError(502, 'Storage did not return an upload id');
+      const created = await s3Client.send(new CreateMultipartUploadCommand({
+        Bucket: env.S3_BUCKET,
+        Key: sourceKey,
+        ContentType: 'video/mp4',
+      }));
+      if (!created.UploadId) throw new AppError(502, 'Storage did not return an upload id');
 
-    await db.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
+      await tx.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
 
-    return { data: { uploadId: created.UploadId, partSize: MULTIPART_PART_SIZE, key: sourceKey } };
+      return { data: { uploadId: created.UploadId, partSize: MULTIPART_PART_SIZE, key: sourceKey } };
+    });
   });
 
   /* Presign a single part */
@@ -339,17 +353,21 @@ export async function assetRoutes(app: FastifyInstance) {
     scope.put<{ Params: { id: string } }>('/v1/assets/:id/upload', {
       bodyLimit: 5_368_709_120, // 5 GB
     }, async (request, reply) => {
-      const asset = await findAssetOrFail(request.params.id, request.orgId);
-      if (asset.status !== ASSET_STATUS.CREATED) {
-        return reply.code(409).send({ error: 'Asset already has a source' });
-      }
+      // Publish the file under the same row lock as DELETE, then release
+      // the connection before streaming the body.
+      const { asset, uploadDir, filePath } = await db.transaction(async (tx) => {
+        const asset = await findAssetOrFail(request.params.id, request.orgId, tx);
+        if (asset.status !== ASSET_STATUS.CREATED) throw new AppError(409, 'Asset already has a source');
 
-      const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
-      await mkdir(uploadDir, { recursive: true });
-      const filePath = path.join(uploadDir, 'input.mp4');
+        const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
+        await mkdir(uploadDir, { recursive: true });
+        const filePath = path.join(uploadDir, 'input.mp4');
+        await writeFile(filePath, '');
+        return { asset, uploadDir, filePath };
+      });
 
       try {
-        await pipeline(request.body as Readable, createWriteStream(filePath));
+        await pipeline(request.body as Readable, createWriteStream(filePath, { flags: 'r+' }));
       } catch (err) {
         // A client that disconnects mid-upload (or blows the body limit) used to
         // leave a truncated input.mp4 behind that the worker would happily try to
@@ -482,36 +500,70 @@ export async function assetRoutes(app: FastifyInstance) {
 
   /* Delete asset (hard delete: DB + S3) */
   app.delete<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
-    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    const asset = await db.transaction(async (tx) => {
+      // The jobs FK takes a shared lock on this row. Hold the exclusive lock
+      // through cleanup so /process cannot insert a job after the queue check.
+      const asset = await findAssetOrFail(request.params.id, request.orgId, tx);
 
-    // Delete all S3 objects under sources/{id}/ and playback/{id}/
-    const prefixes = [
-      `${S3_PATHS.SOURCES_PREFIX}/${asset.id}/`,
-      `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/`,
-    ];
+      const pending = await tx.select({ id: jobs.id, updatedAt: jobs.updatedAt }).from(jobs)
+        .where(and(eq(jobs.assetId, asset.id), inArray(jobs.status, [JOB_STATUS.QUEUED, JOB_STATUS.PROCESSING])));
+      const [pendingAi] = await tx.select({ updatedAt: aiJobs.updatedAt }).from(aiJobs)
+        .where(and(eq(aiJobs.assetId, asset.id), inArray(aiJobs.status, [AI_JOB_STATUS.QUEUED, AI_JOB_STATUS.PROCESSING])))
+        .orderBy(desc(aiJobs.updatedAt)).limit(1);
 
-    for (const prefix of prefixes) {
-      let continuationToken: string | undefined;
-      do {
-        const list = await s3Client.send(new ListObjectsV2Command({
-          Bucket: env.S3_BUCKET,
-          Prefix: prefix,
-          ContinuationToken: continuationToken,
-        }));
-
-        if (list.Contents && list.Contents.length > 0) {
-          await s3Client.send(new DeleteObjectsCommand({
-            Bucket: env.S3_BUCKET,
-            Delete: { Objects: list.Contents.map((o) => ({ Key: o.Key })) },
-          }));
+      // The worker still publishes files after marking the asset ready. Check
+      // the queue even then, including pre-deterministic job ids.
+      let finished = false;
+      for (const id of [transcodeJobId(asset.id), ...pending.map(job => job.id)]) {
+        const job = await transcodeQueue.getJob(id);
+        if (!job) continue;
+        const state = await job.getState();
+        if (state !== 'completed' && state !== 'failed') {
+          throw new AppError(409, 'Processing is still in progress. Retry deletion when it finishes.', 'asset_busy');
         }
+        finished = true;
+      }
 
-        continuationToken = list.IsTruncated ? list.NextContinuationToken : undefined;
-      } while (continuationToken);
-    }
+      // /process writes SQL before enqueueing. Allow a grace period for that
+      // gap, but do not permanently strand orphaned rows after Redis data loss.
+      const recent = (date: Date) => Date.now() - date.getTime() < JOB_ENQUEUE_GRACE_MS;
+      const processing = asset.status === ASSET_STATUS.QUEUED || asset.status === ASSET_STATUS.PROCESSING;
+      if (!finished && ((processing && recent(asset.updatedAt)) ||
+        pending.some(job => recent(job.updatedAt)) || (pendingAi && recent(pendingAi.updatedAt)))) {
+        throw new AppError(409, 'Processing has not finished. Retry deletion shortly.', 'asset_busy');
+      }
 
-    // Hard delete from DB (FK CASCADE removes renditions + jobs)
-    await db.delete(assets).where(eq(assets.id, asset.id));
+      const localSource = path.join(env.UPLOAD_DIR, asset.id, 'input.mp4');
+      const uploading = new AppError(409, 'An upload is in progress. Finish it or retry after expiry.', 'asset_busy');
+      const redis = await transcodeQueue.client;
+      if (await redis.exists(uploadMarker(asset.id))) throw uploading;
+      try {
+        if (asset.status === ASSET_STATUS.CREATED) {
+          const cutoff = Date.now() - UPLOAD_URL_TTL_SEC * 1000;
+          const file = await stat(localSource).catch((err: NodeJS.ErrnoException) => {
+            if (err.code !== 'ENOENT') throw err;
+          });
+          if (file && file.mtimeMs >= cutoff) throw uploading;
+        }
+        await abortSourceUploads(s3Client, env.S3_BUCKET, getSourceKey(asset.id));
+        const failures = await deleteObjects(s3Client, env.S3_BUCKET, [
+          `${S3_PATHS.SOURCES_PREFIX}/${asset.id}/`,
+          `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/`,
+        ]);
+        if (failures.length) {
+          request.log.error({ assetId: asset.id, failures }, 'Asset objects remain after deletion retries');
+          throw new AppError(502, `Could not delete ${failures.length} object(s). Retry deletion.`, 'asset_delete_incomplete');
+        }
+        await rm(localSource, { force: true });
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        request.log.error({ err, assetId: asset.id }, 'Asset storage cleanup failed');
+        throw new AppError(502, 'Storage cleanup failed. Retry deletion.', 'asset_delete_incomplete');
+      }
+
+      await tx.delete(assets).where(eq(assets.id, asset.id));
+      return asset;
+    });
 
     // Dispatch webhook (fire-and-forget)
     dispatchWebhook(WEBHOOK_EVENT.ASSET_DELETED, { assetId: asset.id, title: asset.title }, asset.orgId).catch(() => {});

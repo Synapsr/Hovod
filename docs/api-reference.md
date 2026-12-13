@@ -407,7 +407,13 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `DELETE /v1/assets/:id`
 
-**Hard delete**: the row (renditions, jobs and playback sessions cascade) and every S3 object under `sources/{id}/` and `playback/{id}/`. Irreversible; there is no `deleted` state and no trash.
+**Hard delete** is irreversible. The API aborts pending multipart uploads for the exact source key, deletes objects under `sources/{id}/` and `playback/{id}/`, and removes the local source file if present. Only then does it delete the row (cascading to renditions, jobs and playback sessions) and emit `asset.deleted`. There is no trash.
+
+- **409** (`asset_busy`) — retry after processing finishes, including background work after `ready` and scheduled retries. If the queue job is missing, recent processing records block deletion for two minutes to allow for enqueueing. Finished jobs and older orphaned records do not block deletion.
+- **409** (`asset_busy`) also applies to an unconfirmed signed PUT until confirmation or URL expiry (one hour), and to a direct upload while the asset is `created` and the local file was written within the last hour.
+- **502** (`asset_delete_incomplete`) — storage cleanup failed. The API attempts each failed key up to three times in total. For persistent per-key errors the message includes the remaining count and server logs identify the keys. The row stays available for another DELETE. Files already removed are not restored and playback may be incomplete.
+
+Storage credentials must allow multipart listing and abort as well as object listing and deletion. Deletion does not revoke previously issued PUT URLs or purge CDN caches.
 
 ```json
 { "data": { "id": "a1b2c3d4e5f6", "deleted": true } }
