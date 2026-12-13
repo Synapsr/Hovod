@@ -37,13 +37,13 @@ function WelcomeToast() {
     <div
       role="status"
       data-testid="welcome-toast"
-      className="fixed bottom-5 right-5 z-50 max-w-xs rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300 shadow-2xl shadow-black/40"
+      className="fixed bottom-5 right-5 z-50 max-w-xs rounded-xl border border-success-border bg-success-subtle px-4 py-3 text-sm text-success-emphasis shadow-2xl shadow-overlay/40"
     >
       {t.billing.welcome.replace('{plan}', planName).trim()}
       <button
         type="button"
         onClick={() => setPlan(null)}
-        className="ml-3 text-xs text-emerald-400/70 hover:text-emerald-300 transition-colors"
+        className="ml-3 text-xs text-success/70 hover:text-success-emphasis transition-colors"
       >
         {t.common.dismiss}
       </button>
@@ -58,7 +58,7 @@ export function DashboardLayout() {
   const { cloud } = useSubscription();
 
   return (
-    <div className="flex h-screen bg-zinc-950 text-zinc-50">
+    <div className="flex h-screen bg-background text-fg">
       <Sidebar mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -66,10 +66,10 @@ export function DashboardLayout() {
         <SubscriptionBanner />
 
         {/* Mobile header */}
-        <header className="lg:hidden sticky top-0 z-20 flex items-center h-14 px-4 bg-zinc-950/80 backdrop-blur-md border-b border-zinc-800/60">
+        <header className="lg:hidden sticky top-0 z-20 flex items-center h-14 px-4 bg-background/80 backdrop-blur-md border-b border-border/60">
           <button
             onClick={() => setMobileOpen(true)}
-            className="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
             aria-label={t.nav.openMenu}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -82,8 +82,8 @@ export function DashboardLayout() {
             {settings.logoUrl ? (
               <img src={settings.logoUrl} alt="Logo" className="w-6 h-6 rounded-lg object-contain" />
             ) : (
-              <div className="w-6 h-6 rounded-lg bg-accent-600 flex items-center justify-center" aria-hidden="true">
-                <svg width="10" height="10" viewBox="0 0 14 14" fill="white">
+              <div className="w-6 h-6 rounded-lg bg-accent text-accent-foreground flex items-center justify-center" aria-hidden="true">
+                <svg width="10" height="10" viewBox="0 0 14 14" fill="currentColor">
                   <path d="M3 1v12l9.5-6z" />
                 </svg>
               </div>

@@ -135,7 +135,7 @@ export function Modal({
   return (
     <div className={`fixed inset-0 z-50 flex justify-center ${align === 'center' ? 'items-center p-4' : 'items-start pt-[8vh]'}`}>
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="fixed inset-0 bg-overlay/60 backdrop-blur-sm"
         onClick={requestClose}
         aria-hidden="true"
       />
@@ -146,12 +146,12 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={`relative z-10 w-full ${maxWidth} mx-4 max-h-[84vh] overflow-y-auto rounded-2xl shadow-2xl outline-none animate-slideUp ${
-          dark ? 'bg-zinc-900 border border-zinc-800' : 'bg-white border border-zinc-200'
+          dark ? 'bg-surface border border-border' : 'bg-white border border-zinc-200'
         } ${className}`}
       >
         {showHeader ? (
           <div className="flex items-center justify-between px-6 pt-5 pb-0">
-            <h2 id={titleId} className={`text-base font-semibold ${dark ? 'text-zinc-100' : 'text-zinc-900'}`}>
+            <h2 id={titleId} className={`text-base font-semibold ${dark ? 'text-fg-soft' : 'text-zinc-900'}`}>
               {title}
             </h2>
             <button
@@ -161,7 +161,7 @@ export function Modal({
               aria-label={title}
               className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors disabled:opacity-40 ${
                 dark
-                  ? 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'
+                  ? 'text-fg-subtle hover:text-fg-body hover:bg-surface-raised'
                   : 'text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100'
               }`}
             >

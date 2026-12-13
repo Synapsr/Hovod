@@ -78,24 +78,24 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
 
   const displayUrl = previewUrl ?? asset.thumbnailUrl;
   const badge = previewUrl
-    ? { label: t.thumbnailModal.newBadge, cls: 'bg-emerald-500/15 text-emerald-400' }
+    ? { label: t.thumbnailModal.newBadge, cls: 'bg-success-solid/15 text-success' }
     : asset.hasCustomThumbnail
-      ? { label: t.thumbnailModal.custom, cls: 'bg-accent-500/15 text-accent-400' }
+      ? { label: t.thumbnailModal.custom, cls: 'bg-accent-emphasis/15 text-accent-text' }
       : asset.thumbnailUrl
-        ? { label: t.thumbnailModal.auto, cls: 'bg-zinc-700/60 text-zinc-300' }
+        ? { label: t.thumbnailModal.auto, cls: 'bg-surface-hover/60 text-fg-secondary' }
         : null;
 
   return (
     <Modal title={t.thumbnailModal.title} onClose={onClose} dismissible={!busy}>
       <div className="px-6 py-5 space-y-4">
-        <p className="text-xs text-zinc-500 -mt-1">{t.thumbnailModal.description}</p>
+        <p className="text-xs text-fg-subtle -mt-1">{t.thumbnailModal.description}</p>
 
         {/* Current / preview */}
-        <div className="relative w-full rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800" style={{ aspectRatio: '16/9' }}>
+        <div className="relative w-full rounded-xl overflow-hidden bg-background border border-border" style={{ aspectRatio: '16/9' }}>
           {displayUrl ? (
             <img src={displayUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
           ) : (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-zinc-600">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-fg-faint">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
               </svg>
@@ -123,17 +123,17 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
           }}
           className={`w-full flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-xl border border-dashed transition-colors cursor-pointer ${
             dragOver
-              ? 'border-accent-500 bg-accent-500/5'
-              : 'border-zinc-700 hover:border-zinc-600 bg-zinc-800/30 hover:bg-zinc-800/50'
+              ? 'border-accent-emphasis bg-accent-emphasis/5'
+              : 'border-border-strong hover:border-border-hover bg-surface-raised/30 hover:bg-surface-raised/50'
           }`}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-500">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-subtle">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
           </svg>
-          <span className="text-xs font-medium text-zinc-300">
+          <span className="text-xs font-medium text-fg-secondary">
             {file ? file.name : t.thumbnailModal.dropHint}
           </span>
-          <span className="text-[10px] text-zinc-600">{t.thumbnailModal.formats}</span>
+          <span className="text-[10px] text-fg-faint">{t.thumbnailModal.formats}</span>
         </button>
         <input
           ref={inputRef}
@@ -147,7 +147,7 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
           }}
         />
 
-        {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
 
         {/* Actions */}
         <div className="flex items-center justify-between gap-3 pt-1">
@@ -155,7 +155,7 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
             <button
               onClick={handleReset}
               disabled={!!busy}
-              className="h-9 px-3 text-sm font-medium rounded-lg bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-9 px-3 text-sm font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg-soft transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {busy === 'reset' ? t.thumbnailModal.resetting : t.thumbnailModal.resetToAuto}
             </button>
@@ -163,7 +163,7 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
           <button
             onClick={handleUpload}
             disabled={!file || !!busy}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {busy === 'upload' ? t.thumbnailModal.uploading : t.thumbnailModal.setThumbnail}
           </button>

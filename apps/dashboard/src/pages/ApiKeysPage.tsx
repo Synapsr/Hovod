@@ -87,15 +87,15 @@ export function ApiKeysPage() {
       <div className="max-w-3xl mx-auto" aria-busy="true">
         <div className="flex items-center justify-between mb-8">
           <div>
-            <div className="h-6 w-32 bg-zinc-800 rounded animate-pulse" />
-            <div className="h-4 w-64 bg-zinc-800/60 rounded animate-pulse mt-2" />
+            <div className="h-6 w-32 bg-surface-raised rounded animate-pulse" />
+            <div className="h-4 w-64 bg-surface-raised/60 rounded animate-pulse mt-2" />
           </div>
-          <div className="h-9 w-28 bg-zinc-800 rounded-lg animate-pulse" />
+          <div className="h-9 w-28 bg-surface-raised rounded-lg animate-pulse" />
         </div>
-        <div className="h-3 w-40 bg-zinc-800/40 rounded animate-pulse mb-6" />
-        <div className="bg-zinc-900/60 border border-zinc-800/60 rounded-xl overflow-hidden">
+        <div className="h-3 w-40 bg-surface-raised/40 rounded animate-pulse mb-6" />
+        <div className="bg-surface/60 border border-border/60 rounded-xl overflow-hidden">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-14 border-b border-zinc-800/20 last:border-b-0 animate-pulse bg-zinc-900/30" />
+            <div key={i} className="h-14 border-b border-border/20 last:border-b-0 animate-pulse bg-surface/30" />
           ))}
         </div>
       </div>
@@ -106,11 +106,11 @@ export function ApiKeysPage() {
   if (isError) {
     return (
       <div className="max-w-3xl mx-auto py-20 text-center" role="alert">
-        <p className="text-sm text-zinc-300">{t.apiKeys.failedLoad}</p>
+        <p className="text-sm text-fg-secondary">{t.apiKeys.failedLoad}</p>
         <button
           onClick={() => refetch()}
           disabled={isFetching}
-          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
         >
           {isFetching ? t.common.loading : t.common.retry}
         </button>
@@ -128,13 +128,13 @@ export function ApiKeysPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-lg font-semibold text-zinc-50">{t.apiKeys.title}</h1>
-          <p className="text-sm text-zinc-500 mt-1">{t.apiKeys.subtitle}</p>
+          <h1 className="text-lg font-semibold text-fg">{t.apiKeys.title}</h1>
+          <p className="text-sm text-fg-subtle mt-1">{t.apiKeys.subtitle}</p>
         </div>
         <button
           onClick={() => setShowCreate(true)}
           disabled={atLimit}
-          className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
+          className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
           title={atLimit ? t.apiKeys.keyLimitReached : undefined}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -148,49 +148,49 @@ export function ApiKeysPage() {
       {/* Plan limit — cloud only */}
       {limit !== null && (
         <div className="flex items-center gap-3 mb-6" data-testid="api-keys-limit">
-          <div className="flex items-center gap-2 text-xs text-zinc-500">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-600">
+          <div className="flex items-center gap-2 text-xs text-fg-subtle">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-faint">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
             </svg>
             <span>{t.apiKeys.keysUsed.replace('{count}', String(keys.length)).replace('{limit}', String(limit))}</span>
           </div>
-          <div className="flex-1 h-1 bg-zinc-800 rounded-full max-w-32">
+          <div className="flex-1 h-1 bg-surface-raised rounded-full max-w-32">
             <div
-              className={`h-1 rounded-full transition-all ${atLimit ? 'bg-amber-500' : 'bg-accent-500'}`}
+              className={`h-1 rounded-full transition-all ${atLimit ? 'bg-warning-solid' : 'bg-accent-emphasis'}`}
               style={{ width: `${Math.min((keys.length / limit) * 100, 100)}%` }}
             />
           </div>
           {atLimit && (
-            <span className="text-xs text-amber-400">{t.apiKeys.keyLimitPlan.replace('{limit}', String(limit))}</span>
+            <span className="text-xs text-warning">{t.apiKeys.keyLimitPlan.replace('{limit}', String(limit))}</span>
           )}
         </div>
       )}
 
       {/* Error */}
       {actionError && (
-        <div className="flex items-center justify-between text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 mb-6" role="alert">
+        <div className="flex items-center justify-between text-xs text-danger bg-danger-subtle border border-danger-border rounded-lg px-3 py-2 mb-6" role="alert">
           <span>{actionError}</span>
-          <button onClick={() => setActionError('')} className="text-red-500 hover:text-red-400 ml-3">{t.common.dismiss}</button>
+          <button onClick={() => setActionError('')} className="text-danger-solid hover:text-danger ml-3">{t.common.dismiss}</button>
         </div>
       )}
 
       {/* Revealed key */}
       {revealedKey && (
-        <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl mb-6">
+        <div className="p-4 bg-success-subtle border border-success-border rounded-xl mb-6">
           <div className="flex items-center gap-2 mb-1">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-400">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-success">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             </svg>
-            <span className="text-sm font-medium text-emerald-400">{t.apiKeys.keyCreated}</span>
+            <span className="text-sm font-medium text-success">{t.apiKeys.keyCreated}</span>
           </div>
-          <p className="text-xs text-emerald-400/70 mb-3">{t.apiKeys.keyCreatedHint}</p>
+          <p className="text-xs text-success/70 mb-3">{t.apiKeys.keyCreatedHint}</p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 text-xs text-emerald-300 bg-emerald-950/50 px-3 py-2 rounded-lg font-mono truncate select-all">
+            <code className="flex-1 text-xs text-success-emphasis bg-success-muted/50 px-3 py-2 rounded-lg font-mono truncate select-all">
               {revealedKey}
             </code>
             <button
               onClick={() => handleCopy(revealedKey, 'newKey')}
-              className="shrink-0 h-8 px-3 text-xs font-medium rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition-colors flex items-center gap-1.5"
+              className="shrink-0 h-8 px-3 text-xs font-medium rounded-lg bg-success-solid/20 text-success hover:bg-success-solid/30 transition-colors flex items-center gap-1.5"
             >
               {copiedField === 'newKey' ? (
                 <>
@@ -208,7 +208,7 @@ export function ApiKeysPage() {
               )}
             </button>
           </div>
-          <button onClick={() => setRevealedKey(null)} className="text-xs text-zinc-500 hover:text-zinc-400 mt-3 transition-colors">
+          <button onClick={() => setRevealedKey(null)} className="text-xs text-fg-subtle hover:text-fg-muted mt-3 transition-colors">
             {t.common.dismiss}
           </button>
         </div>
@@ -218,29 +218,29 @@ export function ApiKeysPage() {
       {keys.length > 0 ? (
         <>
           {/* Desktop table */}
-          <div className="hidden sm:block bg-zinc-900/60 border border-zinc-800/60 rounded-xl overflow-hidden">
-            <div className="grid grid-cols-[1fr_140px_100px_100px_64px] px-5 py-3 border-b border-zinc-800/40 bg-zinc-900/40">
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.name}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.key}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.created}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{t.apiKeys.lastUsed}</span>
+          <div className="hidden sm:block bg-surface/60 border border-border/60 rounded-xl overflow-hidden">
+            <div className="grid grid-cols-[1fr_140px_100px_100px_64px] px-5 py-3 border-b border-border/40 bg-surface/40">
+              <span className="text-[11px] font-medium text-fg-subtle uppercase tracking-wider">{t.apiKeys.name}</span>
+              <span className="text-[11px] font-medium text-fg-subtle uppercase tracking-wider">{t.apiKeys.key}</span>
+              <span className="text-[11px] font-medium text-fg-subtle uppercase tracking-wider">{t.apiKeys.created}</span>
+              <span className="text-[11px] font-medium text-fg-subtle uppercase tracking-wider">{t.apiKeys.lastUsed}</span>
               <span />
             </div>
             {keys.map((key) => (
               <div
                 key={key.id}
-                className="grid grid-cols-[1fr_140px_100px_100px_64px] items-center px-5 py-3 border-b border-zinc-800/20 last:border-b-0 hover:bg-zinc-800/20 transition-colors"
+                className="grid grid-cols-[1fr_140px_100px_100px_64px] items-center px-5 py-3 border-b border-border/20 last:border-b-0 hover:bg-surface-raised/20 transition-colors"
               >
-                <span className="text-sm text-zinc-200 truncate pr-2">{key.name}</span>
-                <code className="text-xs text-zinc-500 font-mono">{key.keyPrefix}...</code>
-                <span className="text-xs text-zinc-500">{timeAgo(key.createdAt, t.time)}</span>
-                <span className="text-xs text-zinc-500">
-                  {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : <span className="text-zinc-600">{t.common.never}</span>}
+                <span className="text-sm text-fg-body truncate pr-2">{key.name}</span>
+                <code className="text-xs text-fg-subtle font-mono">{key.keyPrefix}...</code>
+                <span className="text-xs text-fg-subtle">{timeAgo(key.createdAt, t.time)}</span>
+                <span className="text-xs text-fg-subtle">
+                  {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : <span className="text-fg-faint">{t.common.never}</span>}
                 </span>
                 <div className="text-right">
                   <button
                     onClick={() => setRevokeTarget(key.id)}
-                    className="text-xs text-red-500/70 hover:text-red-400 transition-colors"
+                    className="text-xs text-danger-solid/70 hover:text-danger transition-colors"
                   >
                     {t.apiKeys.revoke}
                   </button>
@@ -252,18 +252,18 @@ export function ApiKeysPage() {
           {/* Mobile cards */}
           <div className="sm:hidden space-y-3">
             {keys.map((key) => (
-              <div key={key.id} className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
+              <div key={key.id} className="p-4 bg-surface/60 border border-border/60 rounded-xl">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-zinc-200 truncate">{key.name}</span>
+                  <span className="text-sm font-medium text-fg-body truncate">{key.name}</span>
                   <button
                     onClick={() => setRevokeTarget(key.id)}
-                    className="text-xs text-red-500/70 hover:text-red-400 transition-colors shrink-0 ml-3"
+                    className="text-xs text-danger-solid/70 hover:text-danger transition-colors shrink-0 ml-3"
                   >
                     {t.apiKeys.revoke}
                   </button>
                 </div>
-                <code className="text-xs text-zinc-500 font-mono block mb-2">{key.keyPrefix}...</code>
-                <div className="flex gap-4 text-[11px] text-zinc-600">
+                <code className="text-xs text-fg-subtle font-mono block mb-2">{key.keyPrefix}...</code>
+                <div className="flex gap-4 text-[11px] text-fg-faint">
                   <span>{t.apiKeys.created} {timeAgo(key.createdAt, t.time)}</span>
                   <span>{t.apiKeys.lastUsed} {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : t.common.never.toLowerCase()}</span>
                 </div>
@@ -274,16 +274,16 @@ export function ApiKeysPage() {
       ) : (
         /* Empty state */
         <div className="text-center py-16">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-600">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-surface border border-border flex items-center justify-center">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-faint">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
             </svg>
           </div>
-          <p className="text-sm text-zinc-400">{t.apiKeys.noKeys}</p>
-          <p className="text-xs text-zinc-600 mt-1">{t.apiKeys.noKeysHint}</p>
+          <p className="text-sm text-fg-muted">{t.apiKeys.noKeys}</p>
+          <p className="text-xs text-fg-faint mt-1">{t.apiKeys.noKeysHint}</p>
           <button
             onClick={() => setShowCreate(true)}
-            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors inline-flex items-center gap-2"
+            className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors inline-flex items-center gap-2"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="12" y1="5" x2="12" y2="19" />
@@ -304,10 +304,10 @@ export function ApiKeysPage() {
           showHeader={false}
         >
           <div className="p-6">
-            <h2 className="text-base font-semibold text-zinc-100 mb-1">{t.apiKeys.createApiKey}</h2>
-            <p className="text-xs text-zinc-500 mb-5">{t.apiKeys.createKeyDesc}</p>
+            <h2 className="text-base font-semibold text-fg-soft mb-1">{t.apiKeys.createApiKey}</h2>
+            <p className="text-xs text-fg-subtle mb-5">{t.apiKeys.createKeyDesc}</p>
 
-            <label className="text-xs font-medium text-zinc-400 block mb-1.5" htmlFor="api-key-name">{t.apiKeys.name}</label>
+            <label className="text-xs font-medium text-fg-muted block mb-1.5" htmlFor="api-key-name">{t.apiKeys.name}</label>
             <input
               id="api-key-name"
               type="text"
@@ -316,7 +316,7 @@ export function ApiKeysPage() {
               onKeyDown={(e) => { if (e.key === 'Enter' && newKeyName.trim()) createMutation.mutate(newKeyName.trim()); }}
               placeholder={t.apiKeys.keyNamePlaceholder}
               autoFocus
-              className="w-full h-10 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors"
+              className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
               disabled={createMutation.isPending}
             />
 
@@ -324,14 +324,14 @@ export function ApiKeysPage() {
               <button
                 onClick={() => { setShowCreate(false); setNewKeyName(''); }}
                 disabled={createMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>
               <button
                 onClick={() => createMutation.mutate(newKeyName.trim())}
                 disabled={!newKeyName.trim() || createMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {createMutation.isPending ? t.common.creating : t.apiKeys.createKey}
               </button>
@@ -351,15 +351,15 @@ export function ApiKeysPage() {
           showHeader={false}
         >
           <div className="p-6">
-            <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-red-400" strokeLinecap="round" strokeLinejoin="round">
+            <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-danger-subtle border border-danger-border flex items-center justify-center">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-danger" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                 <line x1="12" y1="9" x2="12" y2="13" />
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
             </div>
-            <h2 className="text-base font-semibold text-zinc-100 text-center mb-1">{t.apiKeys.revokeApiKey}</h2>
-            <p className="text-xs text-zinc-500 text-center mb-5">
+            <h2 className="text-base font-semibold text-fg-soft text-center mb-1">{t.apiKeys.revokeApiKey}</h2>
+            <p className="text-xs text-fg-subtle text-center mb-5">
               {t.apiKeys.revokeConfirm.replace('{name}', targetKey?.name ?? '')}{' '}
               {t.apiKeys.revokeWarning}
             </p>
@@ -367,14 +367,14 @@ export function ApiKeysPage() {
               <button
                 onClick={() => setRevokeTarget(null)}
                 disabled={revokeMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>
               <button
                 onClick={() => revokeMutation.mutate(revokeTarget)}
                 disabled={revokeMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors disabled:opacity-40"
+                className="h-9 px-4 text-sm font-medium rounded-lg bg-danger-solid text-danger-foreground hover:bg-danger-hover transition-colors disabled:opacity-40"
               >
                 {revokeMutation.isPending ? t.apiKeys.revoking : t.apiKeys.revoke}
               </button>

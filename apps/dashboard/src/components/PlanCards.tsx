@@ -4,7 +4,7 @@ import type { PlanId, PlanInfo } from '../lib/types.js';
 
 function Check() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 mt-0.5 text-accent-400" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 mt-0.5 text-accent-text" aria-hidden="true">
       <polyline points="20 6 9 17 4 12" />
     </svg>
   );
@@ -16,10 +16,10 @@ function RadioDot({ checked }: { checked: boolean }) {
     <span
       aria-hidden="true"
       className={`shrink-0 w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
-        checked ? 'border-accent-500 bg-accent-500' : 'border-zinc-600 bg-transparent'
+        checked ? 'border-accent-emphasis bg-accent-emphasis' : 'border-border-hover bg-transparent'
       }`}
     >
-      {checked && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+      {checked && <span className="w-1.5 h-1.5 rounded-full bg-accent-foreground" />}
     </span>
   );
 }
@@ -58,27 +58,27 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
     const body = (
       <>
         {plan.id === 'pro' && (
-          <span className="absolute -top-2.5 right-4 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent-600 text-white">
+          <span className="absolute -top-2.5 right-4 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent text-accent-foreground">
             {t.plans.mostPopular}
           </span>
         )}
 
         <div className="flex items-center gap-2">
           {asRadio && <RadioDot checked={isSelected} />}
-          <span className="text-sm font-semibold text-zinc-100">{label}</span>
+          <span className="text-sm font-semibold text-fg-soft">{label}</span>
           {isSelected && (
-            <span className="text-[10px] font-medium text-accent-400 uppercase tracking-wider">{t.plans.selected}</span>
+            <span className="text-[10px] font-medium text-accent-text uppercase tracking-wider">{t.plans.selected}</span>
           )}
         </div>
         <div className="mt-2 flex items-baseline gap-1">
-          <span className="text-2xl font-semibold text-zinc-50 tabular-nums">{formatPlanPrice(plan, locale)}</span>
-          <span className="text-xs text-zinc-500">{t.plans.perMonth}</span>
+          <span className="text-2xl font-semibold text-fg tabular-nums">{formatPlanPrice(plan, locale)}</span>
+          <span className="text-xs text-fg-subtle">{t.plans.perMonth}</span>
         </div>
-        <p className="text-[11px] text-zinc-600 mt-0.5">{t.plans.exclTax}</p>
+        <p className="text-[11px] text-fg-faint mt-0.5">{t.plans.exclTax}</p>
 
         <ul className="mt-4 space-y-2 flex-1">
           {planFeatures(plan, t).map((feature) => (
-            <li key={feature} className="flex gap-2 text-xs text-zinc-400 leading-relaxed">
+            <li key={feature} className="flex gap-2 text-xs text-fg-muted leading-relaxed">
               <Check />
               <span>{feature}</span>
             </li>
@@ -88,7 +88,7 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
     );
 
     const frame = `relative flex flex-col rounded-2xl border p-5 text-left transition-colors ${
-      isSelected ? 'border-accent-500/60 bg-accent-500/[0.06]' : 'border-zinc-800/60 bg-zinc-900/60'
+      isSelected ? 'border-accent-emphasis/60 bg-accent-emphasis/[0.06]' : 'border-border/60 bg-surface/60'
     }`;
 
     // Radio mode: a label wrapping a real input, so the whole card is the hit
@@ -100,7 +100,7 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
           key={plan.id}
           data-plan={plan.id}
           data-selected={isSelected ? 'true' : 'false'}
-          className={`${frame} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-zinc-700'} focus-within:ring-2 focus-within:ring-accent-500/50`}
+          className={`${frame} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-border-strong'} focus-within:ring-2 focus-within:ring-focus-ring/50`}
         >
           <input
             type="radio"
@@ -130,8 +130,8 @@ export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, di
           disabled={disabled || isPending}
           className={`mt-5 h-9 w-full text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
             plan.id === 'pro'
-              ? 'bg-accent-600 text-white hover:bg-accent-500'
-              : 'border border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+              ? 'bg-accent text-accent-foreground hover:bg-accent-hover'
+              : 'border border-border-strong text-fg-body hover:bg-surface-raised'
           }`}
         >
           {isPending ? t.billing.opening : ctaLabel}

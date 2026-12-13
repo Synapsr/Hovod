@@ -35,7 +35,7 @@ export function ReactionBar({ onReact, dark, accentColor }: ReactionBarProps) {
             className={`
               w-10 h-10 rounded-full flex items-center justify-center text-lg transition-all duration-200
               ${isAnimating ? 'scale-125' : 'hover:scale-110 active:scale-95'}
-              ${dark ? 'hover:bg-zinc-800/80' : 'hover:bg-zinc-100'}
+              ${dark ? 'hover:bg-surface-raised/80' : 'hover:bg-zinc-100'}
             `}
             style={isAnimating ? { backgroundColor: accentColor + '15' } : undefined}
           >

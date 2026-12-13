@@ -46,7 +46,7 @@ function RouteAwareSettings({ children }: { children: ReactNode }) {
 }
 
 function PublicFallback() {
-  return <div className="min-h-screen bg-zinc-950" />;
+  return <div className="min-h-screen bg-background" />;
 }
 
 export function App() {

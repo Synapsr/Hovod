@@ -83,7 +83,7 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
       <div className="px-6 py-5 space-y-5">
         {/* Title */}
         <div>
-          <label className="block text-xs font-medium text-zinc-400 mb-2" htmlFor="video-settings-title">
+          <label className="block text-xs font-medium text-fg-muted mb-2" htmlFor="video-settings-title">
             {t.videoSettings.titleLabel}
           </label>
           <input
@@ -91,13 +91,13 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors"
+            className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
           />
         </div>
 
         {/* Description */}
         <div>
-          <label className="block text-xs font-medium text-zinc-400 mb-2">{t.videoSettings.description}</label>
+          <label className="block text-xs font-medium text-fg-muted mb-2">{t.videoSettings.description}</label>
           <RichTextEditor
             value={description}
             onChange={setDescription}
@@ -109,11 +109,11 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
         {/* Public page settings */}
         <div>
           <div className="flex items-center gap-2 mb-3">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-500">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-subtle">
               <circle cx="12" cy="12" r="10" />
               <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
-            <span className="text-xs font-medium text-zinc-400">{t.videoSettings.publicPage}</span>
+            <span className="text-xs font-medium text-fg-muted">{t.videoSettings.publicPage}</span>
           </div>
           <div className="space-y-1">
             <SettingsToggle
@@ -144,14 +144,14 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
         </div>
 
         {/* Error */}
-        {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
 
         {/* Save */}
         <div className="flex justify-end">
           <button
             onClick={handleSave}
             disabled={!hasChanges || saving}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {saving ? t.common.saving : t.common.saveChanges}
           </button>
@@ -180,16 +180,16 @@ function SettingsToggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="w-full flex items-center justify-between gap-4 p-3 rounded-lg hover:bg-zinc-800/40 transition-colors text-left"
+      className="w-full flex items-center justify-between gap-4 p-3 rounded-lg hover:bg-surface-raised/40 transition-colors text-left"
     >
       <div className="min-w-0">
-        <p className="text-sm text-zinc-200">{label}</p>
-        <p className="text-xs text-zinc-500 mt-0.5">{description}</p>
+        <p className="text-sm text-fg-body">{label}</p>
+        <p className="text-xs text-fg-subtle mt-0.5">{description}</p>
       </div>
       <div
         aria-hidden="true"
         className={`relative shrink-0 w-9 h-5 rounded-full transition-colors ${
-          checked ? 'bg-accent-600' : 'bg-zinc-700'
+          checked ? 'bg-accent' : 'bg-surface-hover'
         }`}
       >
         <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${

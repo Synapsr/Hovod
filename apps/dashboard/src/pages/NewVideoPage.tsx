@@ -163,27 +163,27 @@ export function NewVideoPage() {
       <div className="mb-8 flex items-center gap-4">
         <button
           onClick={() => navigate('/videos')}
-          className="flex items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-200 transition-colors"
+          className="flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg-body transition-colors"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M19 12H5M12 19l-7-7 7-7" />
           </svg>
           {t.nav.videos}
         </button>
-        <h1 className="text-lg font-semibold text-zinc-50">{t.videos.newVideo}</h1>
+        <h1 className="text-lg font-semibold text-fg">{t.videos.newVideo}</h1>
       </div>
 
       <div className="max-w-2xl">
         {/* Source tabs */}
         <div className="mb-6">
-          <label className="block text-xs font-medium text-zinc-400 mb-2">{t.videos.source}</label>
-          <div className="flex gap-1 mb-3 p-1 bg-zinc-900 rounded-lg w-fit">
+          <label className="block text-xs font-medium text-fg-muted mb-2">{t.videos.source}</label>
+          <div className="flex gap-1 mb-3 p-1 bg-surface rounded-lg w-fit">
             <button
               onClick={() => !isWorking && setSourceTab('upload')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
                 sourceTab === 'upload'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-500 hover:text-zinc-300'
+                  ? 'bg-surface-raised text-fg-soft'
+                  : 'text-fg-subtle hover:text-fg-secondary'
               }`}
             >
               {t.videos.uploadFile}
@@ -192,8 +192,8 @@ export function NewVideoPage() {
               onClick={() => !isWorking && setSourceTab('import')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
                 sourceTab === 'import'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-500 hover:text-zinc-300'
+                  ? 'bg-surface-raised text-fg-soft'
+                  : 'text-fg-subtle hover:text-fg-secondary'
               }`}
             >
               {t.videos.importUrl}
@@ -209,10 +209,10 @@ export function NewVideoPage() {
                 isWorking ? 'pointer-events-none opacity-50' : ''
               } ${
                 dragOver
-                  ? 'border-accent-500 bg-accent-500/5'
+                  ? 'border-accent-emphasis bg-accent-emphasis/5'
                   : file
-                    ? 'border-zinc-700 bg-zinc-900/60'
-                    : 'border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900/40'
+                    ? 'border-border-strong bg-surface/60'
+                    : 'border-border hover:border-border-strong hover:bg-surface/40'
               }`}
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
               onDragLeave={() => setDragOver(false)}
@@ -223,24 +223,24 @@ export function NewVideoPage() {
               <input ref={inputRef} type="file" accept="video/*" hidden onChange={onFileChange} />
               {file ? (
                 <div>
-                  <div className="w-10 h-10 mx-auto mb-2 rounded-full bg-accent-500/10 flex items-center justify-center text-accent-400">
+                  <div className="w-10 h-10 mx-auto mb-2 rounded-full bg-accent-subtle flex items-center justify-center text-accent-text">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                       <path d="M20 6L9 17l-5-5" />
                     </svg>
                   </div>
-                  <p className="text-sm text-zinc-200 font-medium">{file.name}</p>
-                  <p className="text-xs text-zinc-500 mt-1">{(file.size / (1024 * 1024)).toFixed(1)} MB</p>
+                  <p className="text-sm text-fg-body font-medium">{file.name}</p>
+                  <p className="text-xs text-fg-subtle mt-1">{(file.size / (1024 * 1024)).toFixed(1)} MB</p>
                 </div>
               ) : (
                 <div>
-                  <div className="w-10 h-10 mx-auto mb-2 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500">
+                  <div className="w-10 h-10 mx-auto mb-2 rounded-full bg-surface border border-border flex items-center justify-center text-fg-subtle">
                     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                       <path d="M10 14V3M10 3l4 4M10 3L6 7" />
                       <path d="M3 14v2a1 1 0 001 1h12a1 1 0 001-1v-2" />
                     </svg>
                   </div>
-                  <p className="text-sm text-zinc-400">{t.videos.dragDrop}</p>
-                  <p className="text-xs text-zinc-600 mt-1">{t.videos.fileTypes}</p>
+                  <p className="text-sm text-fg-muted">{t.videos.dragDrop}</p>
+                  <p className="text-xs text-fg-faint mt-1">{t.videos.fileTypes}</p>
                 </div>
               )}
             </div>
@@ -251,7 +251,7 @@ export function NewVideoPage() {
               value={importUrl}
               onChange={(e) => setImportUrl(e.target.value)}
               disabled={isWorking}
-              className="w-full h-10 px-3 text-sm bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors disabled:opacity-50"
+              className="w-full h-10 px-3 text-sm bg-surface border border-border rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
             />
           )}
         </div>
@@ -259,14 +259,14 @@ export function NewVideoPage() {
         {/* Title — shown after source is selected */}
         {hasSource && (
           <div className="mb-6">
-            <label className="block text-xs font-medium text-zinc-400 mb-2">{t.videoSettings.titleLabel}</label>
+            <label className="block text-xs font-medium text-fg-muted mb-2">{t.videoSettings.titleLabel}</label>
             <input
               type="text"
               placeholder={t.videos.enterTitle}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={isWorking}
-              className="w-full h-10 px-3 text-sm bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-600 outline-none focus:border-accent-500/60 transition-colors disabled:opacity-50"
+              className="w-full h-10 px-3 text-sm bg-surface border border-border rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
             />
           </div>
         )}
@@ -274,7 +274,7 @@ export function NewVideoPage() {
         {/* AI Options */}
         {config?.aiAvailable && (
           <div className="mb-6">
-            <label className="block text-xs font-medium text-zinc-400 mb-3">{t.videos.aiProcessing}</label>
+            <label className="block text-xs font-medium text-fg-muted mb-3">{t.videos.aiProcessing}</label>
             <div className="space-y-3">
               <Toggle
                 label={t.videos.subtitles}
@@ -299,7 +299,7 @@ export function NewVideoPage() {
         {/* Progress */}
         {phase === 'uploading' && (
           <div className="mb-6">
-            <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
+            <div className="flex items-center justify-between text-xs text-fg-muted mb-2">
               <span>
                 {!progress
                   ? t.videos.preparingUpload
@@ -312,42 +312,42 @@ export function NewVideoPage() {
               <span className="tabular-nums">{progress?.percent ?? 0}%</span>
             </div>
             <div
-              className="h-1.5 bg-zinc-800 rounded-full overflow-hidden"
+              className="h-1.5 bg-surface-raised rounded-full overflow-hidden"
               role="progressbar"
               aria-valuenow={progress?.percent ?? 0}
               aria-valuemin={0}
               aria-valuemax={100}
             >
               <div
-                className="h-full bg-accent-500 rounded-full transition-[width] duration-300"
+                className="h-full bg-accent-emphasis rounded-full transition-[width] duration-300"
                 style={{ width: `${progress?.percent ?? 0}%` }}
               />
             </div>
             <button
               onClick={handleCancel}
-              className="mt-2 text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
+              className="mt-2 text-xs text-fg-subtle hover:text-fg-secondary transition-colors"
             >
               {t.common.cancel}
             </button>
           </div>
         )}
         {phase === 'creating' && (
-          <p className="text-xs text-zinc-500 mb-6">{t.videos.creatingAsset}</p>
+          <p className="text-xs text-fg-subtle mb-6">{t.videos.creatingAsset}</p>
         )}
         {phase === 'imported' && (
-          <p className="text-xs text-zinc-500 mb-6">{t.videos.importingVideo}</p>
+          <p className="text-xs text-fg-subtle mb-6">{t.videos.importingVideo}</p>
         )}
         {phase === 'processing' && (
-          <p className="text-xs text-zinc-500 mb-6">{t.videos.startingTranscoding}</p>
+          <p className="text-xs text-fg-subtle mb-6">{t.videos.startingTranscoding}</p>
         )}
 
         {/* Error */}
         {error && (
-          <div className="mb-6 p-3 rounded-lg bg-red-500/10 border border-red-500/20" role="alert">
+          <div className="mb-6 p-3 rounded-lg bg-danger-subtle border border-danger-border" role="alert">
             {phase === 'error' && sourceTab === 'upload' && (
-              <p className="text-xs font-medium text-red-300 mb-0.5">{t.videos.uploadFailed}</p>
+              <p className="text-xs font-medium text-danger-emphasis mb-0.5">{t.videos.uploadFailed}</p>
             )}
-            <p className="text-xs text-red-400">{error}</p>
+            <p className="text-xs text-danger">{error}</p>
           </div>
         )}
 
@@ -355,7 +355,7 @@ export function NewVideoPage() {
         <button
           onClick={handleStart}
           disabled={!canStart}
-          className="h-10 px-5 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="h-10 px-5 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {isRetry ? t.videos.retryUpload : t.videos.startProcessing}
         </button>
@@ -382,14 +382,14 @@ function Toggle({
   return (
     <label className={`flex items-center justify-between gap-4 p-3 rounded-lg border transition-colors cursor-pointer ${
       disabled
-        ? 'border-zinc-800/50 opacity-50 cursor-not-allowed'
+        ? 'border-border/50 opacity-50 cursor-not-allowed'
         : checked
-          ? 'border-zinc-800 bg-zinc-900/60'
-          : 'border-zinc-800/50 hover:border-zinc-700'
+          ? 'border-border bg-surface/60'
+          : 'border-border/50 hover:border-border-strong'
     }`}>
       <div className="min-w-0">
-        <p className="text-sm text-zinc-200">{label}</p>
-        <p className="text-xs text-zinc-500 mt-0.5">{description}</p>
+        <p className="text-sm text-fg-body">{label}</p>
+        <p className="text-xs text-fg-subtle mt-0.5">{description}</p>
       </div>
       <button
         type="button"
@@ -398,7 +398,7 @@ function Toggle({
         disabled={disabled}
         onClick={(e) => { e.preventDefault(); if (!disabled) onChange(!checked); }}
         className={`relative shrink-0 w-9 h-5 rounded-full transition-colors ${
-          checked ? 'bg-accent-600' : 'bg-zinc-700'
+          checked ? 'bg-accent' : 'bg-surface-hover'
         }`}
       >
         <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${

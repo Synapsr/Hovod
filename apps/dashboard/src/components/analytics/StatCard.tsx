@@ -15,12 +15,12 @@ export function StatCard({
   hint?: string;
 }) {
   return (
-    <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl backdrop-blur-sm" title={hint}>
-      <div className="flex items-center gap-2 text-zinc-500 text-[11px] font-medium uppercase tracking-wider mb-2.5">
-        <span className="text-zinc-600">{icon}</span>
+    <div className="p-4 bg-surface/60 border border-border/60 rounded-xl backdrop-blur-sm" title={hint}>
+      <div className="flex items-center gap-2 text-fg-subtle text-[11px] font-medium uppercase tracking-wider mb-2.5">
+        <span className="text-fg-faint">{icon}</span>
         <span className="truncate">{label}</span>
         {hint && (
-          <span className="ml-auto text-zinc-600 cursor-help" aria-label={hint}>
+          <span className="ml-auto text-fg-faint cursor-help" aria-label={hint}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <circle cx="12" cy="12" r="10" />
               <line x1="12" y1="16" x2="12" y2="12" />
@@ -29,11 +29,11 @@ export function StatCard({
           </span>
         )}
       </div>
-      <div className="text-2xl font-semibold text-zinc-50 tabular-nums tracking-tight">
+      <div className="text-2xl font-semibold text-fg tabular-nums tracking-tight">
         {value}
       </div>
       {subValue && (
-        <div className="text-[11px] text-zinc-500 mt-1">{subValue}</div>
+        <div className="text-[11px] text-fg-subtle mt-1">{subValue}</div>
       )}
     </div>
   );

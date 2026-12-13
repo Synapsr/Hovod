@@ -86,13 +86,13 @@ export function AnalyticsPage() {
       {/* Page header */}
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-lg font-semibold text-zinc-50 flex items-center gap-2">
+          <h1 className="text-lg font-semibold text-fg flex items-center gap-2">
             {t.analytics.title}
-            <span className="text-[10px] font-medium text-accent-400 bg-accent-500/10 border border-accent-500/20 px-2 py-0.5 rounded-full">
+            <span className="text-[10px] font-medium text-accent-text bg-accent-subtle border border-accent-emphasis/20 px-2 py-0.5 rounded-full">
               {t.analytics.live}
             </span>
           </h1>
-          <p className="text-sm text-zinc-500 mt-1">{t.analytics.subtitle}</p>
+          <p className="text-sm text-fg-subtle mt-1">{t.analytics.subtitle}</p>
         </div>
         <PeriodSelector value={period} onChange={setPeriod} size="md" />
       </div>
@@ -100,27 +100,27 @@ export function AnalyticsPage() {
       {isPending ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 bg-zinc-900/60 border border-zinc-800/60 rounded-xl animate-pulse" />
+            <div key={i} className="h-24 bg-surface/60 border border-border/60 rounded-xl animate-pulse" />
           ))}
         </div>
       ) : isError || !data ? (
         <div className="py-20 text-center">
-          <p className="text-sm text-zinc-400">{t.analytics.loadError}</p>
-          <button onClick={() => refetch()} className="mt-3 text-xs text-zinc-300 hover:text-zinc-100 underline">
+          <p className="text-sm text-fg-muted">{t.analytics.loadError}</p>
+          <button onClick={() => refetch()} className="mt-3 text-xs text-fg-secondary hover:text-fg-soft underline">
             {t.analytics.retry}
           </button>
         </div>
       ) : empty ? (
         <div className="py-20 text-center">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600" aria-hidden="true">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-surface border border-border flex items-center justify-center text-fg-faint" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
               <line x1="18" y1="20" x2="18" y2="10" />
               <line x1="12" y1="20" x2="12" y2="4" />
               <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
           </div>
-          <p className="text-sm text-zinc-400">{t.analytics.noData}</p>
-          <p className="text-xs text-zinc-600 mt-1">{t.analytics.noDataHint}</p>
+          <p className="text-sm text-fg-muted">{t.analytics.noData}</p>
+          <p className="text-xs text-fg-faint mt-1">{t.analytics.noDataHint}</p>
         </div>
       ) : (
         <>
@@ -137,34 +137,34 @@ export function AnalyticsPage() {
           </div>
 
           {/* Views chart */}
-          <div className="mt-4 p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-            <h3 className="text-xs font-medium text-zinc-400 mb-3">{t.analytics.viewsOverTime}</h3>
+          <div className="mt-4 p-4 bg-surface/60 border border-border/60 rounded-xl">
+            <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.viewsOverTime}</h3>
             <ViewsChart data={data.timeSeries} granularity={data.granularity} />
           </div>
 
           {/* Bottom row */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
             {/* Top assets */}
-            <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl md:col-span-1">
-              <h3 className="text-xs font-medium text-zinc-400 mb-3">{t.analytics.topAssets}</h3>
+            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl md:col-span-1">
+              <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.topAssets}</h3>
               {data.topAssets.length === 0 ? (
-                <div className="text-zinc-600 text-sm py-4 text-center">{t.analytics.noDataYet}</div>
+                <div className="text-fg-faint text-sm py-4 text-center">{t.analytics.noDataYet}</div>
               ) : (
                 <div className="space-y-2">
                   {data.topAssets.map((asset, i) => (
                     <button
                       key={asset.assetId}
                       onClick={() => navigate(`/videos/${asset.assetId}`)}
-                      className="w-full flex items-center gap-3 text-sm hover:bg-zinc-800/40 rounded-lg px-2 py-1.5 transition-colors"
+                      className="w-full flex items-center gap-3 text-sm hover:bg-surface-raised/40 rounded-lg px-2 py-1.5 transition-colors"
                       title={`${formatNumber(asset.uniqueViewers)} ${t.analytics.viewers} · ${formatWatchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
                     >
-                      <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-zinc-500 bg-zinc-800 rounded">
+                      <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-fg-subtle bg-surface-raised rounded">
                         {i + 1}
                       </span>
-                      <span className="flex-1 text-zinc-200 truncate text-xs text-left">
+                      <span className="flex-1 text-fg-body truncate text-xs text-left">
                         {asset.title}
                       </span>
-                      <span className="text-zinc-500 text-xs tabular-nums">
+                      <span className="text-fg-subtle text-xs tabular-nums">
                         {formatNumber(asset.views)} {t.analytics.views}
                       </span>
                     </button>
@@ -174,19 +174,19 @@ export function AnalyticsPage() {
             </div>
 
             {/* Peak hours */}
-            <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-              <h3 className="text-xs font-medium text-zinc-400 mb-3">
+            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl">
+              <h3 className="text-xs font-medium text-fg-muted mb-3">
                 {t.analytics.peakHoursUtc}
                 {s!.peakHour !== null && (
-                  <span className="ml-2 text-zinc-500 tabular-nums">· {t.analytics.peakHour} {String(s!.peakHour).padStart(2, '0')}:00</span>
+                  <span className="ml-2 text-fg-subtle tabular-nums">· {t.analytics.peakHour} {String(s!.peakHour).padStart(2, '0')}:00</span>
                 )}
               </h3>
               <PeakHoursChart data={data.peakHours} />
             </div>
 
             {/* Devices */}
-            <div className="p-4 bg-zinc-900/60 border border-zinc-800/60 rounded-xl">
-              <h3 className="text-xs font-medium text-zinc-400 mb-3">{t.analytics.devices}</h3>
+            <div className="p-4 bg-surface/60 border border-border/60 rounded-xl">
+              <h3 className="text-xs font-medium text-fg-muted mb-3">{t.analytics.devices}</h3>
               <DevicesChart data={data.devices} />
             </div>
           </div>

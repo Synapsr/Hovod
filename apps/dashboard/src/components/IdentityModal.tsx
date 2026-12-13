@@ -76,9 +76,9 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
 
   const inputClass = (invalid: boolean) => `w-full h-11 px-4 text-sm rounded-xl outline-none transition-all border ${
     invalid
-      ? 'border-red-500/60 focus:border-red-500'
+      ? 'border-danger-solid/60 focus:border-danger-solid'
       : dark
-        ? 'bg-zinc-800/80 border-zinc-700/60 text-zinc-100 placeholder-zinc-500 focus:border-zinc-500'
+        ? 'bg-surface-raised/80 border-border-strong/60 text-fg-soft placeholder-fg-subtle focus:border-border-emphasis'
         : 'bg-zinc-50 border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:border-zinc-400'
   }`;
 
@@ -92,10 +92,10 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
       theme={dark ? 'dark' : 'light'}
     >
       <div className="p-6" onKeyDown={handleKeyDown}>
-        <h3 className={`text-base font-semibold mb-1 ${dark ? 'text-zinc-100' : 'text-zinc-900'}`}>
+        <h3 className={`text-base font-semibold mb-1 ${dark ? 'text-fg-soft' : 'text-zinc-900'}`}>
           {t.identity.beforeContinue}
         </h3>
-        <p className={`text-xs mb-5 ${dark ? 'text-zinc-500' : 'text-zinc-400'}`}>
+        <p className={`text-xs mb-5 ${dark ? 'text-fg-subtle' : 'text-zinc-400'}`}>
           {t.identity.emailHint}
         </p>
 
@@ -126,7 +126,7 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
           <button
             onClick={onClose}
             className={`flex-1 h-10 rounded-xl text-sm font-medium transition-colors ${
-              dark ? 'text-zinc-400 hover:bg-zinc-800' : 'text-zinc-500 hover:bg-zinc-100'
+              dark ? 'text-fg-muted hover:bg-surface-raised' : 'text-zinc-500 hover:bg-zinc-100'
             }`}
           >
             {t.common.cancel}
@@ -134,7 +134,7 @@ function IdentityForm({ onConfirm, onClose, dark, accentColor, labels }: Omit<Id
           <button
             onClick={handleSubmit}
             disabled={!name.trim() || !email.trim()}
-            className="flex-1 h-10 rounded-xl text-sm font-semibold text-white transition-all disabled:opacity-40 hover:brightness-110 active:scale-[0.98]"
+            className="flex-1 h-10 rounded-xl text-sm font-semibold text-accent-foreground transition-all disabled:opacity-40 hover:brightness-110 active:scale-[0.98]"
             style={{ backgroundColor: accentColor }}
           >
             {t.identity.continue}

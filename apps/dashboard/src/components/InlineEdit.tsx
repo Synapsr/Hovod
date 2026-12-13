@@ -64,7 +64,7 @@ export function InlineEdit({ value, onSave, dark = false, className = '', as: Ta
         disabled={saving}
         className={`${className} w-full bg-transparent outline-none rounded-md px-1.5 -mx-1.5 transition-all ring-2 ${
           dark
-            ? 'ring-accent-500/40 text-zinc-100'
+            ? 'ring-accent-emphasis/40 text-fg-soft'
             : 'ring-accent-400/50 text-zinc-900'
         } ${saving ? 'opacity-50' : ''}`}
       />
@@ -76,7 +76,7 @@ export function InlineEdit({ value, onSave, dark = false, className = '', as: Ta
       onClick={() => setEditing(true)}
       className={`${className} group/edit cursor-pointer rounded-md px-1.5 -mx-1.5 transition-all ${
         dark
-          ? 'hover:bg-zinc-800/60 text-zinc-100'
+          ? 'hover:bg-surface-raised/60 text-fg-soft'
           : 'hover:bg-zinc-100 text-zinc-900'
       }`}
     >
@@ -91,7 +91,7 @@ export function InlineEdit({ value, onSave, dark = false, className = '', as: Ta
         strokeLinecap="round"
         strokeLinejoin="round"
         className={`inline-block ml-2 opacity-0 group-hover/edit:opacity-60 transition-opacity align-middle ${
-          dark ? 'text-zinc-500' : 'text-zinc-400'
+          dark ? 'text-fg-subtle' : 'text-zinc-400'
         }`}
       >
         <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />

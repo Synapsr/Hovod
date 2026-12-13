@@ -59,18 +59,18 @@ export type SubscriptionChip = { label: string; className: string };
 export function subscriptionChip(org: MeOrg, t: Translations): SubscriptionChip {
   const status = org.subscriptionStatus;
   if (status === 'past_due' || status === 'unpaid') {
-    return { label: t.billing.statusPastDue, className: 'text-amber-400 bg-amber-500/10 border-amber-500/20' };
+    return { label: t.billing.statusPastDue, className: 'text-warning bg-warning-subtle border-warning-border' };
   }
   if (status === 'canceled' || org.entitlement === 'readonly') {
-    return { label: t.billing.statusCanceled, className: 'text-red-400 bg-red-500/10 border-red-500/20' };
+    return { label: t.billing.statusCanceled, className: 'text-danger bg-danger-subtle border-danger-border' };
   }
   if (org.cancelAtPeriodEnd) {
-    return { label: t.billing.statusCanceling, className: 'text-amber-400 bg-amber-500/10 border-amber-500/20' };
+    return { label: t.billing.statusCanceling, className: 'text-warning bg-warning-subtle border-warning-border' };
   }
   if (status === 'active' || status === 'trialing' || org.entitlement === 'active') {
-    return { label: t.billing.statusActive, className: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' };
+    return { label: t.billing.statusActive, className: 'text-success bg-success-subtle border-success-border' };
   }
-  return { label: t.billing.statusPending, className: 'text-zinc-400 bg-zinc-800 border-zinc-700' };
+  return { label: t.billing.statusPending, className: 'text-fg-muted bg-surface-raised border-border-strong' };
 }
 
 /** Message for a 402 `code`, falling back to the generic "subscription required". */
