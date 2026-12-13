@@ -10,7 +10,8 @@ import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins,
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
 import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
-import { configureBucket } from './s3.js';
+import { configureBucketCors } from './bucket-cors.js';
+import { s3Client } from './s3.js';
 import { healthRoutes } from './routes/health.js';
 import { assetRoutes } from './routes/assets.js';
 import { playbackRoutes } from './routes/playback.js';
@@ -241,8 +242,8 @@ const start = async () => {
   await runMigrations(app.log);
   await bootstrapDefaultOrg();
   try {
-    await configureBucket();
-    app.log.info('S3 bucket CORS and public policy configured');
+    await configureBucketCors(s3Client, env.S3_BUCKET);
+    app.log.info('S3 bucket CORS configured');
   } catch (err) {
     app.log.warn('Failed to configure S3 bucket (non-fatal — may need manual setup): ' + (err as Error).message);
   }

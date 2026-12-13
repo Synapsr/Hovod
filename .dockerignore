@@ -4,6 +4,7 @@
 .vscode
 .idea
 node_modules
+/.uploads/
 **/node_modules
 **/dist
 **/*.tsbuildinfo

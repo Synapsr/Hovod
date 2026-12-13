@@ -305,31 +305,69 @@ docker compose -f docker-compose.prod.yml up -d --scale worker=3
 
 ### Mode 4: Docker Compose (development only)
 
-**Best for**: hacking on Hovod. **Not for production**: default credentials, MinIO, no TLS.
-
-[`docker-compose.yml`](docker-compose.yml) runs MySQL 8.4, Redis and MinIO as separate containers (ports bound to `127.0.0.1`) plus the Hovod image built from source, split into an `api` and a `worker` container with `HOVOD_ROLE`. [`docker-compose.override.yml`](docker-compose.override.yml) is merged automatically and points the two services at the compose containers; credentials are interpolated from `.env` (`MYSQL_ROOT_PASSWORD`, `MINIO_ROOT_*`, `S3_ENDPOINT`) with working defaults.
+Use Node.js 20+ and Docker Compose for this local, HTTP-only setup. [Compose](docker-compose.yml) builds the API, worker and one-shot initializer from the same Dockerfile. The initializer targets only `http://rustfs:9000`. It waits for RustFS, creates the bucket if missing, then replaces its policy and CORS rules on each run. Both services require a successful exit. Check `docker compose logs storage-init` if startup fails.
 
 ```bash
 git clone https://github.com/Synapsr/Hovod.git && cd Hovod
-cp .env.example .env
+node scripts/dev-env.mjs
 docker compose up -d --build
 ```
 
-| Service | Host port | Purpose |
-|---------|-----------|---------|
-| `api` | **3002** | API + dashboard → http://localhost:3002 |
-| `worker` | — | Transcoding worker |
+| Service | Host address | Purpose |
+|---------|--------------|---------|
+| `api` | 127.0.0.1:3002 | API + dashboard at http://localhost:3002 |
+| `worker` | — | Transcoding |
 | `mysql` | 127.0.0.1:3306 | Database |
 | `redis` | 127.0.0.1:6379 | Job queue |
-| `minio` | 127.0.0.1:9000 / 9001 | S3 storage / web console |
+| `rustfs` | 127.0.0.1:9000 | S3 uploads and playback |
 
-Override the host ports in `.env`: `API_PORT`, `MYSQL_PORT`, `REDIS_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`.
+The generator creates a private `.env` and refuses to overwrite it. Compose reads `API_PORT`, `MYSQL_PORT`, `REDIS_PORT` and `S3_PORT` from that file. It sets container URLs and derives the browser URLs from the published API and S3 ports. For [host development](CONTRIBUTING.md#getting-started), update the URLs in `.env` too if you change ports.
 
-To work on the code with hot reload, start only the infrastructure and run the apps with `npm run dev` (see [CONTRIBUTING.md](CONTRIBUTING.md)):
+Only `playback/*` and `settings/*` allow anonymous object reads. CORS allows browser GET, HEAD and PUT with Range and exposes ETag for multipart uploads. Writes still require a signature. To verify a disposable stack with FFmpeg and Node.js 20.6+, run `npm ci`, `npm run build -w @hovod/db` and `node --env-file=.env scripts/test-dev-storage.mjs`. This creates a test account and assets.
+
+#### Upgrading a local stack
+
+For the previous single-node MinIO Compose stack, use the updated checkout with the **original** `.env` and project name. Wait for uploads and jobs to finish and stop any host apps. Keep the same shell throughout and stop on any error. The copy helper runs in Linux amd64 or arm64 containers (Apple Silicon included) and requires Node.js 20.12+ on the host, access to GitHub releases and space for an archive, a temporary MinIO copy and RustFS. It copies current objects in one bucket, without old versions, ACLs or policies.
+
+**1. Preserve credentials.** Find the old project with `docker compose ls -a` or the prefix of `_minio-data` in `docker volume ls`. Substitute that name below. Keep the backup outside the checkout.
 
 ```bash
-docker compose up -d mysql redis minio minio-init
+export COMPOSE_PROJECT_NAME=hovod
+export BACKUP_DIR="$HOME/$COMPOSE_PROJECT_NAME-before-rustfs"
+mkdir -m 700 "$BACKUP_DIR"
+cp .env "$BACKUP_DIR/.env"
 ```
+
+Keep `MYSQL_ROOT_PASSWORD` unchanged. If missing, the upgrade reads the password from the local root `DATABASE_URL` (formerly `root`). If you supplied it separately, set the actual volume password in `.env` first. Never regenerate the file for an existing database.
+
+Remove the old example `JWT_SECRET=change-me-generate-with-openssl-rand-hex-32` line if present. Its replacement signs users out. Reissue API keys if they relied on it as their pepper. For a fresh RustFS volume, remove the two `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` lines if they use the public MinIO defaults. Keep the original bucket name. The command appends missing values only and carries `MINIO_PORT` over to `S3_PORT`.
+
+**2. Stop and back up.** Removing orphans releases the old MinIO port. Never add `-v` during an upgrade. It can delete even the undeclared MinIO volume. Check that the volume names below match your old project before proceeding.
+
+```bash
+node scripts/dev-env.mjs --upgrade
+docker compose down --remove-orphans
+docker volume inspect "${COMPOSE_PROJECT_NAME}_mysql-data" "${COMPOSE_PROJECT_NAME}_minio-data" >/dev/null
+docker run --rm --network none \
+  -v "${COMPOSE_PROJECT_NAME}_mysql-data:/backup/mysql-data:ro" \
+  -v "${COMPOSE_PROJECT_NAME}_minio-data:/backup/minio-data:ro" \
+  node:22.23.4-bookworm-slim tar -C /backup -cf - mysql-data minio-data > "$BACKUP_DIR/volumes.tar"
+tar -tf "$BACKUP_DIR/volumes.tar" >/dev/null
+```
+
+**3. Copy into an empty RustFS bucket.** Leave the API and worker stopped. The helper verifies pinned MinIO and mc binaries with SHA-256, starts MinIO on loopback inside a disposable container using a writable copy of the archive, then runs `mc mirror` and `mc diff`. The original volumes and backup remain separate from RustFS.
+
+```bash
+docker compose up -d --build rustfs storage-init
+docker compose wait storage-init
+docker compose run --rm --no-deps -T --entrypoint bash \
+  -v "$BACKUP_DIR/volumes.tar:/backup.tar:ro" \
+  -v "$PWD/scripts/migrate-minio.sh:/migrate.sh:ro" storage-init /migrate.sh
+```
+
+**4. Check playback.** After “Migration complete”, run `docker compose up -d --build`. Open a previously uploaded video and check its playlist and segments load. An unsigned GET of its original `sources/<assetId>/input.mp4` should return 403. For host development, also switch `DATABASE_URL`, `REDIS_URL` and `S3_ENDPOINT` in `.env` to the loopback addresses and published ports in [the template](.env.example). Compose supplies its own internal URLs.
+
+Keep the archive, original volumes and old checkout for rollback. To roll back before accepting new writes, stop the new stack without `-v`, restore the saved `.env` and use the old checkout and project with your cached MinIO images or the pinned binaries. If you used the old standalone example, revoke whole-bucket public access immediately, check object ACLs and purge any cached source URLs.
 
 ---
 
@@ -449,7 +487,7 @@ The volume is initialised owned by `hovod`; at every boot the hook fixes ownersh
 | Volume | Used by | Content |
 |--------|---------|---------|
 | `uploads` | API + worker | Direct-upload buffer (shared) |
-| `mysql-data`, `redis-data`, `minio-data` | dev stack | Infrastructure data |
+| `mysql-data`, `redis-data`, `rustfs-data` | dev stack | Infrastructure data |
 
 ---
 
@@ -610,10 +648,10 @@ Embedded MariaDB and Redis listen on `127.0.0.1` only (never exposed).
 
 | Host port | Service |
 |-----------|---------|
-| **3002** | API + dashboard |
+| 127.0.0.1:3002 | API + dashboard |
 | 127.0.0.1:3306 | MySQL |
 | 127.0.0.1:6379 | Redis |
-| 127.0.0.1:9000 / 9001 | MinIO S3 API / console |
+| 127.0.0.1:9000 | RustFS S3 API |
 
 ### Reverse proxy
 

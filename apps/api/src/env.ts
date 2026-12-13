@@ -37,7 +37,10 @@ const envSchema = z.object({
   UPLOAD_DIR: z.string().default('/data/uploads'),
 
   /* ─── Auth (required) ─────────────────────────────────── */
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET is required and must be at least 32 characters'),
+  JWT_SECRET: z.string().min(32, 'Generate JWT_SECRET with openssl rand -hex 32').refine(
+    (value) => value.trim() !== 'change-me-generate-with-openssl-rand-hex-32',
+    'Replace the example JWT_SECRET with the output of openssl rand -hex 32',
+  ),
   /**
    * Pepper for API-key hashes. Optional: when unset the API falls back to
    * JWT_SECRET so keys issued before this variable existed keep working.
