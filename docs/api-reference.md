@@ -37,7 +37,7 @@ List endpoints add a `pagination` block next to `data`:
 | `400` | Validation error (missing or invalid fields) |
 | `401` | Missing, invalid or expired credentials |
 | `402` | Payment required — cloud mode only, see [error codes](#402-error-codes) |
-| `403` | Authenticated but not allowed (insufficient role, read-only API key, registration closed) |
+| `403` | Not allowed (insufficient role, read-only API key, registration closed, comments turned off on the video) |
 | `404` | Not found — also returned for a resource owned by another organization |
 | `409` | Conflict with the resource's current state |
 | `410` | Gone (invitation expired or already accepted) |
@@ -302,7 +302,7 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 
 `key` is shown **once**. `scopes` is `["read"]` or `["read","write"]` (a key that can write can always read); omitting it grants full access. `expiresAt` must be in the future.
 
-**List** returns `id`, `name`, `keyPrefix`, `createdBy`, `expiresAt`, `scopes`, `lastUsedAt`, `createdAt` — never the key itself.
+**List** returns `id`, `name`, `keyPrefix`, `createdBy`, `expiresAt`, `scopes` (an array, or `null` for a legacy full-access key created without scopes; stored scopes that cannot be read, including a JSON `null` or a list with a non-string entry, come back as `[]` and never allow writes), `lastUsedAt`, `createdAt` — never the key itself.
 
 ### Members
 
@@ -388,7 +388,7 @@ One keyset-paginated page of the organization's assets, newest first by default.
 | `sort` | string | `-created_at` | `created_at`, `title` or `duration` in ascending order. Prefix with `-` for descending order |
 | `include` | string | — | `counts`, `views` or both as a comma-separated list |
 | `cursor` | string | — | Opaque `nextCursor` from the previous page. An empty value requests the first page |
-| `fields` | string | `default` | `full` also returns `description`, `metadata`, `customMetadata` and `publicSettings` |
+| `fields` | string | `default` | `full` also returns `description`, `metadata`, `customMetadata` and `publicSettings` (the JSON fields as objects or `null`, as on the asset detail) |
 
 ```bash
 curl "http://localhost:3000/v1/assets?include=counts,views&sort=-duration&status=ready" -H "Authorization: Bearer $TOKEN"
@@ -447,7 +447,7 @@ Both the list (default and full) and detail responses include `sourceArchive`. A
 | `"pending"` | The worker is waiting to upload, uploading, verifying or retrying the original. |
 | `"attention"` | Automatic retries stopped. An operator must check storage and the shared upload volume. |
 
-The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. `404` for an asset of another organization.
+The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. The three JSON fields (`metadata`, `customMetadata`, `publicSettings`) are always JSON objects, or `null` when nothing is stored, on MySQL and MariaDB alike. `404` for an asset of another organization.
 
 ### `PATCH /v1/assets/:id` — update
 
@@ -458,7 +458,7 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 | `allowDownload` | `false` | Enables `GET /v1/playback/:playbackId/download` |
 | `showTranscript` | `true` | Transcript panel on the watch page |
 | `showChapters` | `true` | Chapter list |
-| `showComments` | `true` | Comment section |
+| `showComments` | `true` | Comment section. When `false`, the comment endpoints answer `403` `interactions_disabled` |
 
 `400` when the body changes nothing.
 
@@ -662,7 +662,7 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ## Comments & reactions
 
-All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`.
+All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`. When it is `false`, both comment endpoints answer `403` with code `interactions_disabled`: no comment can be posted, and comments already stored are not served to viewers until the owner turns comments back on. The video's organization can still list them to moderate (see below).
 
 ### `POST /v1/playback/:playbackId/comments`
 
@@ -673,9 +673,11 @@ All four endpoints are public and resolve the asset from the playback id; they o
             "body": "Great demo", "timestampSec": 42, "createdAt": "2026-09-04T…" } }
 ```
 
+`403` `interactions_disabled` when the video's comments are off.
+
 ### `GET /v1/playback/:playbackId/comments?limit=50&offset=0`
 
-`limit` 1–200 (default 50), newest first. → `{ data: { comments: [], total } }`
+`limit` 1–200 (default 50), newest first. → `{ data: { comments: [], total } }`. `403` `interactions_disabled` when the video's comments are off, unless the request carries a dashboard session of a member of the video's organization (`Authorization: Bearer <jwt>`) or one of that organization's API keys (a `read` scope is enough). A credential of another organization, an expired key or a revoked session gets the same `403` as an anonymous viewer.
 
 ### `POST /v1/playback/:playbackId/reactions`
 

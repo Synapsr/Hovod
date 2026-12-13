@@ -17,7 +17,7 @@ import {
   type Plan,
 } from '@hovod/db';
 import { db } from '../db.js';
-import { generateApiKey, signJwt, decodeScopes, API_KEY_SCOPES } from '../services/cloud.js';
+import { generateApiKey, signJwt, API_KEY_SCOPES, apiKeyScopesFields, readKeyScopes } from '../services/cloud.js';
 import { invalidateMembership } from '../middleware/auth.js';
 import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
@@ -391,14 +391,19 @@ export async function orgRoutes(app: FastifyInstance) {
         keyPrefix: apiKeys.keyPrefix,
         createdBy: apiKeys.createdBy,
         expiresAt: apiKeys.expiresAt,
-        scopes: apiKeys.scopes,
+        ...apiKeyScopesFields,
         lastUsedAt: apiKeys.lastUsedAt,
         createdAt: apiKeys.createdAt,
       })
       .from(apiKeys)
       .where(eq(apiKeys.orgId, request.params.orgId));
 
-    return { data: keys.map((key) => ({ ...key, scopes: decodeScopes(key.scopes) })) };
+    return {
+      data: keys.map(({ scopes, scopesSqlNull, ...key }) => ({
+        ...key,
+        scopes: readKeyScopes({ scopes, scopesSqlNull }),
+      })),
+    };
   });
 
   /* ─── Revoke API key ─────────────────────────────────────── */
