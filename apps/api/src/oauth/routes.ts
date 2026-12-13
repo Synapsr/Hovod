@@ -2,14 +2,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { OAUTH_LIMITS } from '@hovod/db';
 import { env } from '../env.js';
+import { assistantsEnabled } from '../assistants.js';
 import { extractCredential } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { verifyJwt } from '../services/cloud.js';
 import { OAUTH_ISSUER, OAUTH_PATHS, MCP_RESOURCE, dcrEnabled, isCanonicalResource } from './config.js';
 import { isValidCodeChallenge } from './crypto.js';
-import { OAuthError, invalidRequest } from './errors.js';
+import { OAuthError, invalidRequest, invalidTarget } from './errors.js';
 import { authorizationServerMetadata, protectedResourceMetadata } from './metadata.js';
-import { matchRedirectUri, isLoopbackRedirect, withQuery } from './redirect.js';
+import { matchRedirectUri, withQuery } from './redirect.js';
 import { parseScope } from './levels.js';
 import {
   RegistrationLimitError,
@@ -45,9 +46,11 @@ const OAUTH_CORS_PATHS = new Set<string>([
 /**
  * CORS for the discovery documents and the token, registration and revocation
  * endpoints: any origin, never with credentials (they take no cookie, so this
- * is safe), so browser-based MCP clients can sign in. Null for every other path.
+ * is safe), so browser-based MCP clients can sign in. Null for every other path,
+ * and for every path when assistants are switched off.
  */
 export function oauthCorsOptions(url: string) {
+  if (!assistantsEnabled()) return null;
   const q = url.indexOf('?');
   const path = q === -1 ? url : url.slice(0, q);
   if (!OAUTH_CORS_PATHS.has(path)) return null;
@@ -162,8 +165,19 @@ const activityQuery = z.object({
  * OAuth 2.1 authorization server for AI assistants, mounted in self-host and
  * Cloud alike: discovery documents, `/oauth/authorize|token|register|revoke`,
  * and the dashboard API behind the consent screen and the connection list.
+ * Nothing is mounted when assistants are switched off (`MCP_ENABLED=false`).
  */
 export async function oauthRoutes(app: FastifyInstance) {
+  if (!assistantsEnabled()) return;
+
+  // Codes, tokens, sign-in requests and connection data are never stored by a
+  // browser or a proxy. Only the discovery documents set their own policy.
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+    if (reply.getHeader('cache-control') === 'no-store') reply.header('pragma', 'no-cache');
+    return payload;
+  });
+
   // RFC 6749 bodies are form-encoded. Repeated parameters are kept as arrays and refused.
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 16_384 }, (_request, body, done) => {
     const out: Record<string, string | string[]> = {};
@@ -202,30 +216,28 @@ export async function oauthRoutes(app: FastifyInstance) {
       if (err instanceof OAuthError) return errorPage(reply, err.description);
       throw err;
     }
+    // Always required: the token endpoint compares it with the one sent here.
     const requestedRedirect = param(query, 'redirect_uri');
     if (requestedRedirect === null) return errorPage(reply, 'redirect_uri must be given once.');
-    let redirectUri: string;
-    if (requestedRedirect === undefined) {
-      const only = client.redirectUris.length === 1 ? client.redirectUris[0]! : null;
-      if (!only || isLoopbackRedirect(only)) return errorPage(reply, 'The request does not say where to return (redirect_uri is missing).');
-      redirectUri = only;
-    } else {
-      if (!matchRedirectUri(requestedRedirect, client.redirectUris)) {
-        return errorPage(reply, `${client.name} did not register this return address (redirect_uri).`);
-      }
-      redirectUri = requestedRedirect;
+    if (requestedRedirect === undefined) return errorPage(reply, 'The request does not say where to return (redirect_uri is missing).');
+    if (!matchRedirectUri(requestedRedirect, client.redirectUris)) {
+      return errorPage(reply, `${client.name} did not register this return address (redirect_uri).`);
     }
+    const redirectUri = requestedRedirect;
 
     // 2. Everything else is reported back to the app.
-    const state = param(query, 'state');
+    const rawState = param(query, 'state');
+    const stateValid = rawState === undefined || (typeof rawState === 'string' && rawState.length <= 2_048);
     const fail = (error: string, description: string) => reply.redirect(withQuery(redirectUri, {
       error,
       error_description: description,
-      state: typeof state === 'string' ? state : undefined,
+      // A refused state is not echoed (an oversized Location header breaks proxies).
+      state: stateValid && typeof rawState === 'string' ? rawState : undefined,
       iss: OAUTH_ISSUER,
     }), 302);
 
-    if (state === null || (typeof state === 'string' && state.length > 2_048)) return fail('invalid_request', 'state must be given once and stay under 2048 characters');
+    if (!stateValid) return fail('invalid_request', 'state must be given once and stay under 2048 characters');
+    const state = rawState as string | undefined;
     const responseType = param(query, 'response_type');
     if (responseType !== 'code') return fail('unsupported_response_type', 'Only response_type=code is supported');
     const challenge = param(query, 'code_challenge');
@@ -258,6 +270,8 @@ export async function oauthRoutes(app: FastifyInstance) {
     reply.header('cache-control', 'no-store').header('pragma', 'no-cache');
     try {
       const body = formParams(request.body, ['grant_type', 'code', 'redirect_uri', 'client_id', 'code_verifier', 'refresh_token', 'resource']);
+      // An empty resource is not the MCP endpoint (absent is: it defaults to it).
+      if (param(request.body, 'resource') === '') throw invalidTarget();
       const clientId = body.client_id ?? basicClientId(request.headers.authorization);
       if (body.grant_type === 'authorization_code') {
         return await exchangeCode({

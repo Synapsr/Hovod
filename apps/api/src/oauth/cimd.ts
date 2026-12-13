@@ -1,6 +1,6 @@
 import https from 'node:https';
 import { OAUTH_LIMITS, OAUTH_TTL, BlockedUrlError, parsePublicHttpUrl, publicLookup } from '@hovod/db';
-import { classifyRedirectUri } from './redirect.js';
+import { classifyRedirectUri, hasUserInfo } from './redirect.js';
 import { cleanLabel } from './crypto.js';
 
 /**
@@ -36,7 +36,7 @@ export class CimdError extends Error {
 /** True for client ids that are CIMD URLs: https, a host, a path other than `/`, no fragment or credentials. */
 export function isCimdClientId(clientId: unknown): boolean {
   if (typeof clientId !== 'string' || clientId.length > OAUTH_LIMITS.REDIRECT_URI_MAX_LENGTH) return false;
-  if (!clientId.startsWith('https://') || clientId.includes('#')) return false;
+  if (!clientId.startsWith('https://') || clientId.includes('#') || clientId.includes('\\') || hasUserInfo(clientId)) return false;
   let url: URL;
   try {
     url = new URL(clientId);
@@ -48,6 +48,22 @@ export function isCimdClientId(clientId: unknown): boolean {
 
 /** Metadata kept from the document (strings only, for display). */
 const KEPT_METADATA = ['client_uri', 'logo_uri', 'policy_uri', 'tos_uri', 'software_id', 'software_version'] as const;
+
+/**
+ * A client-provided metadata value worth keeping: text within the length
+ * limit, and for the `*_uri` fields an https URL (never `javascript:` or
+ * `data:`, which a page could one day turn into a link).
+ */
+export function keptMetadataValue(key: string, value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > OAUTH_LIMITS.REDIRECT_URI_MAX_LENGTH) return null;
+  if (!key.endsWith('_uri')) return value;
+  if (!/^https:\/\//i.test(value) || value.includes('\\') || hasUserInfo(value)) return null;
+  try {
+    return new URL(value).protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Check a fetched document against the client id it was fetched for. Throws {@link CimdError}. */
 export function validateCimdDocument(clientId: string, document: unknown): CimdClient {
@@ -69,7 +85,7 @@ export function validateCimdDocument(clientId: string, document: unknown): CimdC
     }
   }
   if (doc.response_types !== undefined) {
-    if (!Array.isArray(doc.response_types) || !doc.response_types.includes('code')) {
+    if (!Array.isArray(doc.response_types) || doc.response_types.length === 0 || !doc.response_types.includes('code')) {
       throw new CimdError('response_types must include code');
     }
   }
@@ -83,8 +99,8 @@ export function validateCimdDocument(clientId: string, document: unknown): CimdC
 
   const metadata: Record<string, string> = {};
   for (const key of KEPT_METADATA) {
-    const value = doc[key];
-    if (typeof value === 'string' && value.length <= OAUTH_LIMITS.REDIRECT_URI_MAX_LENGTH) metadata[key] = value;
+    const value = keptMetadataValue(key, doc[key]);
+    if (value !== null) metadata[key] = value;
   }
   const host = new URL(clientId).hostname;
   return {
@@ -171,6 +187,7 @@ export const defaultCimdFetcher: CimdFetcher = (url) => new Promise((resolve, re
       bytes += chunk.length;
       if (bytes > OAUTH_LIMITS.CIMD_MAX_BYTES) {
         response.destroy();
+        request.destroy();
         reject(new CimdError('client metadata document is too large'));
         return;
       }

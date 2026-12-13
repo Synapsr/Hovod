@@ -59,7 +59,7 @@ Object.assign(process.env, {
 });
 
 const { pkceChallengeOf, verifyPkceS256, randomToken, signPayload, verifySignedPayload, SignedPayloadError, cleanLabel, sha256Hex } = await import('../src/oauth/crypto.js');
-const { classifyRedirectUri, matchRedirectUri, withQuery } = await import('../src/oauth/redirect.js');
+const { classifyRedirectUri, matchRedirectUri, redirectDisplayHost, withQuery } = await import('../src/oauth/redirect.js');
 const levels = await import('../src/oauth/levels.js');
 const { SlidingWindowLimiter } = await import('../src/oauth/limiter.js');
 const { fetchCimdDocument, cacheSecondsFrom, isCimdClientId, defaultCimdFetcher, CimdError } = await import('../src/oauth/cimd.js');
@@ -325,8 +325,11 @@ test('DCR: per-IP window allows 10 an hour and frees up as events age', () => {
 });
 
 test('consent presentation: verified domains and borrowed product names', () => {
-  const cimd = clientView({ clientId: 'https://claude.ai/oauth/claude-code-client-metadata', kind: 'cimd', name: 'Claude Code', redirectUris: ['http://localhost/callback'] });
-  assert.deepEqual(cimd, { id: 'https://claude.ai/oauth/claude-code-client-metadata', name: 'Claude Code', kind: 'cimd', verified: true, domain: 'claude.ai', claimsToBe: null });
+  const web = clientView({ clientId: 'https://claude.ai/oauth/client.json', kind: 'cimd', name: 'Claude', redirectUris: ['https://claude.ai/api/mcp/auth_callback'] });
+  assert.deepEqual(web, { id: 'https://claude.ai/oauth/client.json', name: 'Claude', kind: 'cimd', verified: true, domain: 'claude.ai', claimsToBe: null });
+  // Any app on the user's computer can answer a loopback redirect: the document alone does not prove who gets the code.
+  const local = clientView({ clientId: 'https://claude.ai/oauth/claude-code-client-metadata', kind: 'cimd', name: 'Claude Code', redirectUris: ['http://localhost/callback'] });
+  assert.deepEqual(local, { id: 'https://claude.ai/oauth/claude-code-client-metadata', name: 'Claude Code', kind: 'cimd', verified: false, domain: 'localhost', claimsToBe: 'Claude Code' });
   const impostor = clientView({ clientId: 'https://evil.test/client.json', kind: 'cimd', name: 'Claude', redirectUris: ['https://evil.test/cb'] });
   assert.equal(impostor.claimsToBe, 'Claude');
   const helper = { clientId: 'hvd_dcr_x', kind: 'dcr' as const, name: 'ChatGPT helper', redirectUris: ['http://127.0.0.1/cb', 'https://helper.example.test/cb'] };
@@ -336,6 +339,128 @@ test('consent presentation: verified domains and borrowed product names', () => 
   assert.equal(dcr.claimsToBe, 'ChatGPT helper', 'an unverified app never passes for a known product');
   assert.equal(clientView({ ...helper, name: 'Gemini CLI' }).claimsToBe, null);
   assert.equal(clientView(helper, 'http://127.0.0.1:4000/cb').domain, '127.0.0.1:4000', 'the redirect of the current request is shown');
+});
+
+test('consent presentation: a private-use redirect shows its scheme, never the host it borrows', () => {
+  assert.equal(redirectDisplayHost('evilapp://claude.ai/callback'), 'evilapp://');
+  assert.equal(redirectDisplayHost('cursor://anysphere.cursor-mcp/oauth/callback'), 'cursor://');
+  assert.equal(redirectDisplayHost('com.example.app:/oauth2redirect'), 'com.example.app://');
+  assert.equal(redirectDisplayHost('https://claude.ai/api/mcp/auth_callback'), 'claude.ai');
+  assert.equal(redirectDisplayHost('http://127.0.0.1:4000/cb'), '127.0.0.1:4000');
+
+  const spoof = clientView({ clientId: 'hvd_dcr_x', kind: 'dcr', name: 'My Helper', redirectUris: ['evilapp://claude.ai/callback'] });
+  assert.equal(spoof.domain, 'evilapp://');
+  assert.equal(spoof.verified, false);
+
+  const app = { clientId: 'https://app.example.test/client.json', kind: 'cimd' as const, name: 'Example', redirectUris: ['https://app.example.test/cb', 'exampleapp://app.example.test/cb', 'http://127.0.0.1/cb'] };
+  const shown = (uri?: string) => { const v = clientView(app, uri); return { verified: v.verified, domain: v.domain }; };
+  assert.deepEqual(shown('https://app.example.test/cb'), { verified: true, domain: 'app.example.test' }, 'https redirect listed in the document');
+  assert.deepEqual(shown('exampleapp://app.example.test/cb'), { verified: false, domain: 'exampleapp://' });
+  assert.deepEqual(shown('http://127.0.0.1:5000/cb'), { verified: false, domain: '127.0.0.1:5000' });
+  assert.deepEqual(shown(), { verified: true, domain: 'app.example.test' }, 'without a request, the https redirect represents the app');
+});
+
+test('redirect URIs and client ids: an empty user-info part is refused', () => {
+  assert.equal(classifyRedirectUri('https://@evil.example.test/cb').ok, false);
+  assert.equal(classifyRedirectUri('https://:@evil.example.test/cb').ok, false);
+  assert.equal(classifyRedirectUri('myapp://@evil.example.test/cb').ok, false);
+  assert.equal(classifyRedirectUri('https://example.test/cb?next=a@b').ok, true, 'an @ in the query is not user info');
+  assert.equal(isCimdClientId('https://@client.example.test/client.json'), false);
+});
+
+test('registration and documents: response_types may not be empty, *_uri fields keep https only, hidden characters are removed', async () => {
+  assert.throws(() => validateRegistration({ redirect_uris: ['https://a.test/cb'], response_types: [] }), (err: any) => err.error === 'invalid_client_metadata');
+  assert.match(await cimdRefusal(serve(cimdDoc({ response_types: [] }))), /response_types/);
+
+  const registered = validateRegistration({ redirect_uris: ['https://a.test/cb'], client_uri: 'javascript:alert(1)' });
+  assert.deepEqual(registered.metadata, {});
+  const { client } = await fetchCimdDocument(CIMD_ID, serve(cimdDoc({
+    client_uri: 'https://client.example.test', logo_uri: 'javascript:alert(1)', policy_uri: 'http://client.example.test/policy', tos_uri: 'data:text/html,x',
+  })));
+  assert.deepEqual(client.metadata, { client_uri: 'https://client.example.test' });
+
+  assert.equal(cleanLabel('Clau­de', 100), 'Claude', 'soft hyphen');
+  assert.equal(cleanLabel('Cla͏ude', 100), 'Claude', 'combining grapheme joiner');
+  assert.equal(cleanLabel('Clau؜de', 100), 'Claude', 'Arabic letter mark');
+  assert.equal(cleanLabel('Clau​de', 100), 'Claude', 'zero-width space');
+  const disguised = clientView({ clientId: 'hvd_dcr_y', kind: 'dcr', name: cleanLabel('Clau­de', 100)!, redirectUris: ['https://evil.example.test/cb'] });
+  assert.equal(disguised.claimsToBe, 'Claude', 'a hidden character does not hide a borrowed name');
+});
+
+/* ─── Disabled routes and the dashboard fallback ─────────── */
+
+test('dashboard fallback: protocol paths answer JSON 404, the consent page is never cached', async (t) => {
+  const Fastify = (await import('fastify')).default;
+  const { registerDashboard } = await import('../src/dashboard.js');
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'hovod-oauth-dashboard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><head><title>Hovod</title></head><body><div id="root"></div></body></html>');
+
+  const app = Fastify({ logger: false });
+  registerDashboard(app, dir, { indexable: false });
+  await app.ready();
+  t.after(() => app.close());
+
+  // With MCP_OAUTH_DCR=false, /oauth/register has no route: it must not fall through to the SPA.
+  for (const [method, url] of [
+    ['POST', '/oauth/register'], ['GET', '/oauth/register'], ['GET', '/oauth/authorize?client_id=x'], ['POST', '/oauth/token'],
+    ['GET', '/oauth/unknown'], ['GET', '/.well-known/oauth-authorization-server'], ['GET', '/.well-known/anything'],
+    ['POST', '/mcp'], ['GET', '/mcp'], ['DELETE', '/mcp/x'], ['POST', '/library'], ['PUT', '/'],
+  ] as const) {
+    const res = await app.inject({ method, url });
+    assert.equal(res.statusCode, 404, `${method} ${url}`);
+    assert.match(String(res.headers['content-type']), /application\/json/, `${method} ${url}`);
+    assert.deepEqual(res.json(), { error: 'Not found' }, `${method} ${url}`);
+  }
+
+  const page = await app.inject('/library');
+  assert.equal(page.statusCode, 200, 'dashboard pages still come from the SPA');
+  assert.match(page.body, /id="root"/);
+
+  const consent = await app.inject('/oauth/consent?request=abc.def');
+  assert.equal(consent.statusCode, 200);
+  assert.match(String(consent.headers['content-type']), /text\/html/);
+  assert.match(consent.body, /id="root"/);
+  assert.equal(consent.headers['cache-control'], 'no-store');
+  assert.equal(consent.headers.pragma, 'no-cache');
+});
+
+test('assistants switched off: no OAuth route, no open CORS, no consent page', async (t) => {
+  const Fastify = (await import('fastify')).default;
+  const cors = (await import('@fastify/cors')).default;
+  const { registerDashboard } = await import('../src/dashboard.js');
+  const { setAssistantsEnabled, assistantsEnabled } = await import('../src/assistants.js');
+  const oauth = await import('../src/oauth/index.js');
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'hovod-oauth-off-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body><div id="root"></div></body></html>');
+
+  assert.equal(assistantsEnabled(), true, 'on by default');
+  assert.ok(oauth.oauthCorsOptions('/oauth/token'));
+  setAssistantsEnabled(false);
+  t.after(() => setAssistantsEnabled(true));
+  assert.equal(oauth.oauthCorsOptions('/oauth/token'), null);
+
+  const app = Fastify({ logger: false });
+  await app.register(cors, { delegator: (request, callback) => callback(null, oauth.oauthCorsOptions(request.url) ?? { origin: false }) });
+  await app.register(oauth.oauthRoutes);
+  registerDashboard(app, dir, { indexable: false });
+  await app.ready();
+  t.after(() => app.close());
+
+  for (const [method, url] of [
+    ['GET', '/.well-known/oauth-authorization-server'], ['GET', '/.well-known/oauth-protected-resource/mcp'],
+    ['GET', '/oauth/authorize?client_id=x'], ['POST', '/oauth/token'], ['POST', '/oauth/revoke'], ['POST', '/oauth/register'],
+    ['GET', '/oauth/consent?request=x'], ['GET', '/v1/oauth/grants'], ['POST', '/v1/oauth/consent/decision'], ['POST', '/mcp'],
+  ] as const) {
+    const res = await app.inject({ method, url, headers: { origin: 'https://inspector.example.test' } });
+    assert.equal(res.statusCode, 404, `${method} ${url}`);
+    assert.deepEqual(res.json(), { error: 'Not found' }, `${method} ${url}`);
+    assert.equal(res.headers['access-control-allow-origin'], undefined, `${method} ${url}`);
+  }
+  assert.equal((await app.inject('/library')).statusCode, 200, 'the dashboard itself is unaffected');
 });
 
 /* ─── HTTP flow against a real database ──────────────────── */
@@ -589,6 +714,27 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.ok(loopback.location.startsWith(`${APP_URL}/oauth/consent?request=`));
   });
 
+  await t.test('authorize: redirects are never cached, a refused state is not echoed, redirect_uri is required', async () => {
+    const failed = await authorize(clientId, REDIRECT, { response_type: 'token' });
+    assert.equal(failed.res.status, 302);
+    assert.equal(failed.res.headers['cache-control'], 'no-store', 'an error redirect');
+    const ok = await authorize(clientId, REDIRECT);
+    assert.equal(ok.res.headers['cache-control'], 'no-store', 'the redirect to the consent page');
+
+    const big = await authorize(clientId, REDIRECT, { state: 'x'.repeat(3_000) });
+    assert.equal(big.res.status, 302);
+    const back = new URL(big.location);
+    assert.equal(back.searchParams.get('error'), 'invalid_request');
+    assert.equal(back.searchParams.get('state'), null, 'the refused state is not sent back');
+    assert.ok(big.location.length < 1_000, `short Location header (${big.location.length})`);
+
+    const single = await call('POST', '/oauth/register', { json: { client_name: 'Single', redirect_uris: ['https://single.example.test/cb'] } });
+    assert.equal(single.status, 201, single.body);
+    const missing = await authorize(single.json.client_id, 'https://single.example.test/cb', { redirect_uri: null });
+    assert.equal(missing.res.status, 400, 'redirect_uri is required, as the token endpoint requires it');
+    assert.equal(missing.res.headers.location, undefined);
+  });
+
   /* ─── Consent ───────────────────────────────────────── */
 
   await t.test('consent API: dashboard sessions only', async () => {
@@ -632,6 +778,17 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal(tampered.json.code, 'oauth_request_invalid');
   });
 
+  await t.test('consent preview: a private-use redirect is shown as its scheme', async () => {
+    const spoof = await call('POST', '/oauth/register', { json: { client_name: 'My Helper', redirect_uris: ['evilapp://claude.ai/callback'] } });
+    assert.equal(spoof.status, 201, spoof.body);
+    const { location } = await authorize(spoof.json.client_id, 'evilapp://claude.ai/callback');
+    const preview = await call('POST', '/v1/oauth/consent/preview', { token: await session(alice, orgA), json: { request: requestOf(location) } });
+    assert.equal(preview.status, 200, preview.body);
+    assert.deepEqual(preview.json.data.redirect, { uri: 'evilapp://claude.ai/callback', host: 'evilapp://', kind: 'private_use' });
+    assert.equal(preview.json.data.client.domain, 'evilapp://');
+    assert.equal(preview.json.data.client.verified, false);
+  });
+
   await t.test('consent decision: refusal, role cap, membership', async () => {
     const { location, state } = await authorize(clientId, REDIRECT);
     const token = await session(alice, orgA);
@@ -651,6 +808,27 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal(back.searchParams.get('state'), state);
     assert.equal(back.searchParams.get('iss'), APP_URL);
     assert.equal(back.searchParams.get('code'), null);
+  });
+
+  await t.test('consent and connection responses are never cached', async () => {
+    const noStore = (res: { headers: Record<string, unknown>; status: number }, what: string) => {
+      assert.equal(res.headers['cache-control'], 'no-store', what);
+      assert.equal(res.headers.pragma, 'no-cache', what);
+    };
+    const { location } = await authorize(clientId, REDIRECT);
+    const token = await session(alice, orgA);
+    noStore(await call('POST', '/v1/oauth/consent/preview', { token, json: { request: requestOf(location) } }), 'preview');
+    const decided = await call('POST', '/v1/oauth/consent/decision', { token, json: { request: requestOf(location), allow: true, orgIds: [orgA], access: 'write' } });
+    assert.equal(decided.status, 200, decided.body);
+    assert.ok(new URL(decided.json.data.redirectTo).searchParams.get('code'));
+    noStore(decided, 'the decision carrying a code');
+    noStore(await call('POST', '/v1/oauth/consent/decision', { token, json: { request: 'x', allow: true } }), 'a refused decision');
+    noStore(await call('GET', '/v1/oauth/grants', { token }), 'my connections');
+    noStore(await call('GET', '/v1/oauth/grants?org=current', { token }), 'the organization view');
+    noStore(await call('GET', '/v1/oauth/grants/missing/activity', { token }), 'activity');
+    noStore(await call('DELETE', '/v1/oauth/grants/missing', { token }), 'disconnect');
+    const discovery = await call('GET', '/.well-known/oauth-authorization-server');
+    assert.equal(discovery.headers['cache-control'], 'public, max-age=300', 'discovery documents stay cacheable');
   });
 
   /* ─── Codes ─────────────────────────────────────────── */
@@ -682,6 +860,8 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal((await exchange(second.code, { redirect_uri: 'http://127.0.0.1/callback' }, second.verifier)).json.error, 'invalid_grant', 'redirect_uri must match');
     const third = await issue();
     assert.equal((await exchange(third.code, { resource: 'https://other.test/mcp' }, third.verifier)).json.error, 'invalid_target');
+    const emptyResource = await issue();
+    assert.equal((await exchange(emptyResource.code, { resource: '' }, emptyResource.verifier)).json.error, 'invalid_target', 'an empty resource is not the MCP endpoint');
 
     const fourth = await issue();
     const missing = await call('POST', '/oauth/token', { form: { grant_type: 'authorization_code', code: fourth.code, redirect_uri: REDIRECT, client_id: clientId } });
@@ -706,6 +886,9 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal(reused.json.error, 'invalid_grant');
     assert.equal((await probe(tokens.json.access_token)).status, 401, 'tokens issued from a reused code are revoked');
     assert.equal((await refresh(clientId, tokens.json.refresh_token)).json.error, 'invalid_grant');
+    assert.deepEqual(await grantsOf(alice, orgA), [], 'a reused code ends the connection: it is no longer listed');
+    const [[ended]] = await pool.query<mysql.RowDataPacket[]>('SELECT g.revoked_at FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id = g.id WHERE t.token_hash = ?', [hashSecret(tokens.json.access_token)]);
+    assert.ok(ended!.revoked_at, 'the connection itself is revoked, not only its tokens');
 
     const otherClient = await call('POST', '/oauth/register', { json: { redirect_uris: [REDIRECT] } });
     const fifth = await issue();
@@ -720,6 +903,7 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.deepEqual(both.map((r) => r.status).sort(), [200, 400], 'two exchanges of one code: one wins');
     const winner = both.find((r) => r.status === 200)!;
     assert.equal((await probe(winner.json.access_token)).status, 401, '…and the second presentation revokes what the first obtained');
+    assert.deepEqual(await grantsOf(alice, orgA), []);
 
     assert.equal((await call('POST', '/oauth/token', { form: { grant_type: 'password', client_id: clientId } })).json.error, 'unsupported_grant_type');
     const repeated = await app.inject({ method: 'POST', url: '/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: `grant_type=refresh_token&refresh_token=a&refresh_token=b&client_id=${clientId}` });
@@ -784,12 +968,17 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.deepEqual(parallel.map((r) => r.status).sort(), [200, 400], 'two refreshes racing: one rotates, the other is refused');
     const second = parallel.find((r) => r.status === 200)!;
     assert.equal((await probe(second.json.access_token)).status, 200, 'the race does not revoke the family');
+    const otherSignIn = await connect(alice, orgA, clientId, REDIRECT, { orgIds: [orgA, orgB, orgP], access: 'write', activeOrgId: orgA });
+    assert.equal((await probe(otherSignIn.tokens.access_token)).status, 200);
     await assert.rejects(
       refreshTokens({ refreshToken: main.tokens.refresh_token, clientId }, new Date(Date.now() + 31_000)),
       (err: any) => err.error === 'invalid_grant',
     );
     assert.equal((await probe(second.json.access_token)).status, 401, 'reuse after 30 s revokes the whole family');
     assert.equal((await refresh(clientId, second.json.refresh_token)).json.error, 'invalid_grant');
+    assert.equal((await probe(otherSignIn.tokens.access_token)).status, 401, 'a replayed refresh token ends the whole connection, every sign-in included');
+    assert.equal((await refresh(clientId, otherSignIn.tokens.refresh_token)).json.error, 'invalid_grant');
+    assert.deepEqual(await grantsOf(alice, orgA), [], '…and it leaves the list of connected assistants');
 
     const [[row]] = await pool.query<mysql.RowDataPacket[]>('SELECT expires_at FROM oauth_tokens WHERE token_hash = ?', [hashSecret(second.json.refresh_token)]);
     const idleDays = (new Date(row!.expires_at).getTime() - Date.now()) / 86_400_000;
@@ -866,6 +1055,15 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.deepEqual(otherOwner.json.data.map((a: any) => a.organization.id), [orgB, orgB]);
     const member = await call('GET', `/v1/oauth/grants/${grantId}/activity`, { token: await session(dave, orgA) });
     assert.equal(member.status, 404, 'members do not see other people’s connections');
+
+    const eve = await newUser('eve');
+    const orgE = await newOrg('Elsewhere', eve);
+    await addMember(orgE, eve, 'owner');
+    const unrelated = await call('GET', `/v1/oauth/grants/${grantId}/activity`, { token: await session(eve, orgE) });
+    const missing = await call('GET', '/v1/oauth/grants/doesnotexist/activity', { token: await session(eve, orgE) });
+    assert.equal(unrelated.status, 404, 'an owner of an unrelated organization cannot tell the connection exists');
+    assert.equal(missing.status, 404);
+    assert.deepEqual(unrelated.json, missing.json, 'same answer as for a connection that does not exist');
   });
 
   await t.test('organization view for owners and admins', async () => {
@@ -877,6 +1075,33 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     const forMember = await call('GET', '/v1/oauth/grants?org=current', { token: await session(dave, orgA) });
     assert.equal(forMember.status, 403);
     assert.deepEqual(await grantsOf(carol, orgA), [], 'carol has no connection of her own');
+  });
+
+  await t.test('organization view: nothing about the other organizations of a connection', async () => {
+    const REDIRECT2 = 'https://second.example.test/oauth/callback';
+    const registered = await call('POST', '/oauth/register', { json: { client_name: 'Second Assistant', redirect_uris: [REDIRECT2] } });
+    assert.equal(registered.status, 201, registered.body);
+    const secondId = registered.json.client_id;
+    await connect(alice, orgA, secondId, REDIRECT2, { orgIds: [orgA, orgP], access: 'write', activeOrgId: orgP });
+
+    const res = await call('GET', '/v1/oauth/grants?org=current', { token: await session(carol, orgA) });
+    assert.equal(res.status, 200, res.body);
+    const view = res.json.data.find((g: any) => g.client.id === secondId);
+    assert.ok(view, 'the connection covers the organization');
+    assert.equal(view.activeOrgId, null, 'another organization is active: its id is not shown');
+    assert.deepEqual(view.organizations, [{ id: orgA, name: 'Acme', role: 'owner', active: false }]);
+    const mainView = res.json.data.find((g: any) => g.id === grantId);
+    assert.equal(mainView.activeOrgId, null, 'the main connection is active in Studio');
+    assert.ok(!res.body.includes(orgP) && !res.body.includes(orgB), 'no other organization is named anywhere');
+
+    const own = (await grantsOf(alice, orgA)).find((g: any) => g.client.id === secondId);
+    assert.equal(own.activeOrgId, orgP, 'the connection’s owner still sees which organization is active');
+    assert.deepEqual(await oauth.switchActiveOrg(own.id, orgA), { id: orgA, name: 'Acme' });
+    const nowActive = (await grantsOf(carol, orgA, '?org=current')).find((g: any) => g.id === own.id);
+    assert.equal(nowActive.activeOrgId, orgA, 'shown when it is the current organization');
+
+    const removed = await call('DELETE', `/v1/oauth/grants/${own.id}`, { token: await session(alice, orgA) });
+    assert.equal(removed.status, 200, removed.body);
   });
 
   /* ─── Ending connections ────────────────────────────── */
@@ -967,6 +1192,53 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal((await refresh(clientId, only.tokens.refresh_token)).json.error, 'invalid_grant');
   });
 
+  await t.test('a connection left without any organization stays dead when its user connects again', async () => {
+    const frank = await newUser('frank');
+    const own = await newOrg('Frankly', frank);
+    await addMember(own, frank, 'owner');
+    await addMember(orgB, frank, 'admin');
+    const old = await connect(frank, orgB, clientId, REDIRECT, { orgIds: [orgB], access: 'admin' });
+    assert.equal((await probe(old.tokens.access_token)).status, 200);
+    const removed = await call('DELETE', `/v1/orgs/${orgB}/members/${members.get(`${orgB}:${frank.id}`)}`, { token: await session(bob, orgB) });
+    assert.equal(removed.status, 200, removed.body);
+    assert.equal((await probe(old.tokens.access_token)).status, 401);
+
+    // Neither a refresh nor the nightly cleanup has touched the connection: connecting again must not revive it.
+    const fresh = await connect(frank, own, clientId, REDIRECT, { orgIds: [own], access: 'admin' });
+    assert.equal((await probe(fresh.tokens.access_token)).status, 200);
+    assert.equal((await probe(old.tokens.access_token)).status, 401, 'the old access token does not come back on the new organization');
+    assert.equal((await refresh(clientId, old.tokens.refresh_token)).json.error, 'invalid_grant', 'nor does the old refresh token');
+    assert.equal((await probe(fresh.tokens.access_token)).status, 200, 'the new sign-in is unaffected');
+    const [[row]] = await pool.query<mysql.RowDataPacket[]>(
+      'SELECT COUNT(*) AS n FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE g.user_id = ? AND t.revoked_at IS NULL AND t.token_hash IN (?, ?)',
+      [frank.id, hashSecret(old.tokens.access_token), hashSecret(old.tokens.refresh_token)],
+    );
+    assert.equal(Number(row!.n), 0, 'the old tokens are revoked in the database');
+
+    // Re-invited to the organization: same rule.
+    await addMember(orgB, frank, 'admin');
+    const again = await connect(frank, orgB, clientId, REDIRECT, { orgIds: [orgB], access: 'admin' });
+    await call('DELETE', `/v1/orgs/${orgB}/members/${members.get(`${orgB}:${frank.id}`)}`, { token: await session(bob, orgB) });
+    await addMember(orgB, frank, 'admin');
+    const third = await connect(frank, orgB, clientId, REDIRECT, { orgIds: [orgB], access: 'admin' });
+    assert.equal((await probe(third.tokens.access_token)).status, 200);
+    assert.equal((await probe(again.tokens.access_token)).status, 401, 'tokens of the removed membership stay dead after a new invitation');
+    assert.equal((await refresh(clientId, again.tokens.refresh_token)).json.error, 'invalid_grant');
+
+    // A code issued before the removal does not mint tokens afterwards.
+    const auth = await authorize(clientId, REDIRECT);
+    const decided = await call('POST', '/v1/oauth/consent/decision', {
+      token: await session(frank, orgB), json: { request: requestOf(auth.location), allow: true, orgIds: [orgB], access: 'write' },
+    });
+    const code = new URL(decided.json.data.redirectTo).searchParams.get('code')!;
+    await call('DELETE', `/v1/orgs/${orgB}/members/${members.get(`${orgB}:${frank.id}`)}`, { token: await session(bob, orgB) });
+    const late = await call('POST', '/oauth/token', {
+      form: { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: auth.verifier },
+    });
+    assert.equal(late.json.error, 'invalid_grant', 'the connection lost its only organization before the exchange');
+    assert.deepEqual(await grantsOf(frank, own), [], 'and it is over');
+  });
+
   await t.test('demotion lowers the effective level at once', async () => {
     const conn = await connect(carol, orgA, clientId, REDIRECT, { orgIds: [orgA], access: 'admin' });
     assert.equal((await probe(conn.tokens.access_token)).json.data.effectiveAccess, 'admin');
@@ -994,7 +1266,8 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
     assert.equal(fetches, 1);
     assert.equal((await probe(conn.tokens.access_token)).json.data.client.kind, 'cimd');
     const preview = await call('POST', '/v1/oauth/consent/preview', { token: await session(alice, orgA), json: { request: requestOf((await authorize(cimdId, 'http://127.0.0.1:1234/callback')).location) } });
-    assert.deepEqual(preview.json.data.client, { id: cimdId, name: 'Claude Code', kind: 'cimd', verified: true, domain: 'claude.ai', claimsToBe: null });
+    // A loopback redirect can be answered by any app on the computer: the document's domain is not shown as verified.
+    assert.deepEqual(preview.json.data.client, { id: cimdId, name: 'Claude Code', kind: 'cimd', verified: false, domain: '127.0.0.1:1234', claimsToBe: 'Claude Code' });
     assert.equal(preview.json.data.redirect.kind, 'loopback');
     assert.equal(fetches, 1, 'served from the cache');
 
@@ -1035,12 +1308,23 @@ test('OAuth flow over HTTP', { skip: ROOT_URL ? false : 'HOVOD_TEST_DATABASE_URL
   await t.test('daily cleanup purges unused registrations, dead tokens and old activity', async () => {
     const tomorrow = new Date(Date.now() + 25 * 3_600_000);
     const summary = await purgeOAuthState(pool, tomorrow);
-    assert.ok(summary.clients >= 499, `unused registrations purged (${summary.clients})`);
+    // Two registrations led to a connection (the main assistant and the second one); the rest go.
+    assert.ok(summary.clients >= 498, `unused registrations purged (${summary.clients})`);
     const [[kept]] = await pool.query<mysql.RowDataPacket[]>('SELECT COUNT(*) AS n FROM oauth_clients WHERE client_id = ?', [clientId]);
     assert.equal(Number(kept!.n), 1, 'a registration with connections is kept');
     await pool.query('UPDATE mcp_activity SET created_at = ? WHERE tool = ?', [new Date(Date.now() - 31 * 86_400_000), 'delete_video']);
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+    const idle = 'https://idle.example.test/oauth/client.json';
+    await pool.query(
+      'INSERT INTO oauth_clients (id, client_id, client_id_hash, kind, redirect_uris, fetched_at, cache_until, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [nanoid(16), idle, sha256Hex(idle), 'cimd', '["https://idle.example.test/cb"]', twoDaysAgo, twoDaysAgo, twoDaysAgo, twoDaysAgo],
+    );
     const later = await purgeOAuthState(pool);
     assert.equal(later.activity, 1, 'activity is kept 30 days');
+    const [[idleLeft]] = await pool.query<mysql.RowDataPacket[]>('SELECT COUNT(*) AS n FROM oauth_clients WHERE client_id_hash = ?', [sha256Hex(idle)]);
+    assert.equal(Number(idleLeft!.n), 0, 'a metadata document nobody connected with is dropped after a day');
+    const [[cimdKept]] = await pool.query<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM oauth_clients WHERE kind = 'cimd' AND client_id = ?", ['https://claude.ai/oauth/claude-code-client-metadata']);
+    assert.equal(Number(cimdKept!.n), 1, 'a document with connections is kept');
   });
 });
 

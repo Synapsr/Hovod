@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, ne, notInArray, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import {
@@ -25,7 +25,7 @@ import { OAUTH_ISSUER, requestSigningKey } from './config.js';
 import { clientView, findClient, type ClientView } from './clients.js';
 import { classifyRedirectUri, matchRedirectUri, redirectDisplayHost, withQuery, type RedirectKind } from './redirect.js';
 import { minAccess, requestedAccess, roleMaxAccess } from './levels.js';
-import { clearPrincipalCache, findLiveGrant, issueCode, revokeGrantTokens, usableGrantOrgs } from './tokens.js';
+import { clearPrincipalCache, findLiveGrant, hasLiveRefreshToken, issueCode, revokeGrantTokens, usableGrantOrgs } from './tokens.js';
 import { dbErrno, retryOnDeadlock } from './retry.js';
 
 /* ─── Pending authorization request (signed, no table) ───── */
@@ -116,8 +116,10 @@ export interface ConsentPreview {
   existingGrant: ExistingGrant | null;
 }
 
-async function userMemberships(userId: string) {
-  return db.select({ orgId: orgMembers.orgId, memberId: orgMembers.id, role: orgMembers.role, name: organizations.name })
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function userMemberships(userId: string, executor: typeof db | Tx = db) {
+  return executor.select({ orgId: orgMembers.orgId, memberId: orgMembers.id, role: orgMembers.role, name: organizations.name })
     .from(orgMembers)
     .innerJoin(organizations, eq(organizations.id, orgMembers.orgId))
     .where(eq(orgMembers.userId, userId))
@@ -133,7 +135,8 @@ async function existingGrantOf(userId: string, clientPk: string): Promise<Existi
   const grant = await findLiveGrant(db, row.id);
   if (!grant) return null;
   const orgs = await usableGrantOrgs(db, grant.id, userId);
-  if (orgs.length === 0) return null;
+  // Same rule as the decision: a connection without organization or live sign-in starts over.
+  if (orgs.length === 0 || !(await hasLiveRefreshToken(db, grant.id))) return null;
   return { id: grant.id, access: grant.access, orgIds: orgs.map((org) => org.orgId), activeOrgId: grant.activeOrgId, createdAt: grant.createdAt };
 }
 
@@ -203,22 +206,7 @@ export async function decideConsent(userId: string, decision: ConsentDecision, n
     throw new AppError(400, 'Choose at least one organization', 'oauth_orgs_required');
   }
   if (!decision.access) throw new AppError(400, 'Choose an access level', 'oauth_access_required');
-
-  const memberships = await userMemberships(userId);
-  const selected = [...new Set(decision.orgIds)].map((id) => memberships.find((m) => m.orgId === id) ?? memberships.find((m) => m.orgId.toLowerCase() === id.toLowerCase()));
-  if (selected.some((m) => m === undefined)) {
-    throw new AppError(403, 'You are not a member of every selected organization', 'oauth_org_forbidden');
-  }
-  const orgs = selected as NonNullable<(typeof selected)[number]>[];
-  const uniqueOrgs = orgs.filter((org, index) => orgs.findIndex((other) => other.orgId === org.orgId) === index);
-  if (decision.access === OAUTH_ACCESS.ADMIN && uniqueOrgs.some((org) => roleMaxAccess(org.role) !== OAUTH_ACCESS.ADMIN)) {
-    throw new AppError(403, 'Full control needs the owner or admin role in every selected organization', 'oauth_access_exceeds_role');
-  }
-  const access = minAccess(decision.access, requestedAccess(request.sc));
-
-  const activeRequested = decision.activeOrgId ?? uniqueOrgs[0]!.orgId;
-  const active = uniqueOrgs.find((org) => org.orgId === activeRequested) ?? uniqueOrgs.find((org) => org.orgId.toLowerCase() === activeRequested.toLowerCase());
-  if (!active) throw new AppError(400, 'The active organization must be one of the selected organizations', 'oauth_active_org_invalid');
+  const requested = decision.access;
 
   let code: string;
   try {
@@ -226,17 +214,45 @@ export async function decideConsent(userId: string, decision: ConsentDecision, n
       const [user] = await tx.select({ tokenVersion: users.tokenVersion }).from(users).where(eq(users.id, userId)).limit(1);
       if (!user) throw new AppError(401, 'Account not found');
 
+      // Memberships and roles are read in the transaction that records the answer.
+      const memberships = await userMemberships(userId, tx);
+      const selected = [...new Set(decision.orgIds)].map((id) => memberships.find((m) => m.orgId === id) ?? memberships.find((m) => m.orgId.toLowerCase() === id.toLowerCase()));
+      if (selected.some((m) => m === undefined)) {
+        throw new AppError(403, 'You are not a member of every selected organization', 'oauth_org_forbidden');
+      }
+      const orgs = selected as NonNullable<(typeof selected)[number]>[];
+      const uniqueOrgs = orgs.filter((org, index) => orgs.findIndex((other) => other.orgId === org.orgId) === index);
+      if (requested === OAUTH_ACCESS.ADMIN && uniqueOrgs.some((org) => roleMaxAccess(org.role) !== OAUTH_ACCESS.ADMIN)) {
+        throw new AppError(403, 'Full control needs the owner or admin role in every selected organization', 'oauth_access_exceeds_role');
+      }
+      const access = minAccess(requested, requestedAccess(request.sc));
+
+      const activeRequested = decision.activeOrgId ?? uniqueOrgs[0]!.orgId;
+      const active = uniqueOrgs.find((org) => org.orgId === activeRequested) ?? uniqueOrgs.find((org) => org.orgId.toLowerCase() === activeRequested.toLowerCase());
+      if (!active) throw new AppError(400, 'The active organization must be one of the selected organizations', 'oauth_active_org_invalid');
+
       const [existing] = await tx.select({ id: oauthGrants.id, revokedAt: oauthGrants.revokedAt, tokenVersion: oauthGrants.tokenVersion })
         .from(oauthGrants)
         .where(and(eq(oauthGrants.userId, userId), eq(oauthGrants.clientPk, client.pk)))
         .limit(1)
         .for('update');
-      const live = existing !== undefined && existing.revokedAt === null && existing.tokenVersion === user.tokenVersion;
+      // Still the same connection only while nothing ended it: not revoked, no sign-out since,
+      // at least one organization it was granted through, and a sign-in that can still refresh.
+      // Otherwise it starts over, and none of its earlier tokens may come back to life.
+      const live = existing !== undefined && existing.revokedAt === null && existing.tokenVersion === user.tokenVersion
+        && (await usableGrantOrgs(tx, existing.id, userId)).length > 0
+        && await hasLiveRefreshToken(tx, existing.id, now);
 
       if (!live) {
         const [count] = await tx.select({ count: sql<number>`COUNT(*)` })
           .from(oauthGrants)
-          .where(and(eq(oauthGrants.userId, userId), isNull(oauthGrants.revokedAt), eq(oauthGrants.tokenVersion, user.tokenVersion)));
+          .where(and(
+            eq(oauthGrants.userId, userId),
+            isNull(oauthGrants.revokedAt),
+            eq(oauthGrants.tokenVersion, user.tokenVersion),
+            existing ? ne(oauthGrants.id, existing.id) : undefined,
+            sql`EXISTS (SELECT 1 FROM ${oauthGrantOrgs} WHERE ${oauthGrantOrgs.grantId} = ${oauthGrants.id})`,
+          ));
         if (Number(count?.count ?? 0) >= OAUTH_LIMITS.GRANTS_PER_USER) {
           throw new AppError(409, `You already have ${OAUTH_LIMITS.GRANTS_PER_USER} connected assistants — disconnect one first`, 'oauth_grant_limit');
         }
@@ -245,7 +261,6 @@ export async function decideConsent(userId: string, decision: ConsentDecision, n
       let grantId: string;
       if (existing) {
         grantId = existing.id;
-        // A connection that had ended starts over: none of its earlier tokens may come back to life.
         if (!live) await revokeGrantTokens(tx, grantId, now);
         await tx.update(oauthGrants).set({
           access,
@@ -304,7 +319,8 @@ export interface GrantView {
   id: string;
   client: ClientView;
   access: OAuthAccess;
-  activeOrgId: string;
+  /** The organization assistants act on. Organization view: null while another organization is active. */
+  activeOrgId: string | null;
   /** Organizations of the connection (for an organization view, only that organization). */
   organizations: { id: string; name: string; role: string; active: boolean }[];
   /** Organization view only: whose connection it is. */
@@ -362,7 +378,8 @@ async function grantViews(where: ReturnType<typeof and>, onlyOrgId: string | nul
       id: row.id,
       client: clientView({ clientId: row.clientId, kind: row.clientKind as OAuthClientKind, name: row.clientName ?? row.clientId, redirectUris: row.redirectUris }),
       access: row.access as OAuthAccess,
-      activeOrgId: row.activeOrgId,
+      // An organization view never names the connection's other organizations.
+      activeOrgId: onlyOrgId === null || row.activeOrgId === onlyOrgId ? row.activeOrgId : null,
       organizations: orgs,
       ...(withUser ? { user: { id: row.userId, name: row.userName, email: row.userEmail } } : {}),
       createdAt: row.createdAt,
@@ -474,10 +491,25 @@ export interface ActivityView {
   createdAt: Date;
 }
 
+/** True when the connection covers `orgId`, or acted in it (activity outlives a removed organization). */
+async function grantTouchesOrg(grantId: string, orgId: string): Promise<boolean> {
+  const [covered] = await db.select({ grantId: oauthGrantOrgs.grantId })
+    .from(oauthGrantOrgs)
+    .where(and(eq(oauthGrantOrgs.grantId, grantId), eq(oauthGrantOrgs.orgId, orgId)))
+    .limit(1);
+  if (covered) return true;
+  const [acted] = await db.select({ id: mcpActivity.id })
+    .from(mcpActivity)
+    .where(and(eq(mcpActivity.grantId, grantId), eq(mcpActivity.orgId, orgId)))
+    .limit(1);
+  return acted !== undefined;
+}
+
 /**
  * A connection's recorded actions, newest first. Its owner sees all of them;
  * an owner or admin of the viewer's current organization sees those made in
- * that organization.
+ * that organization, provided the connection covers it or acted in it. Any
+ * other viewer gets the same 404 as for a connection that does not exist.
  */
 export async function listGrantActivity(
   grantId: string,
@@ -491,7 +523,9 @@ export async function listGrantActivity(
   if (!grant) throw new NotFoundError('Connection not found');
   let onlyOrgId: string | null = null;
   if (grant.userId !== viewer.userId) {
-    if (!(await isOrgAdmin(viewer.userId, viewer.orgId))) throw new NotFoundError('Connection not found');
+    if (!(await isOrgAdmin(viewer.userId, viewer.orgId)) || !(await grantTouchesOrg(grant.id, viewer.orgId))) {
+      throw new NotFoundError('Connection not found');
+    }
     onlyOrgId = viewer.orgId;
   }
 

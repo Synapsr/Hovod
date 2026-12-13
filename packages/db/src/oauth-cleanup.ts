@@ -17,8 +17,8 @@ const DAY_MS = 86_400_000;
 const ROTATED_REFRESH_KEEP_DAYS = 14;
 /** Revoked connections stay listed in nobody's dashboard but keep their history until it expires. */
 const REVOKED_GRANT_KEEP_DAYS = MCP_ACTIVITY_RETENTION_DAYS;
-/** Cached CIMD documents of clients nobody uses are dropped after this. */
-const UNUSED_CIMD_KEEP_DAYS = 30;
+/** Cached CIMD documents of clients without any connection are dropped this long after their last use (anyone can make Hovod fetch one). */
+const UNUSED_CIMD_KEEP_HOURS = 24;
 
 type Queryable = Pick<Pool, 'query'>;
 
@@ -109,7 +109,7 @@ export async function purgeOAuthState(db: Queryable, now: Date = new Date()): Pr
     `DELETE FROM oauth_clients
       WHERE kind = ? AND COALESCE(last_used_at, created_at) < ?
         AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_pk = oauth_clients.id)`,
-    [OAUTH_CLIENT_KIND.CIMD, ago(UNUSED_CIMD_KEEP_DAYS * DAY_MS)],
+    [OAUTH_CLIENT_KIND.CIMD, ago(UNUSED_CIMD_KEEP_HOURS * 3_600_000)],
   );
 
   summary.activity = await drain(

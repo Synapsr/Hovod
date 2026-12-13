@@ -80,13 +80,20 @@ export function verifySignedPayload<T extends { exp: number }>(blob: unknown, ke
 
 /* ─── Text shown to users ────────────────────────────────── */
 
-/** Control, zero-width and bidi-override characters: never kept in a name shown on the consent screen. */
-const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
+/** Control characters: replaced by a space in a name shown on the consent screen. */
+const CONTROL_TEXT_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/**
+ * Invisible characters: removed, so `Clau\u00adde` reads and matches as `Claude`.
+ * Soft hyphen, combining grapheme joiner, Arabic letter mark, Hangul fillers,
+ * Mongolian vowel separator, zero-width and bidi controls, word joiners, BOM.
+ */
+const INVISIBLE_TEXT_RE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]/g;
 
 /** Collapse a client-provided label to one plain line of at most `max` characters. */
 export function cleanLabel(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
-  const cleaned = value.replace(UNSAFE_TEXT_RE, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = value.replace(INVISIBLE_TEXT_RE, '').replace(CONTROL_TEXT_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return null;
   return Array.from(cleaned).slice(0, max).join('');
 }

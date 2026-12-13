@@ -24,12 +24,20 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 /** `http://<loopback host>[:port]<rest>` split without URL normalisation (so `..` or `%2e` cannot sneak through). */
 const LOOPBACK_RE = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?(\/[^#]*)?$/;
 
+/** True when the authority (`//…` up to the path or query) carries user info, even empty (`https://@host`). */
+export function hasUserInfo(uri: string): boolean {
+  const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(uri);
+  return match !== null && match[1]!.includes('@');
+}
+
 export function classifyRedirectUri(uri: unknown): RedirectCheck {
   if (typeof uri !== 'string' || uri.length === 0) return { ok: false, reason: 'redirect URI must be a non-empty string' };
   if (uri.length > OAUTH_LIMITS.REDIRECT_URI_MAX_LENGTH) return { ok: false, reason: 'redirect URI is too long' };
   if (/[\s\u0000-\u001f\u007f]/.test(uri)) return { ok: false, reason: 'redirect URI contains whitespace or control characters' };
   if (uri.includes('#')) return { ok: false, reason: 'redirect URI must not contain a fragment' };
   if (uri.includes('*')) return { ok: false, reason: 'redirect URI must not contain a wildcard' };
+  // URL parsers read `\` as `/` in web URLs, so the string would not say where it really goes.
+  if (uri.includes('\\')) return { ok: false, reason: 'redirect URI must not contain a backslash' };
 
   let url: URL;
   try {
@@ -38,9 +46,10 @@ export function classifyRedirectUri(uri: unknown): RedirectCheck {
     return { ok: false, reason: 'redirect URI is not a valid absolute URI' };
   }
   const scheme = url.protocol.slice(0, -1).toLowerCase();
-  if (url.username || url.password) return { ok: false, reason: 'redirect URI must not contain credentials' };
+  if (url.username || url.password || hasUserInfo(uri)) return { ok: false, reason: 'redirect URI must not contain credentials' };
 
   if (scheme === 'https') {
+    if (!/^https:\/\//i.test(uri)) return { ok: false, reason: 'redirect URI is not a valid absolute URI' };
     if (!url.hostname) return { ok: false, reason: 'redirect URI has no host' };
     return { ok: true, kind: 'https' };
   }
@@ -96,11 +105,16 @@ export function matchRedirectUri(requested: unknown, registered: readonly string
   return null;
 }
 
-/** Host shown on the consent screen ("returns you to …"); the scheme for private-use URIs. */
+/**
+ * Where the consent screen says the user will be sent back: the host of an
+ * http(s) URI, and only the scheme of a private-use one (`evilapp://claude.ai/cb`
+ * opens whatever app registered `evilapp`, so it is shown as `evilapp://`).
+ */
 export function redirectDisplayHost(uri: string): string {
   try {
     const url = new URL(uri);
-    return url.host || `${url.protocol}//`;
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.host;
+    return `${url.protocol}//`;
   } catch {
     return uri;
   }

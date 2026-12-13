@@ -148,6 +148,36 @@ export async function revokeGrantTokens(tx: Db, grantId: string, now = new Date(
     .where(and(eq(oauthCodes.grantId, grantId), isNull(oauthCodes.consumedAt)));
 }
 
+/** End a connection: it leaves every list, and its tokens and pending codes die with it. */
+export async function endGrant(tx: Db, grantId: string, now = new Date()): Promise<void> {
+  await tx.update(oauthGrants)
+    .set({ revokedAt: now })
+    .where(and(eq(oauthGrants.id, grantId), isNull(oauthGrants.revokedAt)));
+  await revokeGrantTokens(tx, grantId, now);
+}
+
+/** True while the connection holds a refresh token that can still be used (one per live sign-in). */
+export async function hasLiveRefreshToken(tx: Db, grantId: string, now = new Date()): Promise<boolean> {
+  const live = await tx.select({ id: oauthTokens.id })
+    .from(oauthTokens)
+    .where(and(
+      eq(oauthTokens.grantId, grantId),
+      eq(oauthTokens.kind, OAUTH_TOKEN_KIND.REFRESH),
+      isNull(oauthTokens.revokedAt),
+      isNull(oauthTokens.rotatedAt),
+      gt(oauthTokens.expiresAt, now),
+    ))
+    .limit(1);
+  return live.length > 0;
+}
+
+/** End the connection once no sign-in is left. True when it ended. */
+export async function endGrantIfNoLiveFamily(tx: Db, grantId: string, now = new Date()): Promise<boolean> {
+  if (await hasLiveRefreshToken(tx, grantId, now)) return false;
+  await endGrant(tx, grantId, now);
+  return true;
+}
+
 /* ─── Grant state ────────────────────────────────────────── */
 
 export interface LiveGrant {
@@ -209,6 +239,22 @@ export async function usableGrantOrgs(tx: Db, grantId: string, userId: string): 
     .map(({ orgId, name, memberId, role }) => ({ orgId, name, memberId, role }));
 }
 
+/**
+ * Keep the active organization usable: when it is not, the next usable one of
+ * the connection becomes active. Null when none is left: the connection is
+ * then over and must be ended, never revived.
+ */
+async function settleActiveOrg(tx: Db, grant: LiveGrant): Promise<{ moved: boolean } | null> {
+  const orgs = await usableGrantOrgs(tx, grant.id, grant.userId);
+  const next = orgs[0];
+  if (!next) return null;
+  if (orgs.some((org) => org.orgId === grant.activeOrgId)) return { moved: false };
+  await tx.update(oauthGrants).set({ activeOrgId: next.orgId }).where(eq(oauthGrants.id, grant.id));
+  return { moved: true };
+}
+
+const NO_ORGANIZATION_LEFT = 'this connection no longer covers any organization you belong to — connect again';
+
 /* ─── Token endpoint: authorization_code ─────────────────── */
 
 export interface CodeExchange {
@@ -221,9 +267,10 @@ export interface CodeExchange {
 
 /**
  * Exchange a code for a token pair. The code row is locked, so a second
- * presentation waits for the first and then finds it consumed: that reuse
- * revokes every token issued from the code (RFC 6749 §4.1.2). A code that
- * fails a check is consumed too.
+ * presentation waits for the first and then finds it consumed: a code that
+ * obtained tokens has leaked, so that reuse ends the whole connection, every
+ * sign-in included (RFC 6749 §4.1.2). A code that fails a check is consumed
+ * too. A connection left without any organization is ended, never served.
  */
 export async function exchangeCode(params: CodeExchange, now = new Date()): Promise<TokenResponse> {
   if (typeof params.code !== 'string' || !params.code) throw invalidRequest('code is required');
@@ -236,7 +283,7 @@ export async function exchangeCode(params: CodeExchange, now = new Date()): Prom
   const codeHash = hashSecret(params.code);
   const { clientId, redirectUri, codeVerifier } = params;
 
-  const outcome = await retryOnDeadlock(() => db.transaction(async (tx): Promise<{ tokens: TokenResponse; clientPk: string } | { error: OAuthError; revoked: boolean }> => {
+  const outcome = await retryOnDeadlock(() => db.transaction(async (tx): Promise<{ tokens: TokenResponse; clientPk: string; moved: boolean } | { error: OAuthError; revoked: boolean }> => {
     // Only the code row is locked: the client row is shared by every user of the same app.
     const [code] = await tx.select({
       grantId: oauthCodes.grantId,
@@ -257,7 +304,10 @@ export async function exchangeCode(params: CodeExchange, now = new Date()): Prom
     if (!code) return { error: refused, revoked: false };
     const [client] = await tx.select({ clientId: oauthClients.clientId }).from(oauthClients).where(eq(oauthClients.id, code.clientPk)).limit(1);
     if (code.consumedAt !== null) {
+      // Tokens still alive from this code: it was presented twice. (Tokens already revoked
+      // belong to a connection that has since ended and started again: left alone.)
       const revoked = code.familyId ? (await revokeFamily(tx, code.familyId, now)) > 0 : false;
+      if (revoked) await endGrant(tx, code.grantId, now);
       return { error: refused, revoked };
     }
 
@@ -272,14 +322,20 @@ export async function exchangeCode(params: CodeExchange, now = new Date()): Prom
 
     const grant = await findLiveGrant(tx, code.grantId);
     if (!grant) return { error: invalidGrant('this connection has ended — connect again'), revoked: false };
+    const active = await settleActiveOrg(tx, grant);
+    if (!active) {
+      await endGrant(tx, grant.id, now);
+      return { error: invalidGrant(NO_ORGANIZATION_LEFT), revoked: true };
+    }
 
-    return { tokens: await issueTokenPair(tx, grant.id, familyId, grant.access, now), clientPk: code.clientPk };
+    return { tokens: await issueTokenPair(tx, grant.id, familyId, grant.access, now), clientPk: code.clientPk, moved: active.moved };
   }));
 
   if ('error' in outcome) {
     if (outcome.revoked) clearPrincipalCache();
     throw outcome.error;
   }
+  if (outcome.moved) clearPrincipalCache();
   touchClient(outcome.clientPk);
   return outcome.tokens;
 }
@@ -296,9 +352,10 @@ export interface RefreshRequest {
  * Rotate a refresh token: the presented one is spent and a new pair is issued
  * in the same family. A spent token presented again within
  * `OAUTH_TTL.REFRESH_REUSE_GRACE_SECONDS` (two refreshes racing) is refused
- * without consequence; later, the whole family is revoked. When the active
- * organization is no longer usable, the connection moves to the next granted
- * organization that is; with none left the refresh is refused.
+ * without consequence; later, it has leaked, and the whole connection ends,
+ * every sign-in included. When the active organization is no longer usable,
+ * the connection moves to the next granted organization that is; with none
+ * left the connection ends.
  */
 export async function refreshTokens(params: RefreshRequest, now = new Date()): Promise<TokenResponse> {
   if (typeof params.refreshToken !== 'string' || !params.refreshToken) throw invalidRequest('refresh_token is required');
@@ -339,25 +396,22 @@ export async function refreshTokens(params: RefreshRequest, now = new Date()): P
       if (sinceRotation <= OAUTH_TTL.REFRESH_REUSE_GRACE_SECONDS * 1000) {
         return { error: invalidGrant('refresh token was just used — use the newest one'), revoked: false };
       }
-      await revokeFamily(tx, token.familyId, now);
-      return { error: invalidGrant('refresh token was already used — this sign-in has been revoked'), revoked: true };
+      await endGrant(tx, token.grantId, now);
+      return { error: invalidGrant('refresh token was already used — this connection has been revoked'), revoked: true };
     }
     if (token.expiresAt <= now) return { error: refused, revoked: false };
 
     const grant = await findLiveGrant(tx, token.grantId);
     if (!grant) return { error: invalidGrant('this connection has ended — connect again'), revoked: false };
 
-    let moved = false;
-    const orgs = await usableGrantOrgs(tx, grant.id, grant.userId);
-    if (!orgs.some((org) => org.orgId === grant.activeOrgId)) {
-      const next = orgs[0];
-      if (!next) return { error: invalidGrant('this connection no longer covers any organization you belong to — connect again'), revoked: false };
-      await tx.update(oauthGrants).set({ activeOrgId: next.orgId }).where(eq(oauthGrants.id, grant.id));
-      moved = true;
+    const active = await settleActiveOrg(tx, grant);
+    if (!active) {
+      await endGrant(tx, grant.id, now);
+      return { error: invalidGrant(NO_ORGANIZATION_LEFT), revoked: true };
     }
 
     await tx.update(oauthTokens).set({ rotatedAt: now }).where(eq(oauthTokens.id, token.id));
-    return { tokens: await issueTokenPair(tx, grant.id, token.familyId, grant.access, now), clientPk: owner.clientPk, moved };
+    return { tokens: await issueTokenPair(tx, grant.id, token.familyId, grant.access, now), clientPk: owner.clientPk, moved: active.moved };
   }));
 
   if ('error' in outcome) {
@@ -402,20 +456,7 @@ export async function revokeToken(params: { token?: unknown; clientId?: unknown 
 
   await retryOnDeadlock(() => db.transaction(async (tx) => {
     await revokeFamily(tx, token.familyId, now);
-    const live = await tx.select({ id: oauthTokens.id })
-      .from(oauthTokens)
-      .where(and(
-        eq(oauthTokens.grantId, token.grantId),
-        eq(oauthTokens.kind, OAUTH_TOKEN_KIND.REFRESH),
-        isNull(oauthTokens.revokedAt),
-        isNull(oauthTokens.rotatedAt),
-        gt(oauthTokens.expiresAt, now),
-      ))
-      .limit(1);
-    if (live.length === 0) {
-      await tx.update(oauthGrants).set({ revokedAt: now }).where(and(eq(oauthGrants.id, token.grantId), isNull(oauthGrants.revokedAt)));
-      await revokeGrantTokens(tx, token.grantId, now);
-    }
+    await endGrantIfNoLiveFamily(tx, token.grantId, now);
   }));
   clearPrincipalCache();
 }

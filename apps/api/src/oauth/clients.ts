@@ -10,7 +10,7 @@ import {
 } from '@hovod/db';
 import { db } from '../db.js';
 import { cleanLabel, sha256Hex } from './crypto.js';
-import { CimdError, defaultCimdFetcher, fetchCimdDocument, isCimdClientId, type CimdFetcher } from './cimd.js';
+import { CimdError, defaultCimdFetcher, fetchCimdDocument, isCimdClientId, keptMetadataValue, type CimdFetcher } from './cimd.js';
 import { classifyRedirectUri, isLoopbackRedirect, redirectDisplayHost } from './redirect.js';
 import { SlidingWindowLimiter } from './limiter.js';
 import { OAuthError } from './errors.js';
@@ -32,9 +32,9 @@ export interface ClientView {
   id: string;
   name: string;
   kind: OAuthClientKind;
-  /** CIMD clients only: the host serving their metadata document. */
+  /** A metadata-document (CIMD) client whose code goes back to an https address listed in that document. */
   verified: boolean;
-  /** Verified host (CIMD), or the host the user is sent back to (DCR, unverified). */
+  /** Verified: the host serving the document. Otherwise where the user is sent back: a host, or `scheme://` for an app link. */
   domain: string;
   /** Set when the name uses a known product name the domain does not belong to (shown as "claims to be …"). */
   claimsToBe: string | null;
@@ -143,7 +143,8 @@ export async function resolveClient(clientId: unknown, now = new Date()): Promis
     }
     const usableStale = cached && cached.kind === OAUTH_CLIENT_KIND.CIMD && cached.fetchedAt
       && cached.fetchedAt.getTime() > now.getTime() - OAUTH_TTL.CIMD_STALE_DAYS * 86_400_000;
-    const host = new URL(clientId).host;
+    // Per host name, not host and port: other ports must not multiply the budget.
+    const host = new URL(clientId).hostname;
     if (!cimdFetchLimiter.hit(host)) {
       if (usableStale) return toClient(cached);
       throw new OAuthError('invalid_client', 'Too many metadata fetches for this client host — try again in a minute', 401);
@@ -227,14 +228,14 @@ export function validateRegistration(body: unknown): RegistrationRequest {
     grantTypes = [...new Set(doc.grant_types as string[])];
   }
   if (doc.response_types !== undefined) {
-    if (!Array.isArray(doc.response_types) || doc.response_types.some((r) => r !== 'code')) {
+    if (!Array.isArray(doc.response_types) || doc.response_types.length === 0 || doc.response_types.some((r) => r !== 'code')) {
       throw new OAuthError('invalid_client_metadata', 'response_types must be ["code"]');
     }
   }
   const metadata: Record<string, string> = {};
   for (const key of ['client_uri', 'software_id', 'software_version'] as const) {
-    const value = doc[key];
-    if (typeof value === 'string' && value.length <= OAUTH_LIMITS.REDIRECT_URI_MAX_LENGTH) metadata[key] = value;
+    const value = keptMetadataValue(key, doc[key]);
+    if (value !== null) metadata[key] = value;
   }
   return {
     name: cleanLabel(doc.client_name, OAUTH_LIMITS.CLIENT_NAME_MAX_LENGTH),
@@ -303,10 +304,27 @@ function domainBelongsTo(host: string, domains: string[]): boolean {
   return domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
-/** How a client is presented. `redirectUri` is the one used by the current request (DCR clients show its host). */
+const isHttpsRedirect = (uri: string) => {
+  const check = classifyRedirectUri(uri);
+  return check.ok && check.kind === 'https';
+};
+
+/**
+ * How a client is presented. `redirectUri` is the one used by the current
+ * request; without one (connection lists) the app's https redirect stands for it.
+ *
+ * The domain of a metadata document is shown as verified only when the code
+ * goes back to an https address that document lists. Any app on the user's
+ * computer can answer a loopback or private-use redirect, so those show where
+ * the code goes instead (`127.0.0.1:33418`, `cursor://`), like unverified apps.
+ */
 export function clientView(client: Pick<OAuthClient, 'clientId' | 'kind' | 'name' | 'redirectUris'>, redirectUri?: string): ClientView {
-  const verified = client.kind === OAUTH_CLIENT_KIND.CIMD;
-  const shownUri = redirectUri ?? client.redirectUris.find((uri) => !isLoopbackRedirect(uri)) ?? client.redirectUris[0] ?? '';
+  const shownUri = redirectUri
+    ?? client.redirectUris.find(isHttpsRedirect)
+    ?? client.redirectUris.find((uri) => !isLoopbackRedirect(uri))
+    ?? client.redirectUris[0]
+    ?? '';
+  const verified = client.kind === OAUTH_CLIENT_KIND.CIMD && isHttpsRedirect(shownUri) && client.redirectUris.includes(shownUri);
   const domain = verified ? new URL(client.clientId).hostname : redirectDisplayHost(shownUri);
   const brand = KNOWN_BRANDS.find((entry) => entry.pattern.test(client.name));
   const claimsToBe = brand && (!verified || !domainBelongsTo(domain, brand.domains)) ? client.name : null;
