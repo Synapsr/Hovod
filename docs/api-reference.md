@@ -488,7 +488,7 @@ Returns `data.comments` (id, authorName, body, timestampSec, createdAt) and `dat
 
 ### `GET /v1/assets/:id/export/source`
 
-Streams a completed direct upload still on the shared volume as `application/octet-stream` with Content-Length. Returns 404 if unavailable locally. Prefer the [signed download](#get-v1assetsiddownload) for archived sources.
+Streams a completed direct upload still on the shared volume (the file named by its `sourceKey`) as `application/octet-stream` with Content-Length. Returns 404 if unavailable locally. Prefer the [signed download](#get-v1assetsiddownload) for archived sources; the export script uses this route when the signed download answers `archive_pending` or `archive_attention`.
 
 ## Uploading
 

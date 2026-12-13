@@ -82,6 +82,30 @@ test('follows asset cursors, keeps credentials off storage requests and reports 
   assert.deepEqual(JSON.parse(await readFile(join(options.out, 'manifest.json'))), result);
 });
 
+test('reads an original from the server volume while it is being archived', async t => {
+  const options = await fixture(t, (req, res) => {
+    assert.equal(req.headers['x-api-key'], 'test');
+    const item = { id: 'a', orgId: 'org', status: 'ready', sourceKey: 'key' };
+    if (req.url.startsWith('/v1/assets?')) {
+      res.end(JSON.stringify({ data: [item], pagination: {} }));
+    } else if (req.url.includes('/export?')) {
+      res.end(JSON.stringify({ data: { comments: [], reactions: [], tracks: {} }, pagination: {} }));
+    } else if (req.url.includes('/analytics?')) {
+      res.end(JSON.stringify({ data: { timeSeries: [] } }));
+    } else if (req.url.endsWith('/download')) {
+      res.writeHead(409).end(JSON.stringify({ error: 'Original is still being archived', code: 'archive_pending' }));
+    } else if (req.url.endsWith('/export/source')) {
+      res.end('local');
+    } else {
+      res.end(JSON.stringify({ data: item }));
+    }
+  });
+  const result = await run(options, 'test');
+  assert.deepEqual(result.summary.failures, []);
+  assert.equal(result.assets[0].original, true);
+  assert.equal(await readFile(join(options.out, 'a/source.mp4'), 'utf8'), 'local');
+});
+
 test('symlinked CLI reports empty catalogs and exports derived media while skipping abandoned uploads', async t => {
   const items = [];
   let hlsOnly = false;

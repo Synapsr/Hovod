@@ -100,6 +100,20 @@ export function getSourceKey(assetId: string, attemptId?: string): string {
   return `${S3_PATHS.SOURCES_PREFIX}/${assetId}/${attemptId ? `input.${attemptId}.mp4` : 'input.mp4'}`;
 }
 
+const LOCAL_SOURCE_NAME = /^input(?:\.[A-Za-z0-9_-]{1,32})?\.mp4$/;
+
+/**
+ * Name of the direct-upload file on the shared volume: the one recorded in the
+ * source key (`input.<attempt>.mp4`, or `input.mp4` for older uploads). Null
+ * when the key does not name a direct upload of this asset.
+ */
+export function localSourceName(assetId: string, sourceKey: string | null): string | null {
+  const prefix = `${S3_PATHS.SOURCES_PREFIX}/${assetId}/`;
+  if (!sourceKey?.startsWith(prefix)) return null;
+  const name = sourceKey.slice(prefix.length);
+  return LOCAL_SOURCE_NAME.test(name) ? name : null;
+}
+
 /* ─── Keyset pagination ──────────────────────────────────── */
 
 type Sort = AssetListQuery['sort'];

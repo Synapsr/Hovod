@@ -195,7 +195,16 @@ async function exportAsset(item, options, api, auth) {
   });
 
   async function signed(name, query = '') {
-    const { data } = await api(endpoint + '/download' + query);
+    let data;
+    try {
+      ({ data } = await api(endpoint + '/download' + query));
+    } catch (error) {
+      // While an original is being archived (409) or its archival needs the
+      // operator (503), the server still holds it on its upload volume.
+      if (query || ![409, 503].includes(error.status)) throw error;
+      await save(name, options.url + endpoint + '/export/source', null, false, auth);
+      return;
+    }
     if (!query && data.fileSizeBytes == null) {
       try {
         await save(name, options.url + endpoint + '/export/source', null, false, auth);

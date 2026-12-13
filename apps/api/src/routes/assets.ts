@@ -13,7 +13,7 @@ import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
-import { findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey } from '../services/asset.js';
+import { findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey, localSourceName } from '../services/asset.js';
 import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
 import { sourceDownload } from '../services/source-download.js';
 import { dispatchWebhook } from '../services/webhooks.js';
@@ -148,8 +148,9 @@ export async function assetRoutes(app: FastifyInstance) {
   // Direct uploads live on the shared volume until archival after processing.
   app.get<{ Params: { id: string } }>('/v1/assets/:id/export/source', async (request, reply) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
-    if (!asset.sourceKey || asset.status === ASSET_STATUS.CREATED) throw new NotFoundError('No local source');
-    const file = await open(path.join(env.UPLOAD_DIR, asset.id, 'input.mp4'), 'r').catch((err) => {
+    const name = localSourceName(asset.id, asset.sourceKey);
+    if (!name || asset.status === ASSET_STATUS.CREATED) throw new NotFoundError('No local source');
+    const file = await open(path.join(env.UPLOAD_DIR, asset.id, name), 'r').catch((err) => {
       if (err.code === 'ENOENT') throw new NotFoundError('No local source');
       throw err;
     });
