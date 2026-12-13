@@ -80,8 +80,9 @@ export function InfoTooltip({ content, label }: InfoTooltipProps) {
         onFocus={(e) => {
           if (e.currentTarget.matches?.(':focus-visible')) setOpen(true);
         }}
-        onBlur={() => {
-          if (!pinned) setOpen(false);
+        onBlur={(e) => {
+          if (tipRef.current?.contains(e.relatedTarget as Node | null)) return;
+          close();
         }}
         onClick={(e) => {
           e.stopPropagation();

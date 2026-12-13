@@ -20,6 +20,12 @@ export function PeriodSelector({
 }: PeriodSelectorProps) {
   const { t } = useT();
   const btnSize = size === 'sm' ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs';
+  const shortLabels: Record<AnalyticsPeriod, string> = {
+    '7d': t.analytics.periodShort7d,
+    '30d': t.analytics.periodShort30d,
+    '90d': t.analytics.periodShort90d,
+    all: t.analytics.allTime,
+  };
 
   return (
     <div
@@ -46,7 +52,7 @@ export function PeriodSelector({
                 : 'text-fg-subtle hover:text-fg-secondary',
             )}
           >
-            {p === 'all' ? t.analytics.allTime : p}
+            {shortLabels[p]}
           </button>
         );
       })}

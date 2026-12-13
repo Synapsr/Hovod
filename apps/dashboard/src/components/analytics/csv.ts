@@ -1,42 +1,32 @@
 import type { AnalyticsTimeSeries } from '../../lib/types.js';
 
+const UTC_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
- * Ensure a time series is grouped by UTC calendar day (`YYYY-MM-DD`).
- * Daily series pass through unchanged; hourly series (`7d` fallback when talking to an
- * older API) are summed per UTC day.
+ * Validate a daily UTC series for client-side CSV fallback when the server lacks
+ * `/v1/analytics/overview/export`.
+ *
+ * Returns `null` for hourly input (`7d`), because hourly distinct viewer counts cannot
+ * be summed into daily unique viewers without overcounting returning viewers.
  */
-export function aggregateToDailySeries(
+export function toDailyExportSeries(
   points: AnalyticsTimeSeries[],
   granularity: 'hour' | 'day',
-): AnalyticsTimeSeries[] {
-  if (granularity === 'day') return points;
-  const byDay = new Map<string, AnalyticsTimeSeries>();
+): AnalyticsTimeSeries[] | null {
+  if (granularity !== 'day') return null;
   for (const p of points) {
-    const day = p.date.slice(0, 10);
-    const existing = byDay.get(day);
-    if (existing) {
-      existing.views += p.views;
-      existing.uniqueViewers += p.uniqueViewers;
-      existing.watchTimeSec += p.watchTimeSec;
-    } else {
-      byDay.set(day, {
-        date: day,
-        views: p.views,
-        uniqueViewers: p.uniqueViewers,
-        watchTimeSec: p.watchTimeSec,
-      });
-    }
+    if (!UTC_DAY_RE.test(p.date)) return null;
   }
-  return Array.from(byDay.values()).sort((a, b) => a.date.localeCompare(b.date));
+  return [...points].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Serialise a daily analytics series as RFC 4180 CSV (UTC calendar dates). */
+/** Serialise a daily analytics series as RFC 4180 CSV (CRLF line endings, UTC calendar dates). */
 export function buildDailySeriesCsv(points: AnalyticsTimeSeries[]): string {
   const lines = ['date,views,unique_viewers,watch_time_sec'];
   for (const p of points) {
     lines.push(`${p.date},${p.views},${p.uniqueViewers},${p.watchTimeSec}`);
   }
-  return `${lines.join('\n')}\n`;
+  return `${lines.join('\r\n')}\r\n`;
 }
 
 /** Trigger a browser download of a UTF-8 CSV file. */

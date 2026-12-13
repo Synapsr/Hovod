@@ -20,8 +20,17 @@ import { PeakHoursChart } from '../components/analytics/PeakHoursChart.js';
 import { DevicesChart } from '../components/analytics/DevicesChart.js';
 import { PeriodSelector } from '../components/analytics/PeriodSelector.js';
 import { AnalyticsPanel } from '../components/analytics/AnalyticsPanel.js';
-import { aggregateToDailySeries, buildDailySeriesCsv, downloadCsv } from '../components/analytics/csv.js';
-import { getLocalTimeZoneLabel, utcHourToLocalLabel } from '../components/analytics/time.js';
+import { toDailyExportSeries, buildDailySeriesCsv, downloadCsv } from '../components/analytics/csv.js';
+import {
+  computePeakHours,
+  getLocalTimeZoneLabel,
+  resolveDatedPeakHourBuckets,
+} from '../components/analytics/time.js';
+import {
+  formatCountLabel,
+  referrerSharePercent,
+  resolveOverviewViewState,
+} from '../components/analytics/metrics.js';
 
 const Icons = {
   eye: (
@@ -115,7 +124,6 @@ export function AnalyticsPage() {
     queryKey: ['analytics', 'overview', period],
     queryFn: () => api<OverviewAnalytics>(`/v1/analytics/overview?period=${period}`),
     refetchInterval: 60_000,
-    placeholderData: (prev) => prev,
   });
 
   const periodLabels: Record<AnalyticsPeriod, string> = {
@@ -125,13 +133,21 @@ export function AnalyticsPage() {
     all: t.analytics.periodAll,
   };
 
-  const tzLabel = useMemo(() => getLocalTimeZoneLabel(locale), [locale]);
-  const s = data?.summary;
-  const d = data?.deltas ?? null;
-  const topReferrers = data?.topReferrers ?? [];
-  const empty = !isPending && !isError && !!data && s!.views === 0 && data.timeSeries.every((p) => p.views === 0);
+  const view = resolveOverviewViewState({
+    requestedPeriod: period,
+    data,
+    isPending,
+    isError,
+    exporting,
+  });
+  const matchedData = view.periodMatches ? data : undefined;
 
-  const refreshedTime = dataUpdatedAt > 0
+  const tzLabel = useMemo(() => getLocalTimeZoneLabel(locale), [locale]);
+  const s = matchedData?.summary;
+  const d = matchedData?.deltas ?? null;
+  const topReferrers = matchedData?.topReferrers ?? [];
+
+  const refreshedTime = view.periodMatches && dataUpdatedAt > 0
     ? fmt.date(dataUpdatedAt, { hour: '2-digit', minute: '2-digit' })
     : null;
 
@@ -141,26 +157,61 @@ export function AnalyticsPage() {
       : t.analytics.videoCountMany.replace('{count}', fmt.integer(s.totalAssets))
     : null;
 
-  const localPeakHour = s && s.peakHour !== null
-    ? utcHourToLocalLabel(s.peakHour, locale)
-    : null;
+  const datedPeakBuckets = useMemo(
+    () =>
+      matchedData
+        ? resolveDatedPeakHourBuckets(
+            matchedData.peakHourBuckets,
+            matchedData.timeSeries,
+            matchedData.granularity,
+          )
+        : undefined,
+    [matchedData],
+  );
+
+  const peak = useMemo(
+    () =>
+      matchedData
+        ? computePeakHours({
+            data: matchedData.peakHours,
+            datedBuckets: datedPeakBuckets,
+            timeZone: 'local',
+            locale,
+          })
+        : null,
+    [matchedData, datedPeakBuckets, locale],
+  );
+
+  const peakTzLabel = peak?.spansDstChange
+    ? t.analytics.localTime
+    : tzLabel || t.analytics.localTime;
+
+  const formatViews = (count: number) =>
+    formatCountLabel(count, fmt.compact(count), t.analytics.viewCountOne, t.analytics.viewCountMany, locale);
+  const formatViewers = (count: number) =>
+    formatCountLabel(count, fmt.compact(count), t.analytics.viewerCountOne, t.analytics.viewerCountMany, locale);
 
   const handleExportCsv = async () => {
-    if (!data || exporting) return;
+    const exportPeriod = period;
+    if (!matchedData || matchedData.period !== exportPeriod || exporting) return;
     setExporting(true);
     try {
       const headers: Record<string, string> = {};
       const token = getToken();
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch(`${API_BASE}/v1/analytics/overview/export?period=${period}`, { headers });
+      const res = await fetch(`${API_BASE}/v1/analytics/overview/export?period=${exportPeriod}`, { headers });
       if (res.ok && (res.headers.get('content-type') ?? '').includes('text/csv')) {
         const csv = await res.text();
-        downloadCsv(csv, `hovod-analytics-${period}.csv`);
+        downloadCsv(csv, `hovod-analytics-${exportPeriod}.csv`);
         return;
       }
       if (res.status === 404) {
-        const daily = aggregateToDailySeries(data.timeSeries, data.granularity);
-        downloadCsv(buildDailySeriesCsv(daily), `hovod-analytics-${period}.csv`);
+        const daily = toDailyExportSeries(matchedData.timeSeries, matchedData.granularity);
+        if (!daily) {
+          toast({ title: t.analytics.exportCsvHourlyUnavailable, tone: 'danger' });
+          return;
+        }
+        downloadCsv(buildDailySeriesCsv(daily), `hovod-analytics-${exportPeriod}.csv`);
         return;
       }
       throw new Error(`Export failed (${res.status})`);
@@ -174,8 +225,8 @@ export function AnalyticsPage() {
   const formatPercent = (v: number) =>
     `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(v)}%`;
 
-  const maxAssetViews = data?.topAssets[0]?.views ?? 0;
-  const totalReferrerViews = topReferrers.reduce((sum, r) => sum + r.views, 0);
+  const maxAssetViews = matchedData?.topAssets[0]?.views ?? 0;
+  const totalSummaryViews = s?.views ?? 0;
 
   return (
     <div>
@@ -184,24 +235,29 @@ export function AnalyticsPage() {
         <div className="min-w-0">
           <h1 className="text-page-title text-fg">{t.analytics.title}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
-            <span className="font-medium text-fg-muted">{periodLabels[period]}</span>
+            <span className="font-medium text-fg-muted">{periodLabels[view.displayPeriod]}</span>
             {videoCountLabel && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">{videoCountLabel}</span>
               </>
             )}
-            {refreshedTime && (
+            {view.loading ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{t.analytics.refreshing}</span>
+              </>
+            ) : refreshedTime ? (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">
-                  {isFetching && !isPending
+                  {isFetching
                     ? t.analytics.refreshing
                     : t.analytics.refreshedAt.replace('{time}', refreshedTime)}
                 </span>
               </>
-            )}
-            {data && !isPending && (
+            ) : null}
+            {view.canRefresh && (
               <button
                 type="button"
                 onClick={() => refetch()}
@@ -224,7 +280,7 @@ export function AnalyticsPage() {
             variant="secondary"
             size="sm"
             onClick={handleExportCsv}
-            disabled={isPending || isError || !data || empty || exporting}
+            disabled={!view.canExport}
             loading={exporting}
             icon={<IconDownload size={14} />}
           >
@@ -233,7 +289,7 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      {empty ? (
+      {view.empty ? (
         <EmptyState
           icon={<IconChart size={28} />}
           title={period === 'all' ? t.analytics.noData : t.analytics.noViewsPeriod}
@@ -252,9 +308,9 @@ export function AnalyticsPage() {
           }
         />
       ) : (
-        <div className={isFetching && !isPending ? 'opacity-80 transition-opacity' : undefined}>
+        <div className={isFetching && !view.loading ? 'opacity-80 transition-opacity' : undefined}>
           {/* Stat cards — same 8-card order and styling as the video Analytics tab */}
-          {isPending ? (
+          {view.loading ? (
             <div aria-busy="true">
               <span className="sr-only" role="status">{t.common.loading}</span>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -333,7 +389,7 @@ export function AnalyticsPage() {
               <StatCard
                 label={t.analytics.errors}
                 value={fmt.compact(s.errorCount)}
-                subValue={s.errorSessions > 0 ? `${fmt.compact(s.errorSessions)} ${t.analytics.views}` : undefined}
+                subValue={s.errorSessions > 0 ? formatViews(s.errorSessions) : undefined}
                 icon={Icons.alert}
                 hint={t.analytics.errorsTooltip}
                 delta={makeDelta(d?.errorCount, '%', t.analytics.vsPreviousPeriod, 'negative')}
@@ -345,8 +401,8 @@ export function AnalyticsPage() {
           <AnalyticsPanel
             className="mt-4"
             title={t.analytics.viewsOverTime}
-            meta={periodLabels[period]}
-            loading={isPending}
+            meta={periodLabels[view.displayPeriod]}
+            loading={view.loading}
             skeleton={
               <div className="space-y-3">
                 <div className="flex gap-4">
@@ -356,10 +412,10 @@ export function AnalyticsPage() {
                 <Skeleton className="h-52 w-full rounded-md" />
               </div>
             }
-            error={isError || !data}
+            error={isError || !matchedData}
             onRetry={() => refetch()}
           >
-            {data && <ViewsChart data={data.timeSeries} granularity={data.granularity} />}
+            {matchedData && <ViewsChart data={matchedData.timeSeries} granularity={matchedData.granularity} />}
           </AnalyticsPanel>
 
           {/* Secondary panels: 2x2 grid (Top videos, Top referrers, Peak hours, Devices) */}
@@ -367,25 +423,25 @@ export function AnalyticsPage() {
             {/* Top videos */}
             <AnalyticsPanel
               title={t.analytics.topAssets}
-              loading={isPending}
+              loading={view.loading}
               skeleton={<ListSkeleton rows={5} />}
-              error={isError || !data}
+              error={isError || !matchedData}
               onRetry={() => refetch()}
             >
-              {data && data.topAssets.length === 0 ? (
+              {matchedData && matchedData.topAssets.length === 0 ? (
                 <div className="flex h-40 items-center justify-center text-sm text-fg-faint">
                   {t.analytics.noDataYet}
                 </div>
               ) : (
                 <ul className="space-y-1.5">
-                  {data?.topAssets.map((asset, i) => {
+                  {matchedData?.topAssets.map((asset, i) => {
                     const barWidth = maxAssetViews > 0 ? Math.max(4, Math.round((asset.views / maxAssetViews) * 100)) : 0;
                     return (
                       <li key={asset.assetId}>
                         <Link
                           to={`/videos/${asset.assetId}`}
                           className="group block rounded-md px-2 py-1.5 transition-colors hover:bg-surface-raised"
-                          title={`${fmt.compact(asset.uniqueViewers)} ${t.analytics.viewers} · ${fmt.watchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
+                          title={`${formatViewers(asset.uniqueViewers)} · ${fmt.watchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
                         >
                           <div className="flex items-center gap-2.5 text-xs">
                             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-surface-raised text-[10px] font-bold text-fg-subtle tabular-nums group-hover:bg-surface-hover">
@@ -395,7 +451,7 @@ export function AnalyticsPage() {
                               {asset.title}
                             </span>
                             <span className="shrink-0 text-fg-subtle tabular-nums">
-                              {fmt.compact(asset.views)} {t.analytics.views}
+                              {formatViews(asset.views)}
                             </span>
                           </div>
                           <div className="mt-1.5 ml-7.5 h-1 rounded-full bg-surface-raised overflow-hidden">
@@ -415,9 +471,9 @@ export function AnalyticsPage() {
             {/* Top referrers */}
             <AnalyticsPanel
               title={t.analytics.topReferrers}
-              loading={isPending}
+              loading={view.loading}
               skeleton={<ListSkeleton rows={5} />}
-              error={isError || !data}
+              error={isError || !matchedData}
               onRetry={() => refetch()}
             >
               {topReferrers.length === 0 ? (
@@ -427,7 +483,7 @@ export function AnalyticsPage() {
               ) : (
                 <ul className="space-y-2.5">
                   {topReferrers.map((r) => {
-                    const sharePct = totalReferrerViews > 0 ? Math.round((r.views / totalReferrerViews) * 100) : 0;
+                    const sharePct = referrerSharePercent(r.views, totalSummaryViews);
                     const displayName = r.referrer === '(direct)' ? t.analytics.direct : r.referrer;
                     return (
                       <li key={r.referrer} className="text-xs">
@@ -436,7 +492,7 @@ export function AnalyticsPage() {
                             {displayName}
                           </span>
                           <span className="shrink-0 text-fg-subtle tabular-nums">
-                            {fmt.compact(r.views)} {t.analytics.views} · {sharePct}%
+                            {formatViews(r.views)} · {sharePct}%
                           </span>
                         </div>
                         <div className="h-1.5 rounded-full bg-surface-raised overflow-hidden">
@@ -452,33 +508,44 @@ export function AnalyticsPage() {
               )}
             </AnalyticsPanel>
 
-            {/* Peak hours (local time zone) */}
+            {/* Peak hours (local time zone, DST-accurate when dated UTC buckets are present) */}
             <AnalyticsPanel
               title={t.analytics.peakHours}
               meta={
                 <>
-                  <span>{tzLabel || t.analytics.localTime}</span>
-                  {localPeakHour && (
-                    <span> · {t.analytics.peakHour} {localPeakHour}</span>
+                  <span>{peakTzLabel}</span>
+                  {peak?.usesFixedOffset && (
+                    <span> ({t.analytics.currentOffsetNote})</span>
+                  )}
+                  {peak?.peakLabel && (
+                    <span> · {t.analytics.peakHour} {peak.peakLabel}</span>
                   )}
                 </>
               }
-              loading={isPending}
-              error={isError || !data}
+              loading={view.loading}
+              error={isError || !matchedData}
               onRetry={() => refetch()}
             >
-              {data && <PeakHoursChart data={data.peakHours} />}
+              {matchedData && (
+                <PeakHoursChart
+                  data={matchedData.peakHours}
+                  datedBuckets={datedPeakBuckets}
+                  timeZone="local"
+                  buckets={peak?.buckets}
+                  timeZoneLabel={peakTzLabel}
+                />
+              )}
             </AnalyticsPanel>
 
             {/* Devices */}
             <AnalyticsPanel
               title={t.analytics.devices}
-              loading={isPending}
+              loading={view.loading}
               skeleton={<ListSkeleton rows={3} />}
-              error={isError || !data}
+              error={isError || !matchedData}
               onRetry={() => refetch()}
             >
-              {data && <DevicesChart data={data.devices} />}
+              {matchedData && <DevicesChart data={matchedData.devices} />}
             </AnalyticsPanel>
           </div>
         </div>

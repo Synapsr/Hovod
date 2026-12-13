@@ -67,6 +67,15 @@ const analytics: Messages<'analytics'> = {
   viewAllTime: 'Ver todo el periodo',
   videoCountOne: '1 video',
   videoCountMany: '{count} videos',
+  viewCountOne: '{count} vista',
+  viewCountMany: '{count} vistas',
+  viewerCountOne: '{count} espectador',
+  viewerCountMany: '{count} espectadores',
+  periodShort7d: '7 d',
+  periodShort30d: '30 d',
+  periodShort90d: '90 d',
+  exportCsvHourlyUnavailable: 'La exportación CSV diaria de 7 días requiere un servidor API actualizado',
+  currentOffsetNote: 'desfase actual',
 };
 
 export default analytics;

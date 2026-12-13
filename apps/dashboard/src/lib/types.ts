@@ -304,6 +304,12 @@ export interface AnalyticsHourly {
   views: number;
 }
 
+export interface AnalyticsUtcHourBucket {
+  /** UTC hour bucket `YYYY-MM-DDTHH:00:00Z` */
+  bucket: string;
+  views: number;
+}
+
 /** Same shape for an asset and for the whole organization — every number covers the selected period. */
 export interface AnalyticsSummary {
   /** Playback sessions that actually started */
@@ -333,6 +339,7 @@ export interface AssetAnalytics {
   /** 10 deciles, 0–100 */
   retentionCurve: number[];
   peakHours: AnalyticsHourly[];
+  peakHourBuckets?: AnalyticsUtcHourBucket[];
   devices: Record<string, number>;
   qualityDistribution: Record<string, number>;
   topReferrers: Array<{ referrer: string; views: number }>;
@@ -367,6 +374,7 @@ export interface OverviewAnalytics {
   }>;
   topReferrers?: Array<{ referrer: string; views: number }>;
   peakHours: AnalyticsHourly[];
+  peakHourBuckets?: AnalyticsUtcHourBucket[];
   devices: Record<string, number>;
 }
 
