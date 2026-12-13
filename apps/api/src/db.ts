@@ -9,7 +9,6 @@ import {
   type MigrationLogger,
 } from '@hovod/db';
 import { env } from './env.js';
-import { hashPassword } from './services/cloud.js';
 
 /* ─── Auto-detect DB pool size from hardware ──────────────── */
 const totalMemGB = os.totalmem() / (1024 ** 3);
@@ -68,11 +67,10 @@ export async function bootstrapDefaultOrg(): Promise<void> {
     const userId = nanoid(ID_LENGTH.USER);
     const orgId = nanoid(ID_LENGTH.ORG);
     const memberId = nanoid(ID_LENGTH.MEMBER);
-    const tempPassword = nanoid(32);
 
     await pool.query(
       'INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)',
-      [userId, 'admin@localhost', hashPassword(tempPassword), 'Admin'],
+      [userId, 'admin@localhost', '!', 'Admin'],
     );
 
     await pool.query(
