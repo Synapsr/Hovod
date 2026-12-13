@@ -1,5 +1,5 @@
-import assistants from '../en/assistants.js';
-import oauth from '../en/oauth.js';
+import assistants from './assistants.js';
+import oauth from './oauth.js';
 import common from './common.js';
 import nav from './nav.js';
 import auth from './auth.js';

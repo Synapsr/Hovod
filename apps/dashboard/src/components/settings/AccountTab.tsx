@@ -209,7 +209,7 @@ function ProfileCard({
 /* ─── Password ─────────────────────────────────────────────── */
 
 function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const { toast } = useToast();
   const { identity } = useSettingsSession();
   const formId = useId();
@@ -231,7 +231,7 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
 
   const problems = passwordProblems(next, confirm);
   const nextError = submitted && problems.next
-    ? (problems.next === 'short' ? t.settings.passwordTooShort : t.settings.passwordTooLong).replace('{count}', String(problems.next === 'short' ? PASSWORD_MIN : PASSWORD_MAX))
+    ? problems.next === 'short' ? fmt.plural(PASSWORD_MIN, t.settings.passwordTooShort) : fmt.plural(PASSWORD_MAX, t.settings.passwordTooLong)
     : '';
   const confirmError = submitted && !problems.next && problems.confirm ? t.settings.passwordMismatch : '';
   const missingCurrent = submitted && current === '' ? t.settings.currentPasswordRequired : '';
@@ -305,7 +305,7 @@ function PasswordCard({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => vo
             value={next}
             maxLength={PASSWORD_MAX + 1}
             onChange={(e) => setNext(e.target.value)}
-            hint={t.settings.newPasswordHint.replace('{count}', String(PASSWORD_MIN))}
+            hint={fmt.plural(PASSWORD_MIN, t.settings.newPasswordHint)}
             error={nextError}
           />
           <Input

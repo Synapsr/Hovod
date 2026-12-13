@@ -7,7 +7,6 @@ import { Button, DropdownMenu, MenuRadioItem, Skeleton, cn, useToast } from './u
 import { IdentityModal, getSavedIdentity, type UserIdentity } from './IdentityModal.js';
 import { CommentForm } from './CommentForm.js';
 import { CommentList } from './CommentList.js';
-import { plural } from './watch/plural.js';
 import { fill } from './watch/player-strings.js';
 import { commentsQueryKey, useComments } from './watch/useComments.js';
 import { IconMessage, IconSortDesc } from './watch/icons.js';
@@ -39,7 +38,7 @@ function sortComments(comments: Comment[], order: SortOrder): Comment[] {
  * when a first comment is sent.
  */
 export function CommentSection({ playbackId, videoRef, onSeek, className }: CommentSectionProps) {
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const titleId = useId();
@@ -117,7 +116,7 @@ export function CommentSection({ playbackId, videoRef, onSeek, className }: Comm
         {total > 0 && (
           <span className="text-sm font-semibold tabular-nums text-fg-subtle">
             <span aria-hidden="true">{total}</span>
-            <span className="sr-only">{plural(t.comments as unknown as Record<string, string>, 'count', total, locale)}</span>
+            <span className="sr-only">{fmt.plural(total, t.comments.count)}</span>
           </span>
         )}
         <div className="ml-auto">
@@ -170,7 +169,7 @@ export function CommentSection({ playbackId, videoRef, onSeek, className }: Comm
             <CommentList comments={comments} onSeek={onSeek} newCommentId={newCommentId} />
             {total > comments.length && (
               <p className="border-t border-border py-3 text-center text-xs text-fg-subtle">
-                {fill(t.comments.subset, { shown: fmt.integer(comments.length), total: fmt.integer(total) })}
+                {fill(fmt.plural(total, t.comments.subset), { shown: fmt.integer(comments.length) })}
               </p>
             )}
           </>

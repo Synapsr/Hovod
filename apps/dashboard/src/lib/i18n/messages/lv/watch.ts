@@ -1,0 +1,47 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Ielādē...',
+  videoNotFound: 'Video nav atrasts',
+  videoNotFoundHint: 'Iespējams, saite ir nepareiza, video ir noņemts vai vēl nav gatavs.',
+  chapters: 'Nodaļas',
+  chapterCount: {
+    zero: '{count} nodaļu',
+    one: '{count} nodaļa',
+    other: '{count} nodaļas',
+  },
+  currentChapter: 'Pašlaik tiek atskaņots',
+  transcript: 'Transkripts',
+  search: 'Meklēt...',
+  noResults: 'Nav rezultātu',
+  poweredBy: 'Nodrošina',
+  lightMode: 'Pārslēgties uz gaišo režīmu',
+  darkMode: 'Pārslēgties uz tumšo režīmu',
+  showMore: 'Rādīt vairāk',
+  showLess: 'Rādīt mazāk',
+  download: 'Lejupielādēt',
+  downloadFailed: 'Neizdevās sākt lejupielādi. Pēc brīža mēģiniet vēlreiz.',
+  share: 'Kopīgot',
+  shareTitle: 'Kopīgot video',
+  shareLink: 'Saite',
+  shareStartAt: 'Sākt no {time}',
+  shareEmbed: 'Iegulšanas kods',
+  shareNative: 'Kopīgot lietotnē…',
+  publishedOn: 'Publicēts {date}',
+  reactions: 'Reakcijas',
+  moreReactions: 'Vairāk reakciju',
+  reactionCount: {
+    zero: '{label}: {count} reakciju',
+    one: '{label}: {count} reakcija',
+    other: '{label}: {count} reakcijas',
+  },
+  reactionFailed: 'Reakcija netika saglabāta. Mēģiniet vēlreiz.',
+  reactionHeart: 'Patīk',
+  reactionFire: 'Uguns',
+  reactionClap: 'Aplausi',
+  reactionLaugh: 'Smieklīgi',
+  reactionMindblown: 'Neticami',
+  reactionSad: 'Skumji',
+};
+
+export default watch;

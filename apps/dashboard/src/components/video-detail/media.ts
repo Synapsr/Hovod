@@ -29,12 +29,6 @@ export function formatBitrate(kbps: number, locale: string): string {
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(kbps)} kbps`;
 }
 
-/** `{count}` replaced in the singular or plural form the locale's rules pick. */
-export function plural(locale: string, count: number, forms: { one: string; other: string }, formatted?: string): string {
-  const rule = new Intl.PluralRules(locale).select(count);
-  return (rule === 'one' ? forms.one : forms.other).replace('{count}', formatted ?? new Intl.NumberFormat(locale).format(count));
-}
-
 /* ─── Processing steps ───────────────────────────────────── */
 
 /** Worker steps in the order they run (`jobs.current_step`). */

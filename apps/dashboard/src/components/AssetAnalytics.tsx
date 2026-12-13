@@ -169,7 +169,7 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
         <StatCard label={t.analytics.completionRate} value={`${s.completionRate}%`} icon={Icons.check} hint={t.analytics.completionTooltip} />
         <StatCard label={t.analytics.engagement} value={`${s.engagementScore}`} subValue={t.analytics.outOf100} icon={Icons.pulse} hint={t.analytics.engagementTooltip} />
         <StatCard label={t.analytics.buffering} value={`${s.bufferRatio}%`} subValue={`${fmt.compact(s.bufferCount)}×`} icon={Icons.buffer} hint={t.analytics.bufferingTooltip} />
-        <StatCard label={t.analytics.errors} value={fmt.compact(s.errorCount)} subValue={s.errorSessions > 0 ? `${fmt.compact(s.errorSessions)} ${t.analytics.views}` : undefined} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
+        <StatCard label={t.analytics.errors} value={fmt.compact(s.errorCount)} subValue={s.errorSessions > 0 ? fmt.plural(s.errorSessions, t.analytics.viewCount, fmt.compact(s.errorSessions)) : undefined} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
       </div>
 
       {/* Views chart */}
@@ -231,7 +231,7 @@ export function AssetAnalytics({ assetId }: { assetId: string }) {
                     {r.referrer === '(direct)' ? t.analytics.direct : r.referrer}
                   </span>
                   <span className="text-fg-subtle tabular-nums">
-                    {fmt.compact(r.views)} {t.analytics.views}
+                    {fmt.plural(r.views, t.analytics.viewCount, fmt.compact(r.views))}
                   </span>
                 </li>
               ))}

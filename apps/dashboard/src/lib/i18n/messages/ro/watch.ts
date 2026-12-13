@@ -1,0 +1,47 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Se încarcă...',
+  videoNotFound: 'Videoclip negăsit',
+  videoNotFoundHint: 'Linkul poate fi greșit, ori videoclipul a fost eliminat sau nu este încă pregătit.',
+  chapters: 'Capitole',
+  chapterCount: {
+    one: '{count} capitol',
+    few: '{count} capitole',
+    other: '{count} de capitole',
+  },
+  currentChapter: 'Se redă acum',
+  transcript: 'Transcriere',
+  search: 'Caută...',
+  noResults: 'Niciun rezultat găsit',
+  poweredBy: 'Oferit de',
+  lightMode: 'Comută la modul luminos',
+  darkMode: 'Comută la modul întunecat',
+  showMore: 'Afișează mai mult',
+  showLess: 'Afișează mai puțin',
+  download: 'Descarcă',
+  downloadFailed: 'Descărcarea nu a putut începe. Reîncercați într-un moment.',
+  share: 'Distribuie',
+  shareTitle: 'Distribuie acest videoclip',
+  shareLink: 'Link',
+  shareStartAt: 'Începe de la {time}',
+  shareEmbed: 'Cod de încorporare',
+  shareNative: 'Distribuie cu o aplicație…',
+  publishedOn: 'Publicat pe {date}',
+  reactions: 'Reacții',
+  moreReactions: 'Mai multe reacții',
+  reactionCount: {
+    one: '{label}: {count} reacție',
+    few: '{label}: {count} reacții',
+    other: '{label}: {count} de reacții',
+  },
+  reactionFailed: 'Reacția dvs. nu a fost salvată. Reîncercați.',
+  reactionHeart: 'Ador',
+  reactionFire: 'Super',
+  reactionClap: 'Aplauze',
+  reactionLaugh: 'Amuzant',
+  reactionMindblown: 'Uimitor',
+  reactionSad: 'Trist',
+};
+
+export default watch;

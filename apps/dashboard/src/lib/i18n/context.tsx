@@ -63,7 +63,7 @@ export interface SetLocaleOptions {
   remember?: boolean;
 }
 
-interface I18nContextValue {
+export interface I18nContextValue {
   t: Translations;
   locale: Locale;
   /**
@@ -72,15 +72,19 @@ interface I18nContextValue {
    * current language on screen and resolves with `failed`.
    */
   setLocale: (locale: Locale, options?: SetLocaleOptions) => Promise<LocaleChangeResult>;
-  /** Dates, relative times, numbers, sizes and durations in the active locale. */
+  /** Dates, relative times, numbers, sizes, durations and plural forms in the active locale. */
   fmt: Formatters;
 }
 
-const I18nContext = createContext<I18nContextValue>({
+/**
+ * The app reads it through `useT()` under `I18nProvider`; a test can provide a
+ * value of its own to render a component in a given language.
+ */
+export const I18nContext = createContext<I18nContextValue>({
   t: en,
   locale: DEFAULT_LOCALE,
   setLocale: async (locale) => ({ status: 'superseded', locale }),
-  fmt: createFormatters(DEFAULT_LOCALE, () => en.time.justNow),
+  fmt: createFormatters(DEFAULT_LOCALE, () => en.time),
 });
 
 const visuallyHidden: React.CSSProperties = {
@@ -131,7 +135,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [runtime]);
 
   const value = useMemo<I18nContextValue | null>(() => (state.t
-    ? { t: state.t, locale: state.locale, setLocale, fmt: createFormatters(state.locale, () => state.t!.time.justNow) }
+    ? { t: state.t, locale: state.locale, setLocale, fmt: createFormatters(state.locale, () => state.t!.time) }
     : null), [state, setLocale]);
 
   if (!value) return null;

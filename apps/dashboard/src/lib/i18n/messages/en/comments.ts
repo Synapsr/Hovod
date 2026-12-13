@@ -1,7 +1,9 @@
 export default {
   title: 'Comments',
-  count_one: '{count} comment',
-  count_other: '{count} comments',
+  count: {
+    one: '{count} comment',
+    other: '{count} comments',
+  },
   sort: 'Sort comments',
   sortNewest: 'Newest first',
   sortOldest: 'Oldest first',
@@ -22,7 +24,12 @@ export default {
   name: 'Name',
   email: 'Email',
   invalidEmail: 'Enter a valid email address.',
-  markers_one: '{count} comment here',
-  markers_other: '{count} comments here',
-  subset: 'Showing the latest {shown} of {total} comments. Sorting applies to these.',
+  markers: {
+    one: '{count} comment here',
+    other: '{count} comments here',
+  },
+  subset: {
+    one: 'Showing the latest {shown} of {count} comment. Sorting applies to these.',
+    other: 'Showing the latest {shown} of {count} comments. Sorting applies to these.',
+  },
 };

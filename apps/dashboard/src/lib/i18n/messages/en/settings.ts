@@ -111,10 +111,19 @@ export default {
   currentPassword: 'Current password',
   currentPasswordRequired: 'Enter your current password',
   newPassword: 'New password',
-  newPasswordHint: 'At least {count} characters.',
+  newPasswordHint: {
+    one: 'At least {count} character.',
+    other: 'At least {count} characters.',
+  },
   confirmPassword: 'Confirm new password',
-  passwordTooShort: 'Use at least {count} characters.',
-  passwordTooLong: 'Use at most {count} characters.',
+  passwordTooShort: {
+    one: 'Use at least {count} character.',
+    other: 'Use at least {count} characters.',
+  },
+  passwordTooLong: {
+    one: 'Use at most {count} character.',
+    other: 'Use at most {count} characters.',
+  },
   passwordMismatch: 'The two passwords don’t match.',
   wrongCurrentPassword: 'The current password is incorrect.',
   tooManyAttempts: 'Too many attempts. Wait a minute, then try again.',

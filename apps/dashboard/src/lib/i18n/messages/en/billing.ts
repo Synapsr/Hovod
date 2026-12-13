@@ -48,8 +48,10 @@ export default {
   selfHostDocs: 'Self-hosting documentation',
   trialEndsOn: 'Free trial ends on {date}, then your plan starts',
   trialUsage: 'Free-trial quotas count over the whole trial. Your plan’s quotas apply once it starts.',
-  trialLeft: 'Free trial · {n} days left',
-  trialLeftOne: 'Free trial · 1 day left',
+  trialLeft: {
+    one: 'Free trial · {count} day left',
+    other: 'Free trial · {count} days left',
+  },
   trialLeftToday: 'Free trial · ends today',
   trialLeftTitle: 'Your free trial ends on {date}. Reduced quotas apply until then.',
   endTrialNow: 'Start my subscription now',

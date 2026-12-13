@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Betöltés...',
+  videoNotFound: 'A videó nem található',
+  videoNotFoundHint: 'Lehet, hogy hibás a hivatkozás, a videót eltávolították, vagy még nem készült el.',
+  chapters: 'Fejezetek',
+  chapterCount: {
+    one: '{count} fejezet',
+    other: '{count} fejezet',
+  },
+  currentChapter: 'Most játszott fejezet',
+  transcript: 'Átirat',
+  search: 'Keresés...',
+  noResults: 'Nincs találat',
+  poweredBy: 'Szolgáltató:',
+  lightMode: 'Váltás világos módra',
+  darkMode: 'Váltás sötét módra',
+  showMore: 'Több',
+  showLess: 'Kevesebb',
+  download: 'Letöltés',
+  downloadFailed: 'Nem indult el a letöltés. Próbálja újra később.',
+  share: 'Megosztás',
+  shareTitle: 'Videó megosztása',
+  shareLink: 'Hivatkozás',
+  shareStartAt: 'Kezdés itt: {time}',
+  shareEmbed: 'Beágyazási kód',
+  shareNative: 'Megosztás alkalmazással…',
+  publishedOn: 'Közzétéve: {date}',
+  reactions: 'Reakciók',
+  moreReactions: 'További reakciók',
+  reactionCount: {
+    one: '{label}: {count} reakció',
+    other: '{label}: {count} reakció',
+  },
+  reactionFailed: 'Nem sikerült menteni a reakciót. Próbálja újra.',
+  reactionHeart: 'Imádom',
+  reactionFire: 'Tűz',
+  reactionClap: 'Taps',
+  reactionLaugh: 'Vicces',
+  reactionMindblown: 'Elképesztő',
+  reactionSad: 'Szomorú',
+};
+
+export default watch;

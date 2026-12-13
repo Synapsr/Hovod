@@ -52,7 +52,7 @@ interface PlanCardsProps {
 export function PlanCards({ plans, selected, onSelect, ctaLabel, pendingPlan, disabled, name = 'plan', trialDays }: PlanCardsProps) {
   const { t, locale } = useT();
   const asRadio = !ctaLabel;
-  const trial = trialLine(trialDays, t);
+  const trial = trialLine(trialDays, t, locale);
 
   const cards = plans.map((plan) => {
     const isSelected = selected === plan.id;

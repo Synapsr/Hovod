@@ -1,0 +1,47 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Įkeliama...',
+  videoNotFound: 'Vaizdo įrašas nerastas',
+  videoNotFoundHint: 'Nuoroda gali būti klaidinga, o vaizdo įrašas pašalintas arba dar neparuoštas.',
+  chapters: 'Skyriai',
+  chapterCount: {
+    one: '{count} skyrius',
+    few: '{count} skyriai',
+    other: '{count} skyrių',
+  },
+  currentChapter: 'Dabar rodoma',
+  transcript: 'Išklotinė',
+  search: 'Ieškoti...',
+  noResults: 'Atitikmenų nerasta',
+  poweredBy: 'Veikia su',
+  lightMode: 'Įjungti šviesią veikseną',
+  darkMode: 'Įjungti tamsią veikseną',
+  showMore: 'Rodyti daugiau',
+  showLess: 'Rodyti mažiau',
+  download: 'Atsisiųsti',
+  downloadFailed: 'Nepavyko pradėti siuntimo. Netrukus bandykite dar kartą.',
+  share: 'Bendrinti',
+  shareTitle: 'Bendrinti vaizdo įrašą',
+  shareLink: 'Nuoroda',
+  shareStartAt: 'Pradėti nuo {time}',
+  shareEmbed: 'Įterpimo kodas',
+  shareNative: 'Bendrinti per programą…',
+  publishedOn: 'Paskelbta {date}',
+  reactions: 'Reakcijos',
+  moreReactions: 'Daugiau reakcijų',
+  reactionCount: {
+    one: '{label}: {count} reakcija',
+    few: '{label}: {count} reakcijos',
+    other: '{label}: {count} reakcijų',
+  },
+  reactionFailed: 'Reakcija neišsaugota. Bandykite dar kartą.',
+  reactionHeart: 'Patinka',
+  reactionFire: 'Ugnis',
+  reactionClap: 'Plojimai',
+  reactionLaugh: 'Juokinga',
+  reactionMindblown: 'Neįtikėtina',
+  reactionSad: 'Liūdna',
+};
+
+export default watch;

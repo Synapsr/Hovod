@@ -15,11 +15,15 @@ import {
 import { toDailyExportSeries, buildDailySeriesCsv } from '../src/components/analytics/csv.ts';
 import { formatStatDelta } from '../src/components/analytics/delta.ts';
 import {
-  formatCountLabel,
   referrerSharePercent,
   resolveOverviewViewState,
 } from '../src/components/analytics/metrics.ts';
 import type { OverviewAnalytics } from '../src/lib/types.ts';
+import { plural } from '../src/lib/i18n/plural.ts';
+import enAnalytics from '../src/lib/i18n/messages/en/analytics.ts';
+import frAnalytics from '../src/lib/i18n/messages/fr/analytics.ts';
+import deAnalytics from '../src/lib/i18n/messages/de/analytics.ts';
+import esAnalytics from '../src/lib/i18n/messages/es/analytics.ts';
 
 test('computePeakHours preserves UTC by default even in a non-UTC browser timezone', () => {
   const utcData = [
@@ -434,17 +438,20 @@ test('resolveOverviewViewState prevents mislabeling or exporting stale period da
   assert.equal(matched.canRefresh, true);
 });
 
-test('formatCountLabel selects localized singular and plural forms', () => {
-  assert.equal(formatCountLabel(1, '1', '{count} view', '{count} views', 'en'), '1 view');
-  assert.equal(formatCountLabel(0, '0', '{count} view', '{count} views', 'en'), '0 views');
-  assert.equal(formatCountLabel(12, '12', '{count} view', '{count} views', 'en'), '12 views');
-  assert.equal(formatCountLabel(1, '1', '{count} vue', '{count} vues', 'fr'), '1 vue');
-  assert.equal(formatCountLabel(0, '0', '{count} vue', '{count} vues', 'fr'), '0 vue');
-  assert.equal(formatCountLabel(2, '2', '{count} vue', '{count} vues', 'fr'), '2 vues');
-  assert.equal(formatCountLabel(1, '1', '{count} Aufruf', '{count} Aufrufe', 'de'), '1 Aufruf');
-  assert.equal(formatCountLabel(3, '3', '{count} Aufruf', '{count} Aufrufe', 'de'), '3 Aufrufe');
-  assert.equal(formatCountLabel(1, '1', '{count} vista', '{count} vistas', 'es'), '1 vista');
-  assert.equal(formatCountLabel(4, '4', '{count} vista', '{count} vistas', 'es'), '4 vistas');
+test('view, viewer and video counts use each locale’s plural forms', () => {
+  assert.equal(plural('en', 1, enAnalytics.viewCount), '1 view');
+  assert.equal(plural('en', 0, enAnalytics.viewCount), '0 views');
+  assert.equal(plural('en', 12, enAnalytics.viewCount), '12 views');
+  assert.equal(plural('en', 1, enAnalytics.videoCount), '1 video');
+  assert.equal(plural('en', 1200, enAnalytics.viewerCount, '1.2K'), '1.2K viewers');
+  assert.equal(plural('fr', 1, frAnalytics.viewCount!), '1 vue');
+  assert.equal(plural('fr', 0, frAnalytics.viewCount!), '0 vue');
+  assert.equal(plural('fr', 2, frAnalytics.viewCount!), '2 vues');
+  assert.equal(plural('fr', 0, frAnalytics.videoCount!), '0 vidéo');
+  assert.equal(plural('de', 1, deAnalytics.viewCount!), '1 Aufruf');
+  assert.equal(plural('de', 3, deAnalytics.viewCount!), '3 Aufrufe');
+  assert.equal(plural('es', 1, esAnalytics.viewCount!), '1 vista');
+  assert.equal(plural('es', 4, esAnalytics.viewCount!), '4 vistas');
 });
 
 test('formatStatDelta formats signs, units, locale decimals and polarity', () => {

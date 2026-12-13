@@ -5,11 +5,26 @@ const plans: Messages<'plans'> = {
   business: 'Business',
   perMonth: '/Monat',
   exclTax: 'zzgl. Steuern',
-  featureEncoding: '{n} Encoding-Minuten pro Monat',
-  featureAi: '{n} KI-Minuten pro Monat (Transkripte, Untertitel, Kapitel)',
-  featureStorage: '{n} GB Speicher',
-  featureMembers: '{n} Teammitglieder',
-  featureApiKeys: '{n} API-Schlüssel',
+  featureEncoding: {
+    one: '{count} Encoding-Minute pro Monat',
+    other: '{count} Encoding-Minuten pro Monat',
+  },
+  featureAi: {
+    one: '{count} KI-Minute pro Monat (Transkripte, Untertitel, Kapitel)',
+    other: '{count} KI-Minuten pro Monat (Transkripte, Untertitel, Kapitel)',
+  },
+  featureStorage: {
+    one: '{count} GB Speicher',
+    other: '{count} GB Speicher',
+  },
+  featureMembers: {
+    one: '{count} Teammitglied',
+    other: '{count} Teammitglieder',
+  },
+  featureApiKeys: {
+    one: '{count} API-Schlüssel',
+    other: '{count} API-Schlüssel',
+  },
   featureViews: 'Unbegrenzte Views und Bandbreite',
   featureStreaming: 'Adaptives HLS-Streaming bis 1080p, Player und öffentliche Seiten',
   featurePriority: 'Priorisierter Support',
@@ -17,7 +32,10 @@ const plans: Messages<'plans'> = {
   selectPlan: 'Auswählen',
   choosePlan: 'Tarif wählen',
   selected: 'Ausgewählt',
-  trialLine: '{days} Tage kostenlos testen · Karte erforderlich · jederzeit kündbar',
+  trialLine: {
+    one: '{count} Tag kostenlos testen · Karte erforderlich · jederzeit kündbar',
+    other: '{count} Tage kostenlos testen · Karte erforderlich · jederzeit kündbar',
+  },
   startTrial: 'Kostenlos testen',
 };
 

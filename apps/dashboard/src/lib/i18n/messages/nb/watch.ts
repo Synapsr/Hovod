@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Laster inn...',
+  videoNotFound: 'Fant ikke videoen',
+  videoNotFoundHint: 'Lenken kan være feil, eller videoen er fjernet eller ikke klar ennå.',
+  chapters: 'Kapitler',
+  chapterCount: {
+    one: '{count} kapittel',
+    other: '{count} kapitler',
+  },
+  currentChapter: 'Spilles nå',
+  transcript: 'Transkripsjon',
+  search: 'Søk...',
+  noResults: 'Ingen treff',
+  poweredBy: 'Drevet av',
+  lightMode: 'Bytt til lys modus',
+  darkMode: 'Bytt til mørk modus',
+  showMore: 'Vis mer',
+  showLess: 'Vis mindre',
+  download: 'Last ned',
+  downloadFailed: 'Nedlastingen kunne ikke starte. Prøv igjen om litt.',
+  share: 'Del',
+  shareTitle: 'Del denne videoen',
+  shareLink: 'Lenke',
+  shareStartAt: 'Start ved {time}',
+  shareEmbed: 'Innebyggingskode',
+  shareNative: 'Del med en app…',
+  publishedOn: 'Publisert {date}',
+  reactions: 'Reaksjoner',
+  moreReactions: 'Flere reaksjoner',
+  reactionCount: {
+    one: '{label}: {count} reaksjon',
+    other: '{label}: {count} reaksjoner',
+  },
+  reactionFailed: 'Reaksjonen din ble ikke lagret. Prøv igjen.',
+  reactionHeart: 'Elsker',
+  reactionFire: 'Rått',
+  reactionClap: 'Applaus',
+  reactionLaugh: 'Morsomt',
+  reactionMindblown: 'Imponerende',
+  reactionSad: 'Trist',
+};
+
+export default watch;

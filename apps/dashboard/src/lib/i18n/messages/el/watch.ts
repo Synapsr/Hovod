@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'Φόρτωση...',
+  videoNotFound: 'Το βίντεο δεν βρέθηκε',
+  videoNotFoundHint: 'Ο σύνδεσμος ίσως είναι λάθος ή το βίντεο έχει αφαιρεθεί ή δεν είναι ακόμη έτοιμο.',
+  chapters: 'Κεφάλαια',
+  chapterCount: {
+    one: '{count} κεφάλαιο',
+    other: '{count} κεφάλαια',
+  },
+  currentChapter: 'Τώρα παίζει',
+  transcript: 'Μεταγραφή',
+  search: 'Αναζήτηση...',
+  noResults: 'Δεν βρέθηκαν αποτελέσματα',
+  poweredBy: 'Με την υποστήριξη του',
+  lightMode: 'Φωτεινή λειτουργία',
+  darkMode: 'Σκούρα λειτουργία',
+  showMore: 'Εμφάνιση περισσότερων',
+  showLess: 'Εμφάνιση λιγότερων',
+  download: 'Λήψη',
+  downloadFailed: 'Η λήψη δεν ξεκίνησε. Δοκιμάστε ξανά σε λίγο.',
+  share: 'Κοινοποίηση',
+  shareTitle: 'Κοινοποίηση βίντεο',
+  shareLink: 'Σύνδεσμος',
+  shareStartAt: 'Έναρξη στο {time}',
+  shareEmbed: 'Κώδικας ενσωμάτωσης',
+  shareNative: 'Κοινοποίηση μέσω εφαρμογής…',
+  publishedOn: 'Δημοσιεύτηκε στις {date}',
+  reactions: 'Αντιδράσεις',
+  moreReactions: 'Περισσότερες αντιδράσεις',
+  reactionCount: {
+    one: '{label}: {count} αντίδραση',
+    other: '{label}: {count} αντιδράσεις',
+  },
+  reactionFailed: 'Η αντίδρασή σας δεν αποθηκεύτηκε. Δοκιμάστε ξανά.',
+  reactionHeart: 'Αγάπη',
+  reactionFire: 'Φωτιά',
+  reactionClap: 'Χειροκρότημα',
+  reactionLaugh: 'Αστείο',
+  reactionMindblown: 'Απίστευτο',
+  reactionSad: 'Λύπη',
+};
+
+export default watch;

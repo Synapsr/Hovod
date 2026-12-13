@@ -1,0 +1,45 @@
+import type { Messages } from '../../types.js';
+
+const watch: Messages<'watch'> = {
+  loading: 'A carregar...',
+  videoNotFound: 'Vídeo não encontrado',
+  videoNotFoundHint: 'A ligação pode estar errada, ou o vídeo foi removido ou ainda não está pronto.',
+  chapters: 'Capítulos',
+  chapterCount: {
+    one: '{count} capítulo',
+    other: '{count} capítulos',
+  },
+  currentChapter: 'A reproduzir',
+  transcript: 'Transcrição',
+  search: 'Pesquisar...',
+  noResults: 'Sem resultados',
+  poweredBy: 'Com tecnologia',
+  lightMode: 'Mudar para o modo claro',
+  darkMode: 'Mudar para o modo escuro',
+  showMore: 'Mostrar mais',
+  showLess: 'Mostrar menos',
+  download: 'Transferir',
+  downloadFailed: 'Não foi possível iniciar a transferência. Tente novamente daqui a pouco.',
+  share: 'Partilhar',
+  shareTitle: 'Partilhar este vídeo',
+  shareLink: 'Ligação',
+  shareStartAt: 'Começar em {time}',
+  shareEmbed: 'Código de incorporação',
+  shareNative: 'Partilhar com uma aplicação…',
+  publishedOn: 'Publicado a {date}',
+  reactions: 'Reações',
+  moreReactions: 'Mais reações',
+  reactionCount: {
+    one: '{label}: {count} reação',
+    other: '{label}: {count} reações',
+  },
+  reactionFailed: 'A sua reação não foi guardada. Tente novamente.',
+  reactionHeart: 'Adoro',
+  reactionFire: 'Incrível',
+  reactionClap: 'Aplausos',
+  reactionLaugh: 'Divertido',
+  reactionMindblown: 'Impressionante',
+  reactionSad: 'Triste',
+};
+
+export default watch;

@@ -7,7 +7,7 @@
  *   - variables defined in code but mentioned in no doc file  (undocumented)
  *   - variables documented but defined in neither schema      (stale / non-env)
  *
- * Docs scanned: README.md, DOCKER.md, .env.example, docs/*.md.
+ * Docs scanned: README.md, DOCKER.md, .env.example, Markdown under docs/.
  * Names in the allow-list below are documented on purpose but are not part of
  * an app's Zod schema (image/compose/build-time knobs).
  *
@@ -52,7 +52,7 @@ for (const k of worker) defined.set(k, [...(defined.get(k) ?? []), 'worker']);
 
 const docFiles = [
   'README.md', 'DOCKER.md', '.env.example',
-  ...readdirSync(path.join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`),
+  ...readdirSync(path.join(root, 'docs'), { recursive: true }).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`),
 ];
 const docs = new Map(docFiles.map((f) => [f, readFileSync(path.join(root, f), 'utf8')]));
 

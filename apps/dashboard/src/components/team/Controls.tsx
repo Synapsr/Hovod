@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { useT } from '../../lib/i18n/index.js';
+import { useT, type PluralForms } from '../../lib/i18n/index.js';
 import { Button, EmptyState, ProgressBar, Skeleton } from '../ui/index.js';
 
 export function RadioCards({ legend, name, choices }: {
@@ -46,14 +46,18 @@ export function QueryBlock<T>({ query, error, children }: {
   return children(query.data);
 }
 
+/**
+ * "3 of 5 seats used": `label` is chosen by the plan's limit (`{count}`) and
+ * also names the current use (`{used}`).
+ */
 export function PlanUsage({ count, limit, label, warning, testId }: {
-  count: number; limit: number; label: string; warning: string; testId: string;
+  count: number; limit: number; label: PluralForms; warning: string; testId: string;
 }) {
   const { fmt } = useT();
   const full = count >= limit;
   return (
     <div data-testid={testId} className="max-w-sm space-y-2">
-      <ProgressBar size="sm" label={label.replace('{count}', fmt.integer(count)).replace('{limit}', fmt.integer(limit))}
+      <ProgressBar size="sm" label={fmt.plural(limit, label).replace('{used}', fmt.integer(count))}
         value={limit ? count / limit * 100 : 100} showValue={false} tone={full ? 'warning' : 'accent'} />
       {full && <p role="status" className="text-sm text-warning">{warning}</p>}
     </div>

@@ -24,7 +24,6 @@ import { useDefaultAiOptions } from '../components/upload/ai-defaults.js';
 import { pickVideoFiles } from '../components/upload/pick-files.js';
 import { isImportableUrl, isVideoSitePage } from '../components/upload/url.js';
 import { MAX_TITLE_LENGTH, clampTitle, titleFromUrl } from '../components/upload/title.js';
-import { plural } from '../components/library/plural.js';
 
 type Source = 'upload' | 'import';
 
@@ -35,7 +34,7 @@ type Source = 'upload' | 'import';
  */
 export function NewVideoPage() {
   const navigate = useNavigate();
-  const { t, fmt, locale } = useT();
+  const { t, fmt } = useT();
   const uploads = useUploads();
   const defaults = useDefaultAiOptions();
 
@@ -148,7 +147,7 @@ export function NewVideoPage() {
                 <section aria-labelledby={listId} className="mt-5">
                   <div className="mb-2 flex items-baseline justify-between gap-3">
                     <h2 id={listId} className="text-sm font-bold text-fg">
-                      {plural(locale, files.length, { one: t.upload.selected_one, other: t.upload.selected_other })}
+                      {fmt.plural(files.length, t.upload.selected)}
                     </h2>
                     <span className="font-mono text-xs text-fg-subtle">{fmt.fileSize(totalBytes)}</span>
                   </div>
@@ -243,8 +242,8 @@ export function NewVideoPage() {
               icon={<IconCloudUpload size={16} />}
             >
               {source === 'upload'
-                ? files.length > 1
-                  ? plural(locale, files.length, { one: t.upload.submitFiles_one, other: t.upload.submitFiles_other })
+                ? files.length > 0
+                  ? fmt.plural(files.length, t.upload.submitFiles)
                   : t.upload.submitFile
                 : t.upload.submitImport}
             </Button>

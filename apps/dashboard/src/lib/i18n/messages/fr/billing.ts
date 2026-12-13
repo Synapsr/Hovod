@@ -50,8 +50,10 @@ const billing: Messages<'billing'> = {
   selfHostDocs: 'Documentation d’auto-hébergement',
   trialEndsOn: 'L’essai gratuit se termine le {date}, puis votre forfait démarre',
   trialUsage: 'Les quotas de l’essai gratuit valent pour toute la durée de l’essai. Ceux de votre forfait s’appliquent dès son démarrage.',
-  trialLeft: 'Essai gratuit · {n} jours restants',
-  trialLeftOne: 'Essai gratuit · 1 jour restant',
+  trialLeft: {
+    one: 'Essai gratuit · {count} jour restant',
+    other: 'Essai gratuit · {count} jours restants',
+  },
   trialLeftToday: 'Essai gratuit · se termine aujourd’hui',
   trialLeftTitle: 'Votre essai gratuit se termine le {date}. Des quotas réduits s’appliquent jusque-là.',
   endTrialNow: 'Démarrer mon abonnement maintenant',

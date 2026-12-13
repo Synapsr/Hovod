@@ -6,6 +6,8 @@ const language: Messages<'language'> = {
   noResults: 'Žádný jazyk nenalezen',
   changed: 'Jazyk změněn na {language}',
   loadFailed: 'Nepodařilo se přepnout na {language}',
+  saveFailed: 'Jazyk se nepodařilo uložit do vašeho účtu',
+  saveFailedDesc: 'Platí pouze v tomto prohlížeči. Zvolte jej později znovu, aby se použil i na dalších zařízeních.',
   trigger: 'Jazyk: {language}',
 };
 

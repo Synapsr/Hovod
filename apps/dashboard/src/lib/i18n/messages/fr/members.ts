@@ -2,7 +2,10 @@ import type { Messages } from '../../types.js';
 
 const members: Messages<'members'> = {
   title: 'Membres',
-  subtitle: '{count} membres dans cette organisation',
+  subtitle: {
+    one: '{count} membre dans cette organisation',
+    other: '{count} membres dans cette organisation',
+  },
   member: 'Membre',
   role: 'Rôle',
   joined: 'Ajout',
@@ -32,10 +35,11 @@ const members: Messages<'members'> = {
   failedInvite: 'Impossible de créer l’invitation.',
   failedRevokeInvite: 'Échec de la révocation de l’invitation',
   failedLoadInvitations: 'Échec du chargement des invitations',
-  oneMember: '{count} membre dans cette organisation',
   noMembers: 'Aucun membre',
-  seats: '{count} sur {limit} places utilisées, invitations en attente comprises',
-  oneSeat: '{count} sur {limit} place utilisée',
+  seats: {
+    one: '{used} sur {count} place utilisée',
+    other: '{used} sur {count} places utilisées, invitations en attente comprises',
+  },
   memberHint: 'Importer et gérer les vidéos, consulter les statistiques et les détails des clés API.',
   adminHint: 'Permet aussi d’inviter et de retirer des membres et de gérer les clés API.',
   linkCreated: 'Lien d’invitation créé',
