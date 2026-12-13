@@ -125,28 +125,17 @@ docker compose -f docker-compose.prod.yml up -d --scale worker=3
 
 ## Docker Compose (development only)
 
-`docker-compose.yml` runs MySQL 8.4, Redis and MinIO as separate containers (ports bound to `127.0.0.1`) plus the image built from source as an `api` and a `worker` container. Default credentials, no TLS: **do not use it in production**.
+Use Docker Compose and Node.js 20+ for local development over HTTP. The generator creates `.env` with unique credentials and keeps any existing file intact.
 
 ```bash
-git clone https://github.com/Synapsr/Hovod.git
-cd Hovod
-cp .env.example .env
+git clone https://github.com/Synapsr/Hovod.git && cd Hovod
+node scripts/dev-env.mjs
 docker compose up -d --build
 ```
 
-Open http://localhost:3002 (API + dashboard). MinIO console: http://localhost:9001.
+Open http://localhost:3002. The API, MySQL (3306), Redis (6379) and RustFS (9000) publish only on `127.0.0.1`. Containers use `http://rustfs:9000` internally. The browser uses `http://localhost:9000` for signed uploads and playback. The API and worker start after `storage-init` configures CORS and restricts anonymous reads to `playback/*` and `settings/*`.
 
-| Service | Host port | Description |
-|---------|-----------|-------------|
-| api | **3002** | API + dashboard |
-| worker | — | Transcoding worker |
-| mysql | 127.0.0.1:3306 | Database |
-| redis | 127.0.0.1:6379 | Job queue |
-| minio | 127.0.0.1:9000 / 9001 | S3 storage / admin console |
-
-`docker-compose.override.yml` (merged automatically) points `api` and `worker` at the compose containers; `MYSQL_ROOT_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `S3_ENDPOINT` and the host ports (`API_PORT`, `MYSQL_PORT`, `REDIS_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`) are read from `.env` with defaults.
-
-Stop with `docker compose down`; add `-v` to also delete the volumes (database, MinIO data).
+See [port overrides and migration from MinIO](../DOCKER.md#mode-4-docker-compose-development-only). Stop with `docker compose down`. Adding `-v` deletes the database, media and other stack volumes.
 
 ---
 
@@ -158,38 +147,23 @@ Run the infrastructure with Compose and the apps with hot reload:
 
 - **Node.js** >= 20
 - **FFmpeg** (required by the worker)
-- Docker (for MySQL, Redis and MinIO) — or your own instances
+- Docker (for MySQL, Redis and RustFS) — or your own instances
 
 ### Setup
 
 ```bash
 git clone https://github.com/Synapsr/Hovod.git
 cd Hovod
-npm install
-cp .env.example .env
-docker compose up -d mysql redis minio minio-init
-```
+npm ci
+node scripts/dev-env.mjs
+docker compose up -d --build mysql redis rustfs storage-init
+docker compose wait storage-init
+npm run build -w @hovod/db
 
-Point `.env` at the exposed ports:
-
-```env
-DATABASE_URL=mysql://root:root@127.0.0.1:3306/hovod
-REDIS_URL=redis://127.0.0.1:6379
-S3_ENDPOINT=http://127.0.0.1:9000
-S3_PUBLIC_ENDPOINT=http://localhost:9000
-S3_PUBLIC_BASE_URL=http://localhost:9000/hovod-vod
-VITE_API_BASE_URL=http://localhost:3000
-CORS_ORIGIN=http://localhost:3001
-```
-
-### Build & Run
-
-```bash
-npm run build -w @hovod/db      # shared package first
-
-npm run dev -w @hovod/api       # API on :3000
-npm run dev -w @hovod/worker    # Worker
-npm run dev -w @hovod/dashboard # Dashboard on :3001 (Vite)
+# Run each command in its own terminal from the repository root.
+DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/api
+DOTENV_CONFIG_PATH="$PWD/.env" UPLOAD_DIR="$PWD/.uploads" npm run dev -w @hovod/worker
+npm run dev -w @hovod/dashboard -- --port 3001 --strictPort
 ```
 
 > **Build order matters.** `@hovod/db` must be built before `@hovod/api` and `@hovod/worker`.

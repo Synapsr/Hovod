@@ -1,4 +1,4 @@
-import { PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { S3Client } from '@aws-sdk/client-s3';
 import { env } from './env.js';
 
 const s3Config = {
@@ -16,25 +16,7 @@ export const s3Client = new S3Client({ ...s3Config, endpoint: env.S3_ENDPOINT })
 // Public client for generating presigned URLs the browser can reach
 export const s3PublicClient = new S3Client({
   ...s3Config,
+  // The browser supplies the bytes later. Signing an empty-body CRC32 breaks UploadPart.
+  requestChecksumCalculation: 'WHEN_REQUIRED',
   endpoint: env.S3_PUBLIC_ENDPOINT || env.S3_ENDPOINT
 });
-
-/**
- * Auto-configure S3 bucket CORS on startup.
- * Idempotent — safe to call on every boot.
- * Public read is handled per-object via ACL: 'public-read' in the worker.
- */
-export async function configureBucket(): Promise<void> {
-  await s3Client.send(new PutBucketCorsCommand({
-    Bucket: env.S3_BUCKET,
-    CORSConfiguration: {
-      CORSRules: [{
-        AllowedOrigins: ['*'],
-        AllowedMethods: ['GET', 'HEAD', 'PUT'],
-        AllowedHeaders: ['*'],
-        ExposeHeaders: ['ETag'],
-        MaxAgeSeconds: 86400,
-      }],
-    },
-  }));
-}

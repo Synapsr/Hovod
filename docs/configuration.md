@@ -1,10 +1,6 @@
 # Configuration
 
-All configuration is done through environment variables. Copy `.env.example` to `.env` and adjust as needed.
-
-```bash
-cp .env.example .env
-```
+Hovod reads environment variables. For local development, create `.env` with `node scripts/dev-env.mjs`. For an external deployment, use [the template](../.env.example) as a reference and supply your own URLs and secrets.
 
 ## Environment Variables
 
@@ -40,12 +36,12 @@ cp .env.example .env
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `S3_ENDPOINT` | — | S3 API endpoint (e.g., `http://minio:9000`) |
+| `S3_ENDPOINT` | — | S3 API endpoint (e.g., `http://rustfs:9000`) |
 | `S3_REGION` | `us-east-1` | S3 region |
 | `S3_BUCKET` | `hovod-vod` | Bucket name |
 | `S3_ACCESS_KEY_ID` | — | S3 access key |
 | `S3_SECRET_ACCESS_KEY` | — | S3 secret key |
-| `S3_FORCE_PATH_STYLE` | `true` | Use path-style URLs. Set to `true` for MinIO, `false` for AWS S3 |
+| `S3_FORCE_PATH_STYLE` | `true` | Use path-style URLs. Set to `true` for RustFS or MinIO, `false` for AWS S3 |
 | `S3_PUBLIC_ENDPOINT` | — | Public-facing S3 endpoint (for signed upload URLs) |
 | `S3_PUBLIC_BASE_URL` | — | Public base URL for playback manifests (e.g., `http://localhost:9000/hovod-vod`) |
 | `S3_PUBLIC_ACL` | `true` | Worker sets `ACL: public-read` on every playback object. Set to `false` for Cloudflare R2 or S3 buckets with ACLs disabled (Object Ownership = bucket owner enforced) — then grant public read on the `playback/` prefix at the bucket level (bucket policy, R2 public bucket / custom domain) |
@@ -116,28 +112,9 @@ The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI qu
 
 ## Example Configurations
 
-### Docker (default)
+### Docker Compose (development)
 
-Uses the bundled MySQL, Redis, and MinIO. No changes needed:
-
-```env
-DATABASE_URL=mysql://root:root@mysql:3306/hovod
-REDIS_URL=redis://redis:6379
-PORT=3000
-
-S3_ENDPOINT=http://minio:9000
-S3_REGION=us-east-1
-S3_BUCKET=hovod-vod
-S3_ACCESS_KEY_ID=minioadmin
-S3_SECRET_ACCESS_KEY=minioadmin
-S3_FORCE_PATH_STYLE=true
-S3_PUBLIC_ENDPOINT=http://localhost:9000
-S3_PUBLIC_BASE_URL=http://localhost:9000/hovod-vod
-
-APP_URL=http://localhost:3002
-CORS_ORIGIN=*
-VITE_API_BASE_URL=http://localhost:3000
-```
+Run `node scripts/dev-env.mjs` once before `docker compose up -d --build`. The generated file points host processes at loopback. Compose uses internal service names for MySQL, Redis and RustFS, and publishes only on loopback. See [local setup and port overrides](../DOCKER.md#mode-4-docker-compose-development-only).
 
 ### AWS S3 + RDS
 
