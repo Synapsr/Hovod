@@ -927,7 +927,13 @@ writeGrants({});
       assert.equal(res.error, null, JSON.stringify(res.error));
       assert.equal((await sql(DB, 'SELECT title FROM assets WHERE id = ?', [renamed]))[0].title, 'Renamed by an assistant');
       await client.close();
-      const log = (await api(port, 'GET', `/v1/oauth/grants/${grant.id}/activity`, undefined, ownerToken)).json.data;
+      // Activity is written after the tool answers (it never delays the tool): wait for the row.
+      let log = [];
+      for (let attempt = 0; attempt < 40; attempt++) {
+        log = (await api(port, 'GET', `/v1/oauth/grants/${grant.id}/activity`, undefined, ownerToken)).json.data;
+        if (log.some((e) => e.tool === 'update_video')) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       assert.ok(log.some((e) => e.tool === 'update_video' && e.outcome === 'success' && e.targetId === renamed), JSON.stringify(log));
       assert.equal((await api(port, 'DELETE', `/v1/oauth/grants/${grant.id}`, undefined, ownerToken)).status, 200);
       const after = await fetch(`${appUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` }, body: JSON.stringify(ping) });
