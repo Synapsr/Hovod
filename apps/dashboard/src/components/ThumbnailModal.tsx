@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { Modal } from './ui/index.js';
+import { Button, IconCloudUpload, Modal, ModalBody, ModalFooter } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 const MAX_SIZE = 10_485_760; // 10 MB — matches the API bodyLimit
@@ -86,14 +86,13 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
         : null;
 
   return (
-    <Modal title={t.thumbnailModal.title} onClose={onClose} dismissible={!busy}>
-      <div className="px-6 py-5 space-y-4">
-        <p className="text-xs text-fg-subtle -mt-1">{t.thumbnailModal.description}</p>
+    <Modal title={t.thumbnailModal.title} description={t.thumbnailModal.description} onClose={onClose} dismissible={!busy}>
+      <ModalBody className="space-y-4">
 
         {/* Current / preview */}
         <div className="relative w-full rounded-xl overflow-hidden bg-background border border-border" style={{ aspectRatio: '16/9' }}>
           {displayUrl ? (
-            <img src={displayUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
+            <img src={displayUrl} alt="" className="absolute inset-0 w-full h-full object-contain" />
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-fg-faint">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -121,25 +120,25 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
             const f = e.dataTransfer.files[0];
             if (f) selectFile(f);
           }}
-          className={`w-full flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-xl border border-dashed transition-colors cursor-pointer ${
+          className={`w-full flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-lg border border-dashed transition-colors cursor-pointer ${
             dragOver
               ? 'border-accent bg-accent/5'
               : 'border-border-strong hover:border-border-hover bg-surface-raised/30 hover:bg-surface-raised/50'
           }`}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-subtle">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
-          </svg>
-          <span className="text-xs font-medium text-fg-secondary">
+          <IconCloudUpload size={20} className="text-fg-subtle" />
+          <span className="text-sm font-semibold text-fg-secondary">
             {file ? file.name : t.thumbnailModal.dropHint}
           </span>
-          <span className="text-[10px] text-fg-faint">{t.thumbnailModal.formats}</span>
+          <span className="text-xs text-fg-subtle">{t.thumbnailModal.formats}</span>
         </button>
         <input
           ref={inputRef}
           type="file"
           accept={ACCEPT_ATTR}
           className="hidden"
+          tabIndex={-1}
+          aria-hidden="true"
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) selectFile(f);
@@ -147,28 +146,23 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
           }}
         />
 
-        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
-
-        {/* Actions */}
-        <div className="flex items-center justify-between gap-3 pt-1">
-          {asset.hasCustomThumbnail ? (
-            <button
-              onClick={handleReset}
-              disabled={!!busy}
-              className="h-9 px-3 text-sm font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {busy === 'reset' ? t.thumbnailModal.resetting : t.thumbnailModal.resetToAuto}
-            </button>
-          ) : <span />}
-          <button
-            onClick={handleUpload}
-            disabled={!file || !!busy}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-accent text-accent-foreground hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {busy === 'upload' ? t.thumbnailModal.uploading : t.thumbnailModal.setThumbnail}
-          </button>
+        {error && <p className="text-sm font-semibold text-danger" role="alert">{error}</p>}
+      </ModalBody>
+      <ModalFooter className="justify-between">
+        {asset.hasCustomThumbnail ? (
+          <Button variant="ghost" onClick={handleReset} loading={busy === 'reset'} disabled={busy === 'upload'}>
+            {t.thumbnailModal.resetToAuto}
+          </Button>
+        ) : <span />}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy !== null}>
+            {t.common.cancel}
+          </Button>
+          <Button variant="primary" onClick={handleUpload} loading={busy === 'upload'} disabled={!file || busy === 'reset'}>
+            {t.thumbnailModal.setThumbnail}
+          </Button>
         </div>
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

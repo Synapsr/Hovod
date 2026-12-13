@@ -9,7 +9,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { assets, comments, reactions, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, AI_JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError, commitUploadedSource, sourceKeyAsset, stagingKeyAsset, type SourceCommit } from '@hovod/db';
-import { db } from '../db.js';
+import { db, pool } from '../db.js';
 import { env, isCloud } from '../env.js';
 import { s3Client, s3PublicClient } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
@@ -20,6 +20,7 @@ import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { reverifyCredential } from '../middleware/auth.js';
 import { generateVttFromSegments } from '../services/vtt.js';
+import { TextTrackLockError, etagVersion, recordTextTrackPaths, versionMatches, withTextTrackLock } from '../services/text-tracks.js';
 import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
 import { assertCanStartEncoding, assertStorageHeadroom } from '../services/usage.js';
 import { BODY_LIMITS, PayloadTooLargeError, assertContentLengthWithin, formatBytes, streamWithLimit, useRawBufferParser } from '../services/body-limit.js';
@@ -890,6 +891,77 @@ export async function assetRoutes(app: FastifyInstance) {
     return { data: await sourceDownload(asset) };
   });
 
+  /* ─── Transcript and chapters, edited by hand ─────────────
+   * Reads go through the API (fresh, never a cached storage copy) and carry a
+   * `version` (the stored file's ETag). A save that sends the version it was
+   * edited from is refused with 409 `version_conflict` when the file changed
+   * since, so a stale editor can never overwrite newer edits.
+   */
+
+  const trackKey = (assetId: string, file: string) => `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/${file}`;
+
+  /** The stored file and its version, or null when it does not exist. */
+  const readTrack = async (key: string): Promise<{ body: string; version: string | null } | null> => {
+    try {
+      const res = await s3Client.send(new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
+      return { body: (await res.Body?.transformToString('utf-8')) ?? '', version: etagVersion(res.ETag) };
+    } catch (err) {
+      if (isMissingObject(err)) return null;
+      throw err;
+    }
+  };
+
+  const currentTrackVersion = async (key: string): Promise<string | null> => {
+    try {
+      const res = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
+      return etagVersion(res.ETag);
+    } catch (err) {
+      if (isMissingObject(err)) return null;
+      throw err;
+    }
+  };
+
+  const writeTrack = async (key: string, body: string, contentType: string): Promise<string | null> => {
+    const res = await s3Client.send(new PutObjectCommand({
+      Bucket: env.S3_BUCKET,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      // Edited files must be read back at once by the player and the editor.
+      CacheControl: 'no-cache',
+      ACL: 'public-read',
+    }));
+    return etagVersion(res.ETag);
+  };
+
+  /** Version check and write under one per-asset lock. */
+  const guardedWrite = async <T>(assetId: string, key: string, expected: string | null | undefined, write: () => Promise<T>): Promise<T> => {
+    try {
+      return await withTextTrackLock(pool, assetId, async () => {
+        if (!versionMatches(expected, await currentTrackVersion(key))) {
+          throw new AppError(409, 'This was changed since you opened it. Load the latest version and save again.', 'version_conflict');
+        }
+        return write();
+      });
+    } catch (err) {
+      if (err instanceof TextTrackLockError) throw new AppError(409, err.message, 'save_in_progress');
+      throw err;
+    }
+  };
+
+  /* Read the transcript (null when the video has none) */
+  app.get<{ Params: { id: string } }>('/v1/assets/:id/transcript', async (request) => {
+    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    const file = await readTrack(trackKey(asset.id, S3_PATHS.AI_TRANSCRIPT));
+    let transcript: unknown = null;
+    if (file) {
+      try { transcript = JSON.parse(file.body); } catch { transcript = null; }
+    }
+    return { data: { transcript, version: file?.version ?? null } };
+  });
+
+  const versionField = z.string().max(200).nullable().optional();
+
   const updateTranscriptBody = z.object({
     transcript: z.object({
       language: z.string(),
@@ -903,37 +975,44 @@ export async function assetRoutes(app: FastifyInstance) {
         words: z.array(z.object({ word: z.string(), start: z.number(), end: z.number() })).optional(),
       })),
     }),
+    /** Version the edit started from (from the GET); omit to skip the check. */
+    version: versionField,
   });
 
   /* Update transcript + regenerate subtitles */
   app.patch<{ Params: { id: string }; Body: z.infer<typeof updateTranscriptBody> }>('/v1/assets/:id/transcript', {
     bodyLimit: TEXT_TRACK_BODY_LIMIT,
   }, async (request) => {
-    const { transcript } = updateTranscriptBody.parse(request.body);
-    return withAssetWrite(request, async (asset) => {
-      const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
+    const { transcript, version } = updateTranscriptBody.parse(request.body);
+    return withAssetWrite(request, async (asset, connection) => {
+      const transcriptKey = trackKey(asset.id, S3_PATHS.AI_TRANSCRIPT);
+      const subtitlesKey = trackKey(asset.id, S3_PATHS.AI_SUBTITLES);
 
-      // Upload updated transcript.json
-      await s3Client.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: `${prefix}/${S3_PATHS.AI_TRANSCRIPT}`,
-        Body: JSON.stringify(transcript, null, 2),
-        ContentType: 'application/json',
-        ACL: 'public-read',
-      }));
+      const nextVersion = await guardedWrite(asset.id, transcriptKey, version, async () => {
+        const written = await writeTrack(transcriptKey, JSON.stringify(transcript, null, 2), 'application/json');
+        // Regenerate the subtitles the player reads (cue text sanitised).
+        await writeTrack(subtitlesKey, generateVttFromSegments(transcript.segments), 'text/vtt');
+        // Under the same lock, so two first saves cannot both record a run.
+        await recordTextTrackPaths(connection, asset.id, { transcriptPath: transcriptKey, subtitlesPath: subtitlesKey });
+        return written;
+      });
 
-      // Regenerate and upload subtitles.vtt
-      const vtt = generateVttFromSegments(transcript.segments);
-      await s3Client.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: `${prefix}/${S3_PATHS.AI_SUBTITLES}`,
-        Body: vtt,
-        ContentType: 'text/vtt',
-        ACL: 'public-read',
-      }));
-
-      return { data: { id: asset.id, updated: ['transcript', 'subtitles'] } };
+      return { data: { id: asset.id, updated: ['transcript', 'subtitles'], version: nextVersion } };
     });
+  });
+
+  /* Read the chapters (an empty list when the video has none) */
+  app.get<{ Params: { id: string } }>('/v1/assets/:id/chapters', async (request) => {
+    const asset = await findAssetOrFail(request.params.id, request.orgId);
+    const file = await readTrack(trackKey(asset.id, S3_PATHS.AI_CHAPTERS));
+    let chapters: unknown[] = [];
+    if (file) {
+      try {
+        const parsed = JSON.parse(file.body) as { chapters?: unknown };
+        if (Array.isArray(parsed?.chapters)) chapters = parsed.chapters;
+      } catch { /* unreadable file: treated as empty */ }
+    }
+    return { data: { chapters, version: file?.version ?? null } };
   });
 
   const updateChaptersBody = z.object({
@@ -942,27 +1021,36 @@ export async function assetRoutes(app: FastifyInstance) {
       startTime: z.number(),
       endTime: z.number(),
     })),
+    /** Version the edit started from (from the GET); omit to skip the check. */
+    version: versionField,
   });
 
   /* Update chapters */
   app.patch<{ Params: { id: string }; Body: z.infer<typeof updateChaptersBody> }>('/v1/assets/:id/chapters', {
     bodyLimit: TEXT_TRACK_BODY_LIMIT,
   }, async (request) => {
-    const { chapters } = updateChaptersBody.parse(request.body);
-    return withAssetWrite(request, async (asset) => {
-      const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
+    const { chapters, version } = updateChaptersBody.parse(request.body);
+    return withAssetWrite(request, async (asset, connection) => {
+      const chaptersKey = trackKey(asset.id, S3_PATHS.AI_CHAPTERS);
 
-      await s3Client.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: `${prefix}/${S3_PATHS.AI_CHAPTERS}`,
-        Body: JSON.stringify({ chapters }, null, 2),
-        ContentType: 'application/json',
-        ACL: 'public-read',
-      }));
+      const nextVersion = await guardedWrite(asset.id, chaptersKey, version, async () => {
+        const written = await writeTrack(chaptersKey, JSON.stringify({ chapters }, null, 2), 'application/json');
+        // Recorded like an AI run's chapters, so the playback endpoint serves them
+        // (also for a video that never went through AI). Under the same lock, so
+        // two first saves cannot both record a run.
+        await recordTextTrackPaths(connection, asset.id, { chaptersPath: chaptersKey });
+        return written;
+      });
 
-      return { data: { id: asset.id, updated: ['chapters'] } };
+      return { data: { id: asset.id, updated: ['chapters'], version: nextVersion } };
     });
   });
+}
+
+/** A storage "no such key" answer (GetObject: NoSuchKey, HeadObject: NotFound / 404). */
+function isMissingObject(err: unknown): boolean {
+  const e = err as { name?: string; $metadata?: { httpStatusCode?: number } } | null;
+  return e?.name === 'NoSuchKey' || e?.name === 'NotFound' || e?.$metadata?.httpStatusCode === 404;
 }
 
 /* ─── Direct upload publication ──────────────────────────── */
