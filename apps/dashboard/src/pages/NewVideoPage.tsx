@@ -23,6 +23,7 @@ import { useUploads, type FileToUpload } from '../components/upload/UploadManage
 import { useDefaultAiOptions } from '../components/upload/ai-defaults.js';
 import { pickVideoFiles } from '../components/upload/pick-files.js';
 import { isImportableUrl, isVideoSitePage } from '../components/upload/url.js';
+import { MAX_TITLE_LENGTH, clampTitle, titleFromUrl } from '../components/upload/title.js';
 import { plural } from '../components/library/plural.js';
 
 type Source = 'upload' | 'import';
@@ -68,7 +69,7 @@ export function NewVideoPage() {
 
   const submitFiles = () => {
     if (files.length === 0) return;
-    uploads.addFiles(files.map((x) => ({ ...x, title: x.title.trim() || x.file.name })), aiOptions);
+    uploads.addFiles(files.map((x) => ({ ...x, title: clampTitle(x.title) || clampTitle(x.file.name) })), aiOptions);
     navigate('/videos');
   };
 
@@ -82,7 +83,7 @@ export function NewVideoPage() {
       setUrlError(t.upload.urlVideoSite);
       return;
     }
-    const title = urlTitle.trim() || decodeURIComponent(new URL(value).pathname.split('/').pop() ?? '').replace(/\.[^/.]+$/, '') || t.upload.importedVideo;
+    const title = clampTitle(urlTitle) || titleFromUrl(value, t.upload.importedVideo);
     uploads.addUrl({ url: value, title }, aiOptions);
     navigate('/videos');
   };
@@ -153,13 +154,13 @@ export function NewVideoPage() {
                   </div>
                   <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
                     {files.map((item, index) => (
-                      <li key={`${item.file.name}-${item.file.lastModified}-${index}`} className="flex items-start gap-3 px-3.5 py-3">
+                      <li key={`${item.file.name}|${item.file.size}|${item.file.lastModified}`} className="flex items-start gap-3 px-3.5 py-3">
                         <IconFile size={18} className="mt-2.5 text-fg-subtle" />
                         <div className="min-w-0 flex-1">
                           <Input
                             aria-label={t.upload.titleFor.replace('{name}', item.file.name)}
                             value={item.title}
-                            maxLength={255}
+                            maxLength={MAX_TITLE_LENGTH}
                             onChange={(e) => {
                               const title = e.target.value;
                               setFiles((prev) => prev.map((x, i) => (i === index ? { ...x, title } : x)));
@@ -202,7 +203,7 @@ export function NewVideoPage() {
                   label={t.upload.titleLabel}
                   tag={t.upload.optional}
                   value={urlTitle}
-                  maxLength={255}
+                  maxLength={MAX_TITLE_LENGTH}
                   onChange={(e) => setUrlTitle(e.target.value)}
                   hint={t.upload.titleHint}
                 />

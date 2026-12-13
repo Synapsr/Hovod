@@ -223,7 +223,7 @@ export function StatusLine({ state, views, className }: { state: AssetState; vie
   if (asset.status === 'ready') {
     meta = views === undefined ? fmt.relativeTime(asset.createdAt) : (
       <>
-        {viewsLabel(locale, views, t, fmt.compact)}
+        <span title={t.library.columnViews}>{viewsLabel(locale, views, t, fmt.compact)}</span>
         <span aria-hidden="true"> · </span>
         {fmt.relativeTime(asset.createdAt)}
       </>
@@ -241,7 +241,7 @@ export function StatusLine({ state, views, className }: { state: AssetState; vie
 
   return (
     <div className={cn('flex min-w-0 items-center gap-1.5 text-[13px] text-fg-subtle', className)}>
-      <StatusBadge status={asset.status} appearance="inline" percent={asset.status === 'processing' ? percent : undefined} />
+      <LibraryStatus status={asset.status} percent={percent} />
       {meta && (
         <>
           <span aria-hidden="true">·</span>
@@ -250,6 +250,23 @@ export function StatusLine({ state, views, className }: { state: AssetState; vie
       )}
     </div>
   );
+}
+
+/**
+ * The status word of a card or row. A video whose upload never finished says
+ * so ("Waiting for upload") rather than the bare lifecycle word "Created".
+ */
+export function LibraryStatus({ status, percent, className }: { status: string; percent: number | null; className?: string }) {
+  const { t } = useT();
+  if (status === 'created') {
+    return (
+      <span className={cn('inline-flex items-center gap-[5px] whitespace-nowrap text-[13px] font-[650] leading-4 text-fg-muted', className)}>
+        <IconFile size={14} />
+        {t.library.waitingForUpload}
+      </span>
+    );
+  }
+  return <StatusBadge status={status} appearance="inline" percent={status === 'processing' ? percent : undefined} className={className} />;
 }
 
 export function viewsLabel(locale: string, views: number, t: T, compact: (n: number) => string): string {

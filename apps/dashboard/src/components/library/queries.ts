@@ -1,24 +1,36 @@
+import { useMemo } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { api, apiPaginated, ApiError, type PaginatedResponse } from '../../lib/api.js';
+import { api, apiEnvelope, ApiError, type PaginatedResponse, type Pagination } from '../../lib/api.js';
 import { getCurrentOrgId } from '../../lib/auth.js';
 import type { Asset, AssetDetail, OverviewAnalytics } from '../../lib/types.js';
-import { STATUS_QUERY, type SortKey, type StatusFilter } from './params.js';
+import type { SortKey, StatusFilter } from './params.js';
+import { MOVING, NOT_READY, SORT_PARAM, STATUS_QUERY, countFromRows, readCounts, type ServerCounts } from './counts.js';
 import { sortAssets } from './sort.js';
 
 export const POLL_INTERVAL = 5000;
-/** Assets per page in the default order. */
-const PAGE_SIZE = 48;
+/** Slower refresh when keeping a list fresh costs several requests. */
+const SLOW_POLL_INTERVAL = 15_000;
+/** Assets per page (and per "Show more" step). */
+export const PAGE_SIZE = 48;
 /** The API's largest page; used when every row is needed (counts, sorts). */
 const BIG_PAGE = 200;
-/** Other sorts load the library in full, up to this many pages of 200. */
+/** Without server-side sorting, other orders load at most this many pages of 200. */
 const MAX_SORT_PAGES = 5;
-/** The tab counts walk the not-yet-ready videos, up to this many pages of 200. */
+/** Without server-side counts, the tabs walk the not-yet-ready videos, up to this many pages of 200. */
 const MAX_COUNT_PAGES = 10;
 
-/** Statuses that change on their own; `created` waits for a person, so it is not polled. */
-export const MOVING = new Set(['uploaded', 'queued', 'processing']);
 
-type ListPage = PaginatedResponse<Asset> & { capped?: boolean };
+/** A list row; `views30d` when the API adds per-video views to the list. */
+export type ListAsset = Asset & { views30d?: number };
+
+type ListEnvelope = PaginatedResponse<ListAsset> & { counts: ServerCounts | null };
+
+export interface ListPage extends PaginatedResponse<ListAsset> {
+  /** Sorted here, from a partial walk of the library: older videos are left out. */
+  capped?: boolean;
+  /** Sorted here rather than by the API (the whole result is in this one page). */
+  clientSorted?: boolean;
+}
 
 function listPath(params: Record<string, string | undefined>): string {
   const qs = new URLSearchParams();
@@ -26,12 +38,27 @@ function listPath(params: Record<string, string | undefined>): string {
   return `/v1/assets?${qs.toString()}`;
 }
 
+/** A list page with the extra fields newer APIs add (`counts`). */
+async function fetchList(params: Record<string, string | undefined>): Promise<ListEnvelope> {
+  const envelope = await apiEnvelope<ListAsset[]>(listPath(params));
+  const data = Array.isArray(envelope.data) ? envelope.data : [];
+  const pagination = (envelope.pagination as Pagination | undefined) ?? { limit: data.length, hasMore: false, nextCursor: null };
+  return { data, pagination, counts: readCounts(envelope.counts) };
+}
+
+/**
+ * Whether this API sorts and counts on its side. An API that answers
+ * `include=counts` also takes `sort`; one that ignores it does neither.
+ * Learned from the first response that asked, then kept for the session.
+ */
+let serverLists: boolean | null = null;
+
 /** Every page of a list, following the cursor; `capped` when it stopped early. */
-async function fetchAll(params: Record<string, string | undefined>, maxPages: number): Promise<{ rows: Asset[]; capped: boolean }> {
-  const rows: Asset[] = [];
+async function fetchAll(params: Record<string, string | undefined>, maxPages: number): Promise<{ rows: ListAsset[]; capped: boolean }> {
+  const rows: ListAsset[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < maxPages; page++) {
-    const res = await apiPaginated<Asset>(listPath({ ...params, limit: String(BIG_PAGE), cursor }));
+    const res = await fetchList({ ...params, limit: String(BIG_PAGE), cursor });
     rows.push(...res.data);
     if (!res.pagination.hasMore || !res.pagination.nextCursor) return { rows, capped: false };
     cursor = res.pagination.nextCursor;
@@ -39,78 +66,102 @@ async function fetchAll(params: Record<string, string | undefined>, maxPages: nu
   return { rows, capped: true };
 }
 
-
 /**
- * The visible list. Newest first is the API's own order, read page by page;
- * any other order needs the whole (filtered) library, sorted here.
+ * The visible list, page by page in the API's order. When the API cannot sort,
+ * another order loads the most recent videos (up to 1,000) and sorts them
+ * here; the page says so (`capped`) instead of hiding the rest.
  */
 export function useAssetList({ status, q, sort, locale, keepPolling }: { status: StatusFilter; q: string; sort: SortKey; locale: string; keepPolling: boolean }) {
   const statusParam = status === 'all' ? undefined : STATUS_QUERY[status].join(',');
   return useInfiniteQuery<ListPage, Error>({
-    queryKey: ['assets', 'list', { status, q, sort }],
+    queryKey: ['assets', 'list', { status, q, sort, locale }],
     initialPageParam: null,
     queryFn: async ({ pageParam }) => {
+      const cursor = typeof pageParam === 'string' ? pageParam : undefined;
+      const base = { status: statusParam, q: q || undefined };
       if (sort === 'newest') {
-        return apiPaginated<Asset>(listPath({
-          status: statusParam,
-          q: q || undefined,
-          limit: String(PAGE_SIZE),
-          cursor: typeof pageParam === 'string' ? pageParam : undefined,
-        }));
+        return fetchList({ ...base, limit: String(PAGE_SIZE), cursor });
       }
-      const { rows, capped } = await fetchAll({ status: statusParam, q: q || undefined }, MAX_SORT_PAGES);
+      if (serverLists !== false) {
+        const probe = serverLists === null && !cursor;
+        const res = await fetchList({
+          ...base,
+          sort: SORT_PARAM[sort],
+          include: probe ? 'counts' : undefined,
+          limit: String(PAGE_SIZE),
+          cursor,
+        });
+        if (probe) serverLists = res.counts !== null;
+        if (serverLists) return res;
+      }
+      const { rows, capped } = await fetchAll(base, MAX_SORT_PAGES);
       return {
         data: sortAssets(rows, sort, locale),
         pagination: { limit: rows.length, hasMore: false, nextCursor: null },
         capped,
+        clientSorted: true,
       };
     },
     getNextPageParam: (last) => last.pagination.nextCursor ?? undefined,
     // Keep the previous list on screen while a new filter loads (it is dimmed meanwhile).
     placeholderData: (previous) => previous,
-    refetchInterval: (query) =>
-      keepPolling || query.state.data?.pages.some((p) => p.data.some((a) => MOVING.has(a.status))) ? POLL_INTERVAL : false,
+    refetchInterval: (query) => {
+      const pages = query.state.data?.pages ?? [];
+      if (!keepPolling && !pages.some((p) => p.data.some((a) => MOVING.has(a.status)))) return false;
+      // A list sorted here reloads up to five big pages: refresh it less often.
+      return pages.some((p) => p.clientSorted && p.data.length > BIG_PAGE) ? SLOW_POLL_INTERVAL : POLL_INTERVAL;
+    },
     refetchIntervalInBackground: false,
   });
 }
 
-export interface StatusCounts {
-  all: number;
-  ready: number;
-  processing: number;
-  error: number;
-  /** The walk stopped early: the non-ready figures are lower bounds. */
+export interface StatusCounts extends ServerCounts {
+  /** Exact totals from the API; false when counted here. */
+  exact: boolean;
+  /**
+   * Counted here and the walk stopped early: processing, error and waiting are
+   * lower bounds and ready is an upper bound.
+   */
   capped: boolean;
   /** Something is still moving: keep the counts fresh. */
   moving: boolean;
+  /** Not-ready videos listed to count them here (0 when the API counted). */
+  walked: number;
 }
 
 /**
- * Counts for the status tabs, across every page. The API gives the total of an
- * unfiltered list; the videos that are not ready (normally few) are listed in
- * full and counted by status, and ready is the difference.
+ * Counts for the status tabs, across the whole library. Newer APIs return them
+ * in one call (`include=counts`). Otherwise the API gives the total of an
+ * unfiltered list; the videos that are not ready (normally few) are listed and
+ * counted by status, and ready is the difference.
  */
 export function useStatusCounts({ keepPolling }: { keepPolling: boolean }) {
   return useQuery<StatusCounts | null, Error>({
     queryKey: ['assets', 'counts'],
     queryFn: async () => {
-      const first = await apiPaginated<Asset>(listPath({ limit: '1' }));
+      const first = await fetchList({ limit: '1', include: 'counts' });
+      serverLists = first.counts !== null;
+      if (first.counts) {
+        return { ...first.counts, exact: true, capped: false, moving: first.counts.processing > 0, walked: 0 };
+      }
       const total = first.pagination.total;
       if (typeof total !== 'number') return null;
-      const notReady = [...STATUS_QUERY.processing, 'error'].join(',');
-      const { rows, capped } = await fetchAll({ status: notReady }, MAX_COUNT_PAGES);
-      const processing = rows.filter((a) => STATUS_QUERY.processing.includes(a.status)).length;
-      const error = rows.filter((a) => a.status === 'error').length;
+      // `created` is walked too: otherwise ready (the difference) would count it.
+      const { rows, capped } = await fetchAll({ status: NOT_READY.join(',') }, MAX_COUNT_PAGES);
       return {
-        all: total,
-        ready: Math.max(0, total - rows.length),
-        processing,
-        error,
+        ...countFromRows(total, rows),
+        exact: false,
         capped,
         moving: rows.some((a) => MOVING.has(a.status)),
+        walked: rows.length,
       };
     },
-    refetchInterval: (query) => (keepPolling || query.state.data?.moving ? POLL_INTERVAL : false),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!keepPolling && !data?.moving) return false;
+      // Counting here takes a walk through pages of 200: do it less often when it is long.
+      return data && !data.exact && data.walked > BIG_PAGE ? SLOW_POLL_INTERVAL : POLL_INTERVAL;
+    },
     refetchIntervalInBackground: false,
   });
 }
@@ -125,18 +176,21 @@ export function useOverview(period: '30d' | 'all') {
 }
 
 /**
- * Views per video, as far as they are known without one request per card: the
- * overview lists the ten most viewed videos. When it lists fewer than ten,
- * every other video has none; otherwise the rest stay unknown (not shown).
+ * Views of each video over the last 30 days. Newer APIs put them on every list
+ * row (`views30d`). Otherwise the 30-day overview (already loaded for the
+ * analytics strip) lists the ten most viewed videos: when it lists fewer than
+ * ten, every other video has none; otherwise the rest stay unknown ("—").
  */
-export function useViewCounts(): (assetId: string) => number | undefined {
-  const { data } = useOverview('all');
-  return (assetId: string) => {
+export function useViewCounts(): (asset: ListAsset) => number | undefined {
+  const { data } = useOverview('30d');
+  const top = useMemo(() => new Map(data?.topAssets.map((x) => [x.assetId, x.views]) ?? []), [data]);
+  const complete = !!data && data.topAssets.length < 10;
+  return useMemo(() => (asset: ListAsset) => {
+    if (asset.status !== 'ready') return undefined;
+    if (typeof asset.views30d === 'number') return asset.views30d;
     if (!data) return undefined;
-    const hit = data.topAssets.find((x) => x.assetId === assetId);
-    if (hit) return hit.views;
-    return data.topAssets.length < 10 ? 0 : undefined;
-  };
+    return top.get(asset.id) ?? (complete ? 0 : undefined);
+  }, [data, top, complete]);
 }
 
 /** Job step and finished renditions of a video being transcoded, polled while it runs. */

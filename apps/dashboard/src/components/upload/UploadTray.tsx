@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { useT } from '../../lib/i18n/index.js';
 import {
@@ -20,6 +20,11 @@ import { useUploadText } from './text.js';
  * Bottom-left panel listing the uploads of this tab. It stays mounted across
  * dashboard pages, so navigating never interrupts an upload; it can be folded
  * to its header and closed once nothing is running.
+ *
+ * Layering: z-35 keeps it above the page and its sticky header (z-30) but
+ * under the mobile drawer (z-40), dialogs (z-50), menus (z-60), tooltips
+ * (z-70) and toasts (z-80). While it is shown, the page gets the same height
+ * of bottom clearance (`--hv-tray-clearance`), so nothing stays hidden behind it.
  */
 export function UploadTray() {
   const { t, locale } = useT();
@@ -27,6 +32,9 @@ export function UploadTray() {
   const [expanded, setExpanded] = useState(true);
   const left = useSidebarOffset();
   const listId = useId();
+  const trayRef = useRef<HTMLElement>(null);
+  const shown = items.length > 0;
+  useTrayClearance(trayRef, shown);
 
   // A new upload unfolds the tray again.
   useEffect(() => {
@@ -49,8 +57,9 @@ export function UploadTray() {
 
   return (
     <section
+      ref={trayRef}
       aria-label={t.upload.trayLabel}
-      className="fixed bottom-4 z-[60] w-[min(23rem,calc(100vw-2rem))] motion-safe:animate-slideUp"
+      className="fixed bottom-4 z-[35] w-[min(23rem,calc(100vw-2rem))] motion-safe:animate-slideUp"
       style={{ left }}
     >
       <div className="overflow-hidden rounded-lg border border-border bg-surface-raised shadow-lg">
@@ -127,6 +136,29 @@ function TrayRow({ item }: { item: UploadItem }) {
       )}
     </li>
   );
+}
+
+/** Room under the page for the tray: its height plus its bottom offset and a gap. */
+const TRAY_CLEARANCE_VAR = '--hv-tray-clearance';
+const TRAY_MARGIN_PX = 16 + 16;
+
+function useTrayClearance(ref: RefObject<HTMLElement | null>, shown: boolean) {
+  useEffect(() => {
+    const root = document.documentElement;
+    const el = ref.current;
+    if (!shown || !el) {
+      root.style.removeProperty(TRAY_CLEARANCE_VAR);
+      return;
+    }
+    const measure = () => root.style.setProperty(TRAY_CLEARANCE_VAR, `${Math.ceil(el.getBoundingClientRect().height) + TRAY_MARGIN_PX}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty(TRAY_CLEARANCE_VAR);
+    };
+  }, [ref, shown]);
 }
 
 /**

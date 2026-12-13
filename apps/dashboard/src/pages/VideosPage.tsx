@@ -8,6 +8,7 @@ import {
   IconCloudUpload,
   IconPlus,
   IconSearch,
+  IconTriangleAlert,
   SearchInput,
   Tabs,
   buttonClasses,
@@ -21,7 +22,7 @@ import { DropCard, useQuickUpload } from '../components/library/DropCard.js';
 import { GettingStarted } from '../components/library/GettingStarted.js';
 import { GRID_CLASSES, LibrarySkeleton, SortMenu, ViewToggle } from '../components/library/parts.js';
 import { rememberLibrarySearch, useLibraryParams, type StatusFilter } from '../components/library/params.js';
-import { useAssetList, useStatusCounts, useViewCounts } from '../components/library/queries.js';
+import { PAGE_SIZE, useAssetList, useStatusCounts, useViewCounts } from '../components/library/queries.js';
 import { plural } from '../components/library/plural.js';
 import { DropZone } from '../components/upload/DropZone.js';
 import { useUploads } from '../components/upload/UploadManager.js';
@@ -40,7 +41,7 @@ export function VideosPage() {
 }
 
 function Library() {
-  const { t, locale } = useT();
+  const { t, locale, fmt } = useT();
   const location = useLocation();
   const params = useLibraryParams();
   const uploads = useUploads();
@@ -50,22 +51,36 @@ function Library() {
   const counts = useStatusCounts({ keepPolling });
   const views = useViewCounts();
 
-  const assets = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
+  const allAssets = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
+  const clientSorted = list.data?.pages.some((p) => p.clientSorted) ?? false;
   const capped = list.data?.pages.some((p) => p.capped) ?? false;
+  // A list sorted here arrives whole: show it a page at a time, like the API's pages.
+  const listKey = `${params.status}|${params.q}|${params.sort}`;
+  const [shown, setShown] = useState({ key: listKey, count: PAGE_SIZE });
+  const visibleCount = shown.key === listKey ? shown.count : PAGE_SIZE;
+  const assets = clientSorted ? allAssets.slice(0, visibleCount) : allAssets;
+  const moreHere = clientSorted && allAssets.length > visibleCount;
+  const hasMore = list.hasNextPage || moreHere;
+  const showMore = () => {
+    if (moreHere) setShown({ key: listKey, count: visibleCount + PAGE_SIZE });
+    else void list.fetchNextPage();
+  };
   const total = counts.data?.all;
+  const c = counts.data;
   const firstReady = assets.find((a) => a.status === 'ready') ?? null;
   const remember = () => rememberLibrarySearch(location.search);
 
-  const tabs: Array<{ value: StatusFilter; label: ReactNode; count?: number }> = [
+  const tabs: Array<{ value: StatusFilter; label: ReactNode; count?: string }> = [
     {
       value: 'all',
       // Phones get the short word so the four tabs fit without scrolling.
       label: <><span className="sm:hidden">{t.library.tabAllShort}</span><span className="hidden sm:inline">{t.library.tabAll}</span></>,
-      count: counts.data?.all,
+      count: c ? fmt.integer(c.all) : undefined,
     },
-    { value: 'ready', label: t.library.tabReady, count: counts.data?.ready },
-    { value: 'processing', label: t.library.tabProcessing, count: counts.data?.processing },
-    { value: 'error', label: t.library.tabError, count: counts.data?.error },
+    // A partial count is never shown as exact: minimums get a "+", ready (the difference) is left out.
+    { value: 'ready', label: t.library.tabReady, count: c && !c.capped ? fmt.integer(c.ready) : undefined },
+    { value: 'processing', label: t.library.tabProcessing, count: c ? fmt.integer(c.processing) + (c.capped ? '+' : '') : undefined },
+    { value: 'error', label: t.library.tabError, count: c ? fmt.integer(c.error) + (c.capped ? '+' : '') : undefined },
   ];
   // Library-wide counts would not describe a searched list: drop them while searching.
   const tabItems = params.q ? tabs.map(({ count: _count, ...rest }) => rest) : tabs;
@@ -81,10 +96,10 @@ function Library() {
     return () => observer.disconnect();
   }, []);
 
-  const libraryEmpty = !list.isLoading && !list.isError && assets.length === 0 && !params.hasFilters && (total === undefined || total === 0);
-  const showDropCard = !list.hasNextPage && params.status === 'all' && !params.q && assets.length > 0 && assets.length < SHORT_LIBRARY;
+  const libraryEmpty = !list.isLoading && !list.isError && allAssets.length === 0 && !params.hasFilters && (total === undefined || total === 0);
+  const showDropCard = !hasMore && params.status === 'all' && !params.q && assets.length > 0 && assets.length < SHORT_LIBRARY;
   const resultsText = params.q && list.data
-    ? plural(locale, assets.length, { one: t.library.results_one, other: t.library.results_other }) + (list.hasNextPage ? '+' : '')
+    ? plural(locale, allAssets.length, { one: t.library.results_one, other: t.library.results_other }) + (list.hasNextPage || capped ? '+' : '')
     : '';
 
   return (
@@ -125,6 +140,9 @@ function Library() {
         }
       />
       <p role="status" className="sr-only">{resultsText}</p>
+      {c?.capped && !params.q && (
+        <p className="mt-2 text-[13px] text-fg-subtle">{t.library.countsPartial.replace('{count}', fmt.integer(c.walked))}</p>
+      )}
 
       <div className="mt-6">
         {list.isLoading ? (
@@ -140,7 +158,7 @@ function Library() {
           />
         ) : libraryEmpty ? (
           <EmptyLibrary />
-        ) : assets.length === 0 ? (
+        ) : allAssets.length === 0 ? (
           <EmptyState
             icon={<IconSearch size={28} />}
             title={params.q ? t.library.noMatchSearch.replace('{query}', params.q) : t.library.noMatchFilter}
@@ -153,6 +171,13 @@ function Library() {
           />
         ) : (
           <>
+            {capped && (
+              <div role="note" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning-border bg-warning-subtle px-3.5 py-2.5 text-[13px] text-fg">
+                <IconTriangleAlert size={16} className="shrink-0 text-warning" />
+                <p className="min-w-0 flex-1">{t.library.sortCapped.replace('{count}', fmt.integer(allAssets.length))}</p>
+                <Button size="sm" variant="secondary" onClick={() => params.setSort('newest')}>{t.library.sortShowAll}</Button>
+              </div>
+            )}
             {total !== undefined && total <= CHECKLIST_MAX_VIDEOS && !params.hasFilters && (
               <GettingStarted total={total} firstReady={firstReady} variant="card" />
             )}
@@ -164,7 +189,7 @@ function Library() {
                 <ul className={GRID_CLASSES} aria-label={t.library.title}>
                   {assets.map((asset) => (
                     <li key={asset.id} className="min-w-0">
-                      <AssetCard asset={asset} views={views(asset.id)} onOpen={remember} />
+                      <AssetCard asset={asset} views={views(asset)} onOpen={remember} />
                     </li>
                   ))}
                   {showDropCard && <li><DropCard /></li>}
@@ -177,15 +202,12 @@ function Library() {
               )}
             </div>
 
-            {capped && (
-              <p className="mt-4 text-[13px] text-fg-subtle">{t.library.sortCapped.replace('{count}', String(assets.length))}</p>
-            )}
             {list.isError && (
               <p role="alert" className="mt-4 text-[13px] font-semibold text-danger">{t.library.refreshFailed}</p>
             )}
-            {list.hasNextPage && (
+            {hasMore && (
               <div className="mt-8 flex justify-center">
-                <Button onClick={() => list.fetchNextPage()} loading={list.isFetchingNextPage}>{t.library.loadMore}</Button>
+                <Button onClick={showMore} loading={list.isFetchingNextPage}>{t.library.loadMore}</Button>
               </div>
             )}
           </>
@@ -199,8 +221,9 @@ function Library() {
           to="/videos/new"
           className={buttonClasses({
             variant: 'primary',
+            // Above the page, under the drawer, dialogs and menus (z-35, like the upload tray).
             // On a phone the upload tray takes the bottom of the screen: it wins.
-            className: cn('fixed bottom-4 right-4 z-[55] shadow-lg motion-safe:animate-slideUp sm:bottom-5 sm:right-5', uploads.items.length > 0 && 'max-sm:hidden'),
+            className: cn('fixed bottom-4 right-4 z-[35] shadow-lg motion-safe:animate-slideUp sm:bottom-5 sm:right-5', uploads.items.length > 0 && 'max-sm:hidden'),
           })}
         >
           <IconPlus size={16} />

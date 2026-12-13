@@ -143,8 +143,9 @@ export function AssetActionsProvider({ children }: { children: ReactNode }) {
           title={t.library.deleteTitle}
           description={
             <>
-              <p>{t.library.deleteBody.replace('{title}', toDelete.title)}</p>
-              {MOVING_FOR_DELETE.has(toDelete.status) && <p className="mt-2 font-semibold text-warning">{t.library.deleteWhileProcessing}</p>}
+              {/* Spans: the dialog also renders this text inside a <p> for screen readers. */}
+              <span className="block">{t.library.deleteBody.replace('{title}', toDelete.title)}</span>
+              {MOVING_FOR_DELETE.has(toDelete.status) && <span className="mt-2 block font-semibold text-warning">{t.library.deleteWhileProcessing}</span>}
             </>
           }
           confirmLabel={t.library.deleteConfirm}

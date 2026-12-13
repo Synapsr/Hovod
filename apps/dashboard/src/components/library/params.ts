@@ -16,12 +16,7 @@ export type SortKey = (typeof SORT_KEYS)[number];
 
 export type ViewMode = 'grid' | 'list';
 
-/** API statuses behind each tab. "Processing" covers everything still on its way to ready. */
-export const STATUS_QUERY: Record<Exclude<StatusFilter, 'all'>, string[]> = {
-  ready: ['ready'],
-  processing: ['created', 'uploaded', 'queued', 'processing'],
-  error: ['error'],
-};
+export { STATUS_QUERY } from './counts.js';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const VIEW_KEY_PREFIX = 'hovod_library_view_';

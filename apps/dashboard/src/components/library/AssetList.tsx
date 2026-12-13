@@ -2,15 +2,16 @@ import { Link } from 'react-router-dom';
 import { useT } from '../../lib/i18n/index.js';
 import { formatTime } from '../../lib/helpers.js';
 import type { Asset } from '../../lib/types.js';
-import { IconChevronDown, IconChevronsUpDown, StatusBadge, cn } from '../ui/index.js';
+import { IconChevronDown, IconChevronsUpDown, cn } from '../ui/index.js';
 import { AssetMenu } from './AssetMenu.js';
-import { PosterState, StatusLine, useAssetState, viewsLabel } from './AssetState.js';
+import { LibraryStatus, PosterState, StatusLine, useAssetState, viewsLabel } from './AssetState.js';
 import { Poster } from './Poster.js';
 import type { SortKey } from './params.js';
+import type { ListAsset } from './queries.js';
 
 interface AssetListProps {
-  assets: Asset[];
-  views: (assetId: string) => number | undefined;
+  assets: ListAsset[];
+  views: (asset: ListAsset) => number | undefined;
   sort: SortKey;
   onSort: (sort: SortKey) => void;
   onOpen: () => void;
@@ -28,7 +29,7 @@ export function AssetList({ assets, views, sort, onSort, onOpen }: AssetListProp
             <SortHeader label={t.library.columnVideo} active={sort === 'title'} direction="asc" onClick={() => onSort('title')} className="pl-3 sm:pl-4" />
             <th scope="col" className="hidden w-[11rem] px-3 py-2.5 md:table-cell">{t.library.columnStatus}</th>
             <SortHeader label={t.library.columnDuration} active={sort === 'duration'} direction="desc" onClick={() => onSort('duration')} className="hidden w-[6.5rem] sm:table-cell" />
-            <th scope="col" className="hidden w-[7rem] px-3 py-2.5 lg:table-cell">{t.library.columnViews}</th>
+            <th scope="col" className="hidden w-[8.5rem] px-3 py-2.5 lg:table-cell">{t.library.columnViews}</th>
             <SortHeader
               label={t.library.columnAdded}
               active={sort === 'newest' || sort === 'oldest'}
@@ -41,7 +42,7 @@ export function AssetList({ assets, views, sort, onSort, onOpen }: AssetListProp
         </thead>
         <tbody className="divide-y divide-border">
           {assets.map((asset) => (
-            <AssetRow key={asset.id} asset={asset} views={views(asset.id)} onOpen={onOpen} />
+            <AssetRow key={asset.id} asset={asset} views={views(asset)} onOpen={onOpen} />
           ))}
         </tbody>
       </table>
@@ -93,7 +94,7 @@ function AssetRow({ asset, views, onOpen }: { asset: Asset; views: number | unde
         </div>
       </td>
       <td className="hidden px-3 py-2.5 md:table-cell">
-        <StatusBadge status={asset.status} appearance="inline" percent={asset.status === 'processing' ? state.percent : undefined} />
+        <LibraryStatus status={asset.status} percent={state.percent} />
         {state.upload?.phase === 'uploading' ? (
           <p className="mt-0.5 font-mono text-xs tabular-nums text-fg-subtle">{t.library.uploading} {Math.floor(state.upload.percent)}%</p>
         ) : asset.status === 'error' && asset.errorMessage ? (

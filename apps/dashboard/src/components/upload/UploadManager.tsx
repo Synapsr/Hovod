@@ -188,6 +188,8 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      // Cancelled during the import (the request itself cannot be aborted): stop here.
+      if (controller.signal.aborted) throw new DOMException('Upload aborted', 'AbortError');
       step = 'process';
       patch(id, { phase: 'starting', percent: 100, error: null, failedAt: null, secondsLeft: 0 });
       await api(`/v1/assets/${assetId}/process`, {

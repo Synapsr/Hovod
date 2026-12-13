@@ -8,6 +8,8 @@ import { sortAssets } from '../src/components/library/sort.ts';
 import { plural } from '../src/components/library/plural.ts';
 import { createTransferMeter } from '../src/components/upload/transfer.ts';
 import { isImportableUrl, isVideoSitePage } from '../src/components/upload/url.ts';
+import { MAX_TITLE_LENGTH, clampTitle, titleFromFileName, titleFromUrl } from '../src/components/upload/title.ts';
+import { NOT_READY, SORT_PARAM, STATUS_QUERY, countFromRows, readCounts } from '../src/components/library/counts.ts';
 import type { Asset } from '../src/lib/types.ts';
 
 test('progress: nothing to show before processing, 100 once ready', () => {
@@ -105,4 +107,42 @@ test('import URLs: only http(s) files, never video site pages', () => {
   assert.equal(isVideoSitePage('https://youtu.be/x'), true);
   assert.equal(isVideoSitePage('https://player.vimeo.com/video/1'), true);
   assert.equal(isVideoSitePage('https://cdn.example.com/a.mp4'), false);
+});
+
+test('import titles: a lone % never throws, escapes are decoded when valid', () => {
+  assert.equal(titleFromUrl('https://example.com/100%video.mp4', 'Imported video'), '100%video');
+  assert.equal(titleFromUrl('https://example.com/my%20clip.mov', 'Imported video'), 'my clip');
+  assert.equal(titleFromUrl('https://example.com/a%E0%A4%A.mp4', 'Imported video'), 'a%E0%A4%A');
+  assert.equal(titleFromUrl('https://example.com/', 'Imported video'), 'Imported video');
+  assert.equal(titleFromUrl('https://example.com/videos/', 'Imported video'), 'videos');
+  assert.equal(titleFromUrl('not a url', 'Imported video'), 'Imported video');
+});
+
+test('titles: derived titles fit the API limit without splitting a character', () => {
+  const long = `${'a'.repeat(300)}.mp4`;
+  assert.equal(titleFromUrl(`https://example.com/${long}`, 'x').length, MAX_TITLE_LENGTH);
+  assert.equal(titleFromFileName(long).length, MAX_TITLE_LENGTH);
+  assert.equal(titleFromFileName('holiday.final.mp4'), 'holiday.final');
+  // 254 ASCII characters then an emoji (2 code units): the emoji does not fit and is not cut in half.
+  const clamped = clampTitle(`${'b'.repeat(254)}🎬🎬`);
+  assert.equal(clamped, 'b'.repeat(254));
+  assert.equal(clampTitle('  short  '), 'short');
+});
+
+test('tabs: unfinished uploads are never counted as processing or ready', () => {
+  assert.deepEqual([...STATUS_QUERY.processing], ['uploaded', 'queued', 'processing']);
+  assert.ok(NOT_READY.includes('created'));
+  const counts = countFromRows(10, [
+    { status: 'created' }, { status: 'created' }, { status: 'uploaded' }, { status: 'processing' }, { status: 'error' },
+  ]);
+  assert.deepEqual(counts, { all: 10, ready: 5, processing: 2, error: 1, waiting: 2 });
+});
+
+test('tabs: server counts are used only when complete', () => {
+  assert.deepEqual(readCounts({ all: 7, ready: 4, processing: 1, error: 1, waiting: 1 }), { all: 7, ready: 4, processing: 1, error: 1, waiting: 1 });
+  assert.deepEqual(readCounts({ all: 7, ready: 4, processing: 1, error: 1 }), { all: 7, ready: 4, processing: 1, error: 1, waiting: 1 });
+  assert.equal(readCounts(undefined), null);
+  assert.equal(readCounts({ all: 7, ready: '4', processing: 1, error: 1 }), null);
+  assert.equal(readCounts({ all: 7, ready: 4, processing: -1, error: 1 }), null);
+  assert.deepEqual(SORT_PARAM, { newest: '-created_at', oldest: 'created_at', title: 'title', duration: '-duration' });
 });
