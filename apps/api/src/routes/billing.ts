@@ -17,7 +17,7 @@ import {
   releaseStripeEvent,
   handleStripeEvent,
 } from '../services/billing.js';
-import { getOrgEntitlement, invalidateEntitlement } from '../services/entitlements.js';
+import { getOrgEntitlement } from '../services/entitlements.js';
 import { BODY_LIMITS, useRawBufferParser } from '../services/body-limit.js';
 import { users } from '@hovod/db';
 
@@ -76,6 +76,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const body = checkoutBody.parse(request.body);
     const org = await loadOrg(request.orgId!);
 
+    // Cheap early answer; startCheckout() decides again under the org lock.
     if (org.subscriptionStatus && SUBSCRIBED_STATUSES.includes(org.subscriptionStatus)) {
       throw new AppError(409, 'This organization already has a subscription — manage it from the billing portal', 'already_subscribed');
     }
@@ -84,12 +85,8 @@ export async function billingRoutes(app: FastifyInstance) {
       .from(users).where(eq(users.id, request.userId!)).limit(1);
     if (!me) throw new AppError(401, 'Account not found');
 
+    // Also records the chosen plan, in the same locked decision as the session.
     const checkout = await startCheckout(org, body.plan, { email: me.email, name: me.name, userId: request.userId }, { expectTrial: body.expectTrial });
-    // Remember the plan the user picked so the paywall / limits know it before activation.
-    if (org.plan !== body.plan) {
-      await db.update(organizations).set({ plan: body.plan }).where(eq(organizations.id, org.id));
-      invalidateEntitlement(org.id);
-    }
 
     return { data: { checkoutUrl: checkout.url, url: checkout.url, trial: checkout.trial } };
   });
@@ -106,10 +103,13 @@ export async function billingRoutes(app: FastifyInstance) {
       || (!!sessionCustomer && sessionCustomer === org.stripeCustomerId);
     if (!belongsToOrg) throw new AppError(403, 'This checkout session belongs to another organization');
 
-    // Re-read from Stripe under the org lock; a session opened for this org may replace an ended subscription.
+    // Re-read from Stripe under the org lock. Only the org's current authorized
+    // session may replace a live subscription; a superseded one is ignored.
     const subscriptionId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id ?? null;
     if (subscriptionId) {
-      await syncSubscription(subscriptionId, new Date(), { checkoutOrgId: session.client_reference_id === org.id ? org.id : null });
+      await syncSubscription(subscriptionId, new Date(), {
+        checkout: { orgId: session.client_reference_id === org.id ? org.id : null, sessionId: session.id },
+      });
     }
 
     const entitlement = await getOrgEntitlement(org.id);
@@ -131,7 +131,8 @@ export async function billingRoutes(app: FastifyInstance) {
       throw new AppError(409, 'The plan of this organization changed — review it before starting the subscription', 'plan_changed');
     }
 
-    const result = await endTrialNow({ id: org.id, stripeCustomerId: org.stripeCustomerId, stripeSubscriptionId: org.stripeSubscriptionId });
+    // The confirmed plan is checked again against Stripe's current price before anything is billed.
+    const result = await endTrialNow({ id: org.id, stripeCustomerId: org.stripeCustomerId, stripeSubscriptionId: org.stripeSubscriptionId }, body.plan);
 
     const entitlement = await getOrgEntitlement(org.id);
     return {

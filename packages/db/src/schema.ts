@@ -290,25 +290,33 @@ export const passwordResets = mysqlTable('password_resets', {
 
 /**
  * One free trial per owner, ever (migration 0009). Reserved when a Checkout with
- * a trial opens, released only once Stripe says that session expired, consumed
- * when a trialing subscription is mirrored. Outlives the org and its customer.
+ * a trial opens (with that session's id and expiry), released only once Stripe
+ * says that session expired, consumed when a trialing subscription is mirrored.
+ * Outlives the org and its customer.
  */
 export const trialClaims = mysqlTable('trial_claims', {
   ownerId: varchar('owner_id', { length: 36 }).primaryKey(),
   orgId: varchar('org_id', { length: 36 }).notNull(),
   checkoutSessionId: varchar('checkout_session_id', { length: 255 }),
+  expiresAt: timestamp('expires_at'),
   consumedAt: timestamp('consumed_at'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (table) => ({
   orgIdIdx: index('idx_trial_claims_org_id').on(table.orgId),
 }));
 
-/** The open Checkout session of an org — at most one, reused while it is open. */
+/**
+ * The last Checkout session an org authorized (one row per org, `CHECKOUT_STATUS`):
+ * `open` while its URL may be paid, `completing` once Stripe reports it complete
+ * with `subscriptionId`, `mirrored` once that subscription is tracked.
+ */
 export const checkoutReservations = mysqlTable('checkout_reservations', {
   orgId: varchar('org_id', { length: 36 }).primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
   sessionId: varchar('session_id', { length: 255 }).notNull(),
   plan: varchar('plan', { length: 32 }).notNull(),
   trial: tinyint('trial').notNull().default(0),
+  status: varchar('status', { length: 16 }).notNull().default('open'),
+  subscriptionId: varchar('subscription_id', { length: 255 }),
   expiresAt: timestamp('expires_at'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });

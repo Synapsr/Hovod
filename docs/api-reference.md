@@ -457,7 +457,9 @@ PUT  <uploadUrl>                  (raw file body, Content-Type: video/mp4)
 POST /v1/assets/:id/upload-complete → { id, status: "uploaded" }
 ```
 
-The URL is valid for 1 hour. `upload-complete` `HEAD`s the object before promoting the asset, so a failed upload answers `400` instead of queueing a broken job.
+The URL is valid for 1 hour and writes to a staging object (`sourceKey`, under `uploads/`). `upload-complete` copies it to a new key that no URL can write, counts that copy at its real size and moves the asset to `uploaded`, all at once: a failed upload answers `400` instead of queueing a broken job, and replaying the URL afterwards cannot change the source. Confirm within 6 hours: an unconfirmed staging object is deleted after that.
+
+Uploading is only possible while the asset is `created`: `upload-url` and `upload-complete` answer `409` once it has a source (a repeated confirmation changes nothing). In cloud mode, a source that does not fit in the plan's storage answers `402` `storage_limit` and is deleted.
 
 ### 2. S3 multipart (large, resumable)
 
@@ -469,7 +471,7 @@ POST /v1/assets/:id/multipart/complete      { uploadId, parts: [{ PartNumber, ET
 POST /v1/assets/:id/multipart/abort         { uploadId }                     → { id, aborted: true }
 ```
 
-`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. `complete` sorts the parts, verifies the assembled object exists and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Always `abort` an upload you give up on so storage stops holding the parts.
+`partSize` is 16 MiB; every part but the last must be exactly that size (S3 requires ≥ 5 MiB). Up to 10 000 parts. Each upload writes its own key. `complete` sorts the parts, verifies the assembled object exists, counts its real size and sets the status to `uploaded`; a failure answers `400` and the upload can be retried. Like the presigned path, `create`, `part-url` and `complete` answer `409` once the asset has a source, and an upload that does not fit answers `402` `storage_limit`. Always `abort` an upload you give up on so storage stops holding the parts; uploads left unfinished for 7 days are aborted by the worker.
 
 The dashboard's implementation (`apps/dashboard/src/lib/upload.ts`) uploads 3 parts in parallel, retries each part up to 3 times with a fresh presigned URL, and resumes from the parts it recorded in `sessionStorage`.
 
@@ -777,10 +779,10 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 
 | Endpoint | Method | Who | Description |
 |----------|--------|-----|-------------|
-| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial? }` → `{ checkoutUrl, url, trial }`. The paywall's retry path. One open Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first. `409` `already_subscribed` when the org is `active`, `trialing` or `past_due` (or its open session was paid meanwhile) — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
-| `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan, trial }`. Called on the Checkout return so activation does not wait for the webhook. `403` when the session belongs to another organization |
+| `/v1/billing/checkout` | `POST` | any member | `{ plan, expectTrial? }` → `{ checkoutUrl, url, trial }`. The paywall's retry path. One authorized Checkout per organization: a repeated call for the same plan returns the same session, another plan expires it first — and only once Stripe confirms it, otherwise `502` `stripe_unavailable` and the open session is kept (retry). `409` `already_subscribed` when the org is `active`, `trialing` or `past_due`, or its session was paid and is being confirmed — use the portal instead. `409` `trial_unavailable` when `expectTrial: true` and the trial can no longer be given — nothing is created |
+| `/v1/billing/sync` | `POST` | any member | `{ sessionId }` → `{ status, entitlement, plan, trial }`. Called on the Checkout return so activation does not wait for the webhook. Only the organization's current Checkout session may replace a live subscription; a superseded session is answered with the current state. `403` when the session belongs to another organization |
 | `/v1/billing/portal` | `POST` | owner, admin | → `{ url }` — a Stripe customer-portal session (change plan, card, invoices, cancel). `400` `no_billing_account` before the first checkout |
-| `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first and must belong to that organization. `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |
+| `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first: it must belong to that organization and its current price must be `plan`'s, otherwise the organization is refreshed from Stripe and the answer is `409` `plan_changed` (confirm again). `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |
 | `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
 Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.

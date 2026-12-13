@@ -13,7 +13,7 @@ const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const {
   usageMonthKey, usageResetDate, storageLimitBytes, quotaReached, quotaWouldExceed, quotaMessage, PLAN_LIMITS, GRACE_DAYS,
   TRIAL, TRIAL_DAYS_DEFAULT, isTrialing, limitsForSubscription, trialQuotaMessage, minutesQuotaRefusal,
-  subscriptionMode, modeAllowsWrites, storageLimitMessage,
+  subscriptionMode, modeAllowsWrites, storageLimitMessage, isDeadlock, withDeadlockRetry, DEADLOCK_ATTEMPTS,
 } = await import(path.join(PKG_ROOT, 'dist', 'index.js'));
 
 test('month key is UTC YYYY-MM', () => {
@@ -125,4 +125,23 @@ test('one state machine for the API guard and the worker', () => {
 test('storage refusal is worded for the trial', () => {
   assert.equal(storageLimitMessage(10, true), 'Free-trial storage limit reached (10 GB). This is a free-trial limit: start your paid subscription now to lift it.');
   assert.equal(storageLimitMessage(50, false), 'Storage limit reached (50 GB). Delete videos or upgrade your plan.');
+});
+
+test('a deadlocked transaction is retried a bounded number of times, nothing else is', async () => {
+  const deadlock = () => Object.assign(new Error('Deadlock found when trying to get lock'), { errno: 1213, code: 'ER_LOCK_DEADLOCK' });
+  assert.equal(isDeadlock(deadlock()), true);
+  assert.equal(isDeadlock(new Error('wrapped', { cause: deadlock() })), true);
+  assert.equal(isDeadlock(Object.assign(new Error('Lock wait timeout'), { errno: 1205 })), false);
+
+  let calls = 0;
+  assert.equal(await withDeadlockRetry(async () => { calls += 1; if (calls < 3) throw deadlock(); return 'done'; }), 'done');
+  assert.equal(calls, 3);
+
+  calls = 0;
+  await assert.rejects(withDeadlockRetry(async () => { calls += 1; throw deadlock(); }), { errno: 1213 });
+  assert.equal(calls, DEADLOCK_ATTEMPTS);
+
+  calls = 0;
+  await assert.rejects(withDeadlockRetry(async () => { calls += 1; throw new Error('quota'); }), /quota/);
+  assert.equal(calls, 1);
 });

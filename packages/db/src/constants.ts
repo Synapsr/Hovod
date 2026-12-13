@@ -59,6 +59,12 @@ export type JobType = (typeof JOB_TYPE)[keyof typeof JOB_TYPE];
 /** S3 path conventions */
 export const S3_PATHS = {
   SOURCES_PREFIX: 'sources',
+  /**
+   * Presigned single-PUT uploads land here (`uploads/{assetId}/{attempt}.mp4`) and
+   * are copied to an immutable key under `sources/{assetId}/` once confirmed.
+   * Anything left here past the upload TTL is abandoned and swept.
+   */
+  UPLOADS_PREFIX: 'uploads',
   PLAYBACK_PREFIX: 'playback',
   MASTER_PLAYLIST: 'master.m3u8',
   THUMBNAIL: 'thumbnail.jpg',
@@ -233,6 +239,21 @@ export const SUBSCRIPTION_STATUS = {
 } as const;
 
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUS)[keyof typeof SUBSCRIPTION_STATUS];
+
+/**
+ * State of an organization's last authorized Checkout session
+ * (`checkout_reservations.status`, see docs/cloud.md "Checkout state machine").
+ */
+export const CHECKOUT_STATUS = {
+  /** The session's URL was handed out and may still be paid. */
+  OPEN: 'open',
+  /** Stripe reports the session complete; its subscription is not mirrored yet. */
+  COMPLETING: 'completing',
+  /** The subscription it produced is mirrored (or ended before it could be). */
+  MIRRORED: 'mirrored',
+} as const;
+
+export type CheckoutStatus = (typeof CHECKOUT_STATUS)[keyof typeof CHECKOUT_STATUS];
 
 /** What an organization is currently allowed to do (see apps/api/src/services/entitlements.ts). */
 export const ENTITLEMENT_MODE = {

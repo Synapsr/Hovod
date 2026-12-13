@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { eq, and, gt, isNull, sql } from 'drizzle-orm';
+import { eq, and, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import {
@@ -13,6 +13,7 @@ import {
   PLAN,
   TOKEN_TTL,
   assertPublicHttpUrl,
+  withDeadlockRetry,
   BlockedUrlError,
   type Plan,
 } from '@hovod/db';
@@ -86,12 +87,15 @@ async function countPendingInvitations(orgId: string, exec: Executor = db): Prom
  * Run `fn` in a transaction holding the organization row lock, so a limit
  * check (count) and the insert it guards cannot interleave with another
  * request doing the same: parallel creates cannot overshoot a plan limit.
+ * Inside, read with plain selects (the lock already serialises the org) and
+ * write by primary key, so no gap lock is shared with other organizations.
+ * `fn` must only touch the database: a deadlock runs it again.
  */
 export async function withOrgLock<T>(orgId: string, fn: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<T>): Promise<T> {
-  return db.transaction(async (tx) => {
+  return withDeadlockRetry(() => db.transaction(async (tx) => {
     await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, orgId)).for('update');
     return fn(tx);
-  });
+  }));
 }
 
 /** Org projection shared by the list / detail endpoints (no Stripe ids, no webhook secret). */
@@ -402,9 +406,16 @@ export async function orgRoutes(app: FastifyInstance) {
     const expiresAt = new Date(Date.now() + TOKEN_TTL.INVITATION_DAYS * 86_400_000);
 
     await withOrgLock(orgId, async (tx) => {
-      // A fresh invitation replaces any open one for the same address.
-      await tx.delete(orgInvitations)
+      // A fresh invitation replaces any open one for the same address: found with
+      // a plain read under the org lock, deleted by primary key only when there is
+      // one (a DELETE by org and email would gap-lock the index that every other
+      // organization's first invitation is inserted into).
+      const replaced = await tx.select({ id: orgInvitations.id })
+        .from(orgInvitations)
         .where(and(eq(orgInvitations.orgId, orgId), eq(orgInvitations.email, body.email), isNull(orgInvitations.acceptedAt)));
+      if (replaced.length > 0) {
+        await tx.delete(orgInvitations).where(inArray(orgInvitations.id, replaced.map((row) => row.id)));
+      }
 
       // Plan limit: members + open invitations (cloud only), under the org lock.
       if (entitlement.limits) {

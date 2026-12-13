@@ -53,6 +53,16 @@ export function getSourceKey(assetId: string, attemptId?: string): string {
   return `${S3_PATHS.SOURCES_PREFIX}/${assetId}/${attemptId ? `input.${attemptId}.mp4` : 'input.mp4'}`;
 }
 
+/**
+ * Where a presigned single-PUT upload lands (`uploads/<asset>/<attempt>.mp4`).
+ * The URL can be replayed until it expires, so this object is never the
+ * source: `upload-complete` copies it to a fresh {@link getSourceKey} key that
+ * no URL can write, and the periodic sweep removes what is left here.
+ */
+export function getUploadStagingKey(assetId: string, attemptId: string): string {
+  return `${S3_PATHS.UPLOADS_PREFIX}/${assetId}/${attemptId}.mp4`;
+}
+
 /* ─── Keyset pagination ──────────────────────────────────── */
 
 /** Position in the `(created_at DESC, id DESC)` ordering of a list page. */

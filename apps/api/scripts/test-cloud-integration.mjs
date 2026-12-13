@@ -24,7 +24,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
-import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Redis } from 'ioredis';
 
 if (!process.env.HOVOD_TEST_STACK) {
@@ -744,6 +744,108 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 402); assert.equal(r.json.code, 'encoding_limit'); assert.match(r.json.error, /Monthly encoding quota reached \(2000 min\)\. Resets on \d{4}-\d{2}-01\./);
     ok(`encoding quota reached → 402 { code: encoding_limit } ("${r.json.error}")`);
     await c.query("DELETE FROM usage_monthly WHERE org_id = ?", [o2.id]);
+
+    // Upload accounting against the real bucket: presigned single PUT and multipart.
+    const s3 = new S3Client({ region: 'us-east-1', endpoint: S3_ENDPOINT, forcePathStyle: true, credentials: { accessKeyId: BASE_ENV.S3_ACCESS_KEY_ID, secretAccessKey: BASE_ENV.S3_SECRET_ACCESS_KEY } });
+    const objectSize = async (key) => {
+      try { return (await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key }))).ContentLength; } catch { return null; }
+    };
+    const objectCount = async (prefix) => ((await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix: prefix }))).Contents ?? []).length;
+    const assetRow = async (id) => (await c.query('SELECT status, storage_bytes, source_key FROM assets WHERE id = ?', [id]))[0][0];
+    const putBytes = (url, length) => fetch(url, { method: 'PUT', body: new Uint8Array(length), headers: { 'content-type': 'video/mp4' } });
+
+    r = await api(port, 'POST', '/v1/assets', { title: 'presigned' }, tokenA);
+    const pre = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-url`, {}, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const uploadUrl = r.json.data.uploadUrl;
+    assert.match(r.json.data.sourceKey, new RegExp(`^uploads/${pre}/`));
+    assert.equal((await putBytes(uploadUrl, 86_111)).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    let row = await assetRow(pre);
+    assert.equal(row.status, 'uploaded'); assert.equal(Number(row.storage_bytes), 86_111);
+    assert.match(row.source_key, new RegExp(`^sources/${pre}/input\\.[\\w-]+\\.mp4$`));
+    assert.equal(await objectSize(row.source_key), 86_111);
+    assert.equal(await objectCount(`uploads/${pre}/`), 0);
+    ok('presigned upload → copied to a fresh source key, counted at its real size (86111 B), staging object removed');
+
+    // The URL stays usable for an hour: replaying it must not change the committed source.
+    assert.equal((await putBytes(uploadUrl, 1_000_000)).status, 200);
+    assert.equal(await objectSize(row.source_key), 86_111);
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 409);
+    assert.equal(Number((await assetRow(pre)).storage_bytes), 86_111);
+    ok('reusing the URL after confirmation cannot replace the source; confirming again → 409, bytes unchanged');
+
+    // A processed asset: a late confirmation never lowers what its outputs account for.
+    await c.query("UPDATE assets SET status = 'ready', storage_bytes = 392030 WHERE id = ?", [pre]);
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 409);
+    row = await assetRow(pre);
+    assert.equal(row.status, 'ready'); assert.equal(Number(row.storage_bytes), 392_030);
+    for (const step of ['upload-url', 'multipart/create']) {
+      r = await api(port, 'POST', `/v1/assets/${pre}/${step}`, {}, tokenA);
+      assert.equal(r.status, 409, step);
+    }
+    r = await api(port, 'POST', `/v1/assets/${pre}/multipart/complete`, { uploadId: 'x', parts: [{ PartNumber: 1, ETag: 'x' }] }, tokenA);
+    assert.equal(r.status, 409);
+    assert.equal(Number((await assetRow(pre)).storage_bytes), 392_030);
+    ok('ready asset: upload-complete, upload-url, multipart create / complete → 409, its 392030 B kept');
+
+    // Multipart: one part (the last one may be smaller than 5 MiB).
+    r = await api(port, 'POST', '/v1/assets', { title: 'multipart' }, tokenA);
+    const mp = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/create`, {}, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const { uploadId, key: mpKey } = r.json.data;
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/part-url`, { uploadId, partNumber: 1 }, tokenA);
+    const part = await putBytes(r.json.data.url, 120_000);
+    assert.equal(part.status, 200);
+    const parts = [{ PartNumber: 1, ETag: part.headers.get('etag') }];
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/complete`, { uploadId, parts }, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    row = await assetRow(mp);
+    assert.equal(row.status, 'uploaded'); assert.equal(Number(row.storage_bytes), 120_000); assert.equal(row.source_key, mpKey);
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/complete`, { uploadId, parts }, tokenA);
+    assert.equal(r.status, 409);
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/part-url`, { uploadId, partNumber: 2 }, tokenA);
+    assert.equal(r.status, 409);
+    assert.equal(Number((await assetRow(mp)).storage_bytes), 120_000); assert.equal(await objectSize(mpKey), 120_000);
+    ok('multipart: committed once at its real size (120000 B); a replayed completion or a new part URL → 409');
+
+    // Over the storage ceiling: refused, nothing kept.
+    const [[stored]] = await c.query('SELECT COALESCE(SUM(storage_bytes), 0) AS s FROM assets WHERE org_id = ?', [o2.id]);
+    await c.query("INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itfill', ?, 'fill', 'itfillpb', 'ready', ?)", [o2.id, 250_000_000_000 - Number(stored.s) - 500]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'over' }, tokenA);
+    const over = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${over}/upload-url`, {}, tokenA);
+    assert.equal((await putBytes(r.json.data.uploadUrl, 1_000)).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${over}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'storage_limit');
+    row = await assetRow(over);
+    assert.equal(row.status, 'created'); assert.equal(Number(row.storage_bytes), 0); assert.equal(row.source_key, null);
+    assert.equal(await objectCount(`uploads/${over}/`), 0); assert.equal(await objectCount(`sources/${over}/`), 0);
+    ok('an upload that does not fit → 402 storage_limit, the staging object and its copy deleted');
+    await c.query("DELETE FROM assets WHERE id = 'itfill'");
+
+    // Abandoned uploads: the worker's maintenance sweep removes them once past their TTL, never before.
+    const { sweepAbandonedUploads } = await import('../../worker/dist/maintenance.js');
+    r = await api(port, 'POST', '/v1/assets', { title: 'abandoned' }, tokenA);
+    const ab = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${ab}/upload-url`, {}, tokenA);
+    const abKey = r.json.data.sourceKey;
+    assert.equal((await putBytes(r.json.data.uploadUrl, 5_000)).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${ab}/multipart/create`, {}, tokenA);
+    const pendingUploads = async () => ((await s3.send(new ListMultipartUploadsCommand({ Bucket: S3_BUCKET }))).Uploads ?? [])
+      .filter((u) => u.Key?.startsWith(`sources/${ab}/`)).length;
+    assert.equal(await pendingUploads(), 1);
+    await sweepAbandonedUploads(s3, S3_BUCKET, new Date());
+    assert.equal(await objectSize(abKey), 5_000); assert.equal(await pendingUploads(), 1);
+    const swept = await sweepAbandonedUploads(s3, S3_BUCKET, new Date(Date.now() + 8 * 86_400_000));
+    assert.equal(await objectSize(abKey), null); assert.equal(await pendingUploads(), 0);
+    assert.ok(swept.stagingObjects >= 1 && swept.multipartUploads >= 1, JSON.stringify(swept));
+    ok('the maintenance sweep deletes abandoned staging objects and aborts unfinished multipart uploads, never fresh ones');
 
     // members limit (business: 10) — fill with pending invitations
     for (let i = 0; i < 9; i++) {

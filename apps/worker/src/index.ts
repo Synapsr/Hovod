@@ -22,6 +22,7 @@ import {
 } from '@hovod/db';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
+import { startMaintenance } from './maintenance.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
 import { detectHardware } from './hardware.js';
 import { ensureFreeSpace, sweepStaleJobDirs, JOB_DIR_PREFIX } from './scratch.js';
@@ -884,6 +885,10 @@ worker.on('stalled', (jobId) => {
 
 const analyticsWorker = createAnalyticsWorker(env.REDIS_URL);
 
+/* ─── Maintenance (expired reservations, abandoned uploads) ── */
+
+const maintenance = startMaintenance(db, s3, env.S3_BUCKET);
+
 /* ─── Lifecycle ───────────────────────────────────────────── */
 
 let shuttingDown = false;
@@ -897,6 +902,7 @@ async function shutdown(signal: string, exitCode = 0) {
     process.exit(exitCode || 1);
   }, 30_000);
   forceExit.unref();
+  maintenance.stop();
   try {
     await Promise.allSettled([worker.close(), analyticsWorker.close(), transcodeQueue.close()]);
   } finally {

@@ -38,7 +38,7 @@ globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
 }) as typeof fetch;
 
 const { db, pool } = await import('../src/db.js');
-const { users, organizations, usageMonthly, assets, trialClaims, GRACE_DAYS, PLAN_LIMITS, reserveUsage, settleUsage, releaseUsage, reserveStorage } = await import('@hovod/db');
+const { users, organizations, usageMonthly, usageReservations, assets, trialClaims, checkoutReservations, GRACE_DAYS, PLAN_LIMITS, reserveUsage, settleUsage, releaseUsage, reserveStorage, commitUploadedSource, sweepExpiredUsageReservations, RESERVATION_SWEEP_AFTER_MS } = await import('@hovod/db');
 const { eq } = await import('drizzle-orm');
 const billing = await import('../src/services/billing.js');
 const { getOrgEntitlement, clearEntitlementCache, LimitError } = await import('../src/services/entitlements.js');
@@ -56,6 +56,13 @@ type FakeSub = {
 const subs = new Map<string, FakeSub>();
 /** Subscription ids whose next retrieve() answers the state read now, but only after a delay (a slow refresh). */
 const slowRetrieves = new Map<string, number>();
+/** Subscription ids whose retrieve() fails with a transient error (Stripe unreachable). */
+const failingRetrieves = new Set<string>();
+/** Session ids whose expire() fails with a transient error while the session stays open. */
+const failingExpires = new Set<string>();
+/** Lifetime of the next Checkout sessions (Stripe's default is 24 h). */
+let sessionTtlSec = 86_400;
+const transient = () => Object.assign(new Error('An error occurred with our connection to Stripe.'), { type: 'StripeConnectionError' });
 /** Every Checkout / subscription-update call, with its idempotency key. */
 const checkoutCreates: { params: Record<string, any>; idempotencyKey?: string }[] = [];
 const subscriptionUpdates: { id: string; params: Record<string, any>; idempotencyKey?: string }[] = [];
@@ -70,6 +77,7 @@ const missing = (what: string, id: string) => Object.assign(new Error(`No such $
 const fakeStripe = {
   subscriptions: {
     retrieve: async (id: string) => {
+      if (failingRetrieves.has(id)) throw transient();
       const sub = subs.get(id);
       if (!sub) throw missing('subscription', id);
       const snapshot = structuredClone(sub);
@@ -101,7 +109,7 @@ const fakeStripe = {
         const n = checkoutCreates.length;
         const session: FakeSession = {
           id: `cs_${n}`, url: `https://checkout.example.test/${n}`, status: 'open',
-          expires_at: Math.floor(Date.now() / 1000) + 86_400, subscription: null,
+          expires_at: Math.floor(Date.now() / 1000) + sessionTtlSec, subscription: null,
           client_reference_id: params.client_reference_id, customer: params.customer, params,
         };
         sessions.set(session.id, session);
@@ -113,6 +121,7 @@ const fakeStripe = {
         return { ...session };
       },
       expire: async (id: string) => {
+        if (failingExpires.has(id)) throw transient();
         const session = sessions.get(id);
         if (!session) throw missing('checkout.session', id);
         if (session.status !== 'open') throw new Error('Only Checkout Sessions with a status of open can be expired.');
@@ -173,6 +182,7 @@ const PERIOD_END = Math.floor((NOW.getTime() + 30 * 86_400_000) / 1000);
 /* ─── Fixture ────────────────────────────────────────────── */
 
 async function cleanup() {
+  await pool.query('DELETE FROM users WHERE email LIKE ?', ['%@bt-invite.example.test']);
   await pool.query('DELETE FROM assets WHERE id LIKE ?', ['bt_%']);
   await pool.query('DELETE FROM organizations WHERE id LIKE ?', ['bt_%']);
   await pool.query('DELETE FROM trial_claims WHERE owner_id LIKE ?', ['bt_%']);
@@ -439,24 +449,39 @@ await assert.rejects(
 assert.equal(checkoutCreates.length, createsBeforeRefusal);
 ok('a paywall that promised a trial gets 409 trial_unavailable instead of a paid Checkout');
 
-completeSession(aBiz.url, 'sub_bt7');
-await billing.syncSubscription('sub_bt7', NOW, { checkoutOrgId: 'bt_o7' });
+const completed7 = completeSession(aBiz.url, 'sub_bt7');
+await billing.syncSubscription('sub_bt7', NOW, { checkout: { orgId: 'bt_o7', sessionId: completed7.id } });
 const [claim7] = await db.select().from(trialClaims).where(eq(trialClaims.ownerId, 'bt_u7'));
 assert.ok(claim7.consumedAt); assert.equal(claim7.orgId, 'bt_o7');
 assert.equal((await org('bt_o7')).subscriptionStatus, 'trialing');
-ok('completing the trial Checkout consumes the owner\'s trial');
+const [checkout7] = await db.select().from(checkoutReservations).where(eq(checkoutReservations.orgId, 'bt_o7'));
+assert.equal(checkout7.sessionId, completed7.id); assert.equal(checkout7.status, 'mirrored'); assert.equal(checkout7.subscriptionId, 'sub_bt7');
+ok('completing the trial Checkout consumes the owner\'s trial; the org\'s checkout is mirrored');
 
-// Abandoned: Stripe expires the session after 24 h; only then is the reservation released.
+// Abandoned: Stripe expires the session at its expiry; only then is the reservation released.
+// A's trial session lives 2 s here; B, opened meanwhile, gets a paid session.
+sessionTtlSec = 2;
 const abandoned = await billing.startCheckout(billingOrg('bt_o10', 'bt_u10'), 'pro', contactOf('bt_u10'), { trialDays: 14 });
+sessionTtlSec = 86_400;
 assert.equal(abandoned.trial, true);
-assert.equal((await billing.startCheckout(billingOrg('bt_o11', 'bt_u10'), 'pro', contactOf('bt_u10'), { trialDays: 14 })).trial, false);
+const paidB = await billing.startCheckout(billingOrg('bt_o11', 'bt_u10'), 'pro', contactOf('bt_u10'), { trialDays: 14 });
+assert.equal(paidB.trial, false);
+assert.equal(await billing.trialEligibleInDb('bt_o11', ['bt_u10']), false, 'A\'s open trial session holds the trial');
+const reusedB = await billing.startCheckout(billingOrg('bt_o11', 'bt_u10'), 'pro', contactOf('bt_u10'), { trialDays: 14 });
+assert.equal(reusedB.url, paidB.url); assert.equal(reusedB.trial, false);
+ok('while another org\'s trial session is open, the paid session is reused');
+await new Promise((resolve) => setTimeout(resolve, 2_200));
 [...sessions.values()].find((x) => x.url === abandoned.url)!.status = 'expired';
-await pool.query('DELETE FROM checkout_reservations WHERE org_id = ?', ['bt_o11']);
+assert.equal(await billing.trialEligibleInDb('bt_o11', ['bt_u10']), true, 'a claim past its session expiry no longer counts');
+ok('/me reports the trial available again once the other org\'s session is past its expiry');
 const retried = await billing.startCheckout(billingOrg('bt_o11', 'bt_u10'), 'pro', contactOf('bt_u10'), { trialDays: 14 });
 assert.equal(retried.trial, true);
+assert.notEqual(retried.url, paidB.url);
+assert.equal([...sessions.values()].find((x) => x.url === paidB.url)!.status, 'expired', 'the paid offer was expired at Stripe first');
+assert.equal(openSessionsOf('bt_o11').length, 1);
 const [claim10] = await db.select().from(trialClaims).where(eq(trialClaims.ownerId, 'bt_u10'));
-assert.equal(claim10.orgId, 'bt_o11');
-ok('an abandoned Checkout releases the trial only once Stripe says the session expired');
+assert.equal(claim10.orgId, 'bt_o11'); assert.equal(claim10.consumedAt, null);
+ok('an expired owner claim is reconciled before a paid offer is reused: the paid session gives way to a trial');
 
 // Concurrent: two orgs of one owner, two plans of one org.
 const parallelOrgs = await Promise.all([
@@ -537,16 +562,16 @@ ok('API key / member 402 messages worded for the trial');
 /* 15. Start paying now: bound to the org, re-read, trial_end=now → active, plan limits */
 const updatesBefore = subscriptionUpdates.length;
 await assert.rejects(
-  billing.endTrialNow({ id: 'bt_o4', stripeCustomerId: 'cus_bt4', stripeSubscriptionId: 'sub_bt3' }),
+  billing.endTrialNow({ id: 'bt_o4', stripeCustomerId: 'cus_bt4', stripeSubscriptionId: 'sub_bt3' }, 'business'),
   (err: { statusCode?: number; code?: string }) => err.statusCode === 409 && err.code === 'subscription_mismatch',
 );
 assert.equal(subscriptionUpdates.length, updatesBefore);
 ok('a subscription of another organization is never converted');
 
-r = await billing.endTrialNow({ id: 'bt_o3', stripeCustomerId: 'cus_bt3', stripeSubscriptionId: 'sub_bt3' });
+r = await billing.endTrialNow({ id: 'bt_o3', stripeCustomerId: 'cus_bt3', stripeSubscriptionId: 'sub_bt3' }, 'business');
 assert.equal(subscriptionUpdates.length, updatesBefore + 1);
 assert.equal(subscriptionUpdates.at(-1)?.params.trial_end, 'now');
-assert.equal(subscriptionUpdates.at(-1)?.idempotencyKey, 'end-trial:sub_bt3');
+assert.equal(subscriptionUpdates.at(-1)?.idempotencyKey, 'end-trial:sub_bt3:price_biz_test');
 assert.equal(r?.status, 'active'); assert.equal(r?.activated, false);
 ent = await getOrgEntitlement('bt_o3');
 assert.equal(ent.mode, 'active'); assert.equal(ent.trial, null);
@@ -559,7 +584,7 @@ ok('after the trial, usage is monthly again and encoding is allowed');
 assert.equal(sentEmails.length, emailsBefore + 1); ok('no second welcome email at conversion');
 
 await assert.rejects(
-  billing.endTrialNow({ id: 'bt_o3', stripeCustomerId: 'cus_bt3', stripeSubscriptionId: 'sub_bt3' }),
+  billing.endTrialNow({ id: 'bt_o3', stripeCustomerId: 'cus_bt3', stripeSubscriptionId: 'sub_bt3' }, 'business'),
   (err: { statusCode?: number; code?: string }) => err.statusCode === 409 && err.code === 'not_trialing',
 );
 assert.equal(subscriptionUpdates.length, updatesBefore + 1);
@@ -570,7 +595,9 @@ const Fastify = (await import('fastify')).default;
 const { registerErrorHandler } = await import('../src/middleware/error-handler.js');
 const { billingRoutes } = await import('../src/routes/billing.js');
 const { orgRoutes } = await import('../src/routes/orgs.js');
-const { orgMembers } = await import('@hovod/db');
+const { invitationRoutes } = await import('../src/routes/invitations.js');
+const { hashToken } = await import('../src/routes/auth.js');
+const { orgMembers, orgInvitations } = await import('@hovod/db');
 const app = Fastify();
 registerErrorHandler(app);
 app.addHook('onRequest', async (request) => {
@@ -580,6 +607,7 @@ app.addHook('onRequest', async (request) => {
 });
 await app.register(billingRoutes);
 await app.register(orgRoutes);
+await app.register(invitationRoutes);
 await app.ready();
 
 await db.insert(users).values([
@@ -637,13 +665,22 @@ assert.equal(o.stripeSubscriptionId, 'sub_bt30b'); assert.equal(o.subscriptionSt
 assert.equal((await getOrgEntitlement('bt_o30')).mode, 'active');
 ok('a delayed deletion of the predecessor does not displace the active subscription');
 
-subs.set('sub_bt30c', sub30('sub_bt30c', 'trialing'));
-assert.equal(await billing.syncSubscription('sub_bt30c', NOW), null);
+subs.set('sub_bt30x', sub30('sub_bt30x', 'trialing'));
+assert.equal(await billing.syncSubscription('sub_bt30x', NOW), null);
 assert.equal((await org('bt_o30')).stripeSubscriptionId, 'sub_bt30b');
 ok('another live subscription not coming from this org\'s Checkout is ignored');
-await billing.syncSubscription('sub_bt30c', NOW, { checkoutOrgId: 'bt_o30' });
+
+// An unpaid subscription (not ended, not live) lets the paywall open a Checkout;
+// the subscription that session produces replaces it.
+subs.set('sub_bt30b', sub30('sub_bt30b', 'unpaid'));
+await billing.syncSubscription('sub_bt30b', NOW);
+customers.set('cus_o30', { id: 'cus_o30' });
+const resub30 = await billing.startCheckout(billingOrg('bt_o30', 'bt_u30'), 'pro', contactOf('bt_u30'), { trialDays: 0 });
+const session30 = completeSession(resub30.url, 'sub_bt30c');
+subs.set('sub_bt30c', { ...subs.get('sub_bt30c')!, status: 'trialing' });
+await billing.handleStripeEvent({ id: 'evt_bt_30c', type: 'checkout.session.completed', data: { object: { id: session30.id, client_reference_id: 'bt_o30', subscription: 'sub_bt30c' } } } as never);
 assert.equal((await org('bt_o30')).stripeSubscriptionId, 'sub_bt30c');
-ok('the subscription of the org\'s own completed Checkout is bound');
+ok('the subscription of the org\'s current authorized Checkout session is bound');
 
 // A refresh that read Stripe before a newer state must not land after it.
 slowRetrieves.set('sub_bt30c', 200);
@@ -705,8 +742,12 @@ const claims = await Promise.all([
 ]);
 assert.equal(claims.filter((c) => c.ok).length, 1);
 ok('two outputs published together cannot both take the last bytes');
-await assert.rejects(usage.accountUploadedSource('bt_o40', 'bt_a3', 2000), (err: { code?: string }) => err.code === 'storage_limit');
-ok('an uploaded source that does not fit is refused (402 storage_limit) before it is processed');
+const [a3Before] = await db.select().from(assets).where(eq(assets.id, 'bt_a3'));
+const tooBig = await commitUploadedSource(db, { orgId: 'bt_o40', assetId: 'bt_a3', sourceKey: 'sources/bt_a3/input.x.mp4', bytes: 2000 });
+assert.equal(tooBig.ok, false); assert.equal((tooBig as { reason: string }).reason, 'storage');
+const [a3] = await db.select().from(assets).where(eq(assets.id, 'bt_a3'));
+assert.equal(a3.status, 'created'); assert.equal(a3.storageBytes, a3Before.storageBytes); assert.equal(a3.sourceKey, null);
+ok('an uploaded source that does not fit is refused before it is processed, nothing recorded');
 
 /* 19. API keys and invitations: limits hold under parallel requests */
 const keyResponses = await Promise.all(Array.from({ length: 8 }, (_, i) => app.inject({
@@ -720,6 +761,219 @@ const inviteResponses = await Promise.all(Array.from({ length: 8 }, (_, i) => ap
 })));
 assert.equal(inviteResponses.filter((x) => x.statusCode === 201).length, PLAN_LIMITS.trial.members - 1, inviteResponses.map((x) => x.statusCode).join(','));
 ok('8 parallel invitations on a 2-member trial → exactly 1 (owner + 1 pending)');
+
+/* 20. Checkout state machine: one authorized session per org */
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+await db.insert(users).values([
+  { id: 'bt_u50', email: 'fifty@example.test', passwordHash: 'h' },
+  { id: 'bt_u51', email: 'fiftyone@example.test', passwordHash: 'h' },
+  { id: 'bt_u52', email: 'fiftytwo@example.test', passwordHash: 'h' },
+  { id: 'bt_u53', email: 'fiftythree@example.test', passwordHash: 'h' },
+]);
+await db.insert(organizations).values([
+  { ...mkOrg('bt_o50', 'bt_u50'), plan: 'pro' }, { ...mkOrg('bt_o51', 'bt_u51'), plan: 'pro' },
+  { ...mkOrg('bt_o52', 'bt_u52'), plan: 'pro' }, { ...mkOrg('bt_o53', 'bt_u53'), plan: 'pro' },
+]);
+await db.insert(orgMembers).values([
+  { id: 'bt_m51', orgId: 'bt_o51', userId: 'bt_u51', role: 'owner' },
+  { id: 'bt_m52', orgId: 'bt_o52', userId: 'bt_u52', role: 'owner' },
+]);
+for (const n of ['o50', 'o51', 'o52', 'o53']) customers.set(`cus_${n}`, { id: `cus_${n}` });
+const checkoutOf = async (orgId: string) => (await db.select().from(checkoutReservations).where(eq(checkoutReservations.orgId, orgId)))[0];
+const claimOf = async (ownerId: string) => (await db.select().from(trialClaims).where(eq(trialClaims.ownerId, ownerId)))[0];
+const sessionByUrl = (url: string) => [...sessions.values()].find((x) => x.url === url)!;
+const completedEvent = (session: FakeSession, id: string) => ({
+  id, type: 'checkout.session.completed',
+  data: { object: { id: session.id, client_reference_id: session.client_reference_id, subscription: session.subscription } },
+});
+
+// (a) Plan change while Stripe cannot confirm the expiry of the open session.
+const pro50 = await billing.startCheckout(billingOrg('bt_o50', 'bt_u50'), 'pro', contactOf('bt_u50'), { trialDays: 14 });
+const pro50Session = sessionByUrl(pro50.url);
+failingExpires.add(pro50Session.id);
+const createsBefore50 = checkoutCreates.length;
+await assert.rejects(
+  billing.startCheckout(billingOrg('bt_o50', 'bt_u50'), 'business', contactOf('bt_u50'), { trialDays: 14 }),
+  (err: { statusCode?: number; code?: string }) => err.statusCode === 502 && err.code === 'stripe_unavailable',
+);
+assert.equal(checkoutCreates.length, createsBefore50);
+assert.deepEqual(openSessionsOf('bt_o50').map((x) => x.id), [pro50Session.id]);
+let row50 = await checkoutOf('bt_o50');
+assert.equal(row50.sessionId, pro50Session.id); assert.equal(row50.status, 'open');
+assert.equal((await claimOf('bt_u50')).checkoutSessionId, pro50Session.id);
+assert.equal((await org('bt_o50')).plan, 'pro');
+ok('a plan change whose expiry fails transiently → 502, the open session and its trial claim are kept, nothing new is opened');
+failingExpires.delete(pro50Session.id);
+const biz50 = await billing.startCheckout(billingOrg('bt_o50', 'bt_u50'), 'business', contactOf('bt_u50'), { trialDays: 14 });
+assert.equal(biz50.trial, true); assert.equal(pro50Session.status, 'expired');
+assert.equal(openSessionsOf('bt_o50').length, 1);
+row50 = await checkoutOf('bt_o50');
+assert.equal(row50.plan, 'business'); assert.equal(row50.sessionId, sessionByUrl(biz50.url).id);
+assert.equal((await claimOf('bt_u50')).checkoutSessionId, row50.sessionId);
+assert.equal((await org('bt_o50')).plan, 'business');
+ok('the retry expires the old session (confirmed) and issues exactly one new one, recording the plan with it');
+
+// (b) Completed before its webhook, then three concurrent plan changes while the sync fails.
+const pro51 = await billing.startCheckout(billingOrg('bt_o51', 'bt_u51'), 'pro', contactOf('bt_u51'), { trialDays: 14 });
+const s51 = completeSession(pro51.url, 'sub_bt51');
+failingRetrieves.add('sub_bt51');
+const createsBefore51 = checkoutCreates.length;
+const checkoutAs51 = () => app.inject({ method: 'POST', url: '/v1/billing/checkout', payload: { plan: 'business' }, headers: { 'x-user': 'bt_u51', 'x-org': 'bt_o51' } });
+const changes51 = await Promise.all([checkoutAs51(), checkoutAs51(), checkoutAs51()]);
+assert.deepEqual(changes51.map((x) => x.statusCode), [409, 409, 409], changes51.map((x) => x.body).join(' | '));
+assert.ok(changes51.every((x) => x.json().code === 'already_subscribed'));
+assert.equal(checkoutCreates.length, createsBefore51);
+assert.equal(openSessionsOf('bt_o51').length, 0);
+let row51 = await checkoutOf('bt_o51');
+assert.equal(row51.sessionId, s51.id); assert.equal(row51.status, 'completing'); assert.equal(row51.subscriptionId, 'sub_bt51');
+assert.equal((await org('bt_o51')).plan, 'pro');
+ok('a Checkout completed before its webhook: 3 concurrent plan changes → 409 ×3, no session, a durable completing state although the sync failed');
+failingRetrieves.delete('sub_bt51');
+assert.equal((await checkoutAs51()).statusCode, 409);
+o = await org('bt_o51');
+assert.equal(o.stripeSubscriptionId, 'sub_bt51'); assert.equal(o.subscriptionStatus, 'trialing'); assert.equal(o.plan, 'pro');
+row51 = await checkoutOf('bt_o51');
+assert.equal(row51.status, 'mirrored');
+assert.equal(checkoutCreates.length, createsBefore51);
+ok('the next attempt recovers the completion: Pro mirrored, checkout mirrored, still no second session');
+
+// (c) Two sessions completed at Stripe all the same: only the current one may replace a live subscription.
+const pro52 = await billing.startCheckout(billingOrg('bt_o52', 'bt_u52'), 'pro', contactOf('bt_u52'), { trialDays: 0 });
+const biz52 = await billing.startCheckout(billingOrg('bt_o52', 'bt_u52'), 'business', contactOf('bt_u52'), { trialDays: 0 });
+const sPro52 = sessionByUrl(pro52.url);
+assert.equal(sPro52.status, 'expired');
+sPro52.status = 'open';
+completeSession(pro52.url, 'sub_bt52p');
+const sBiz52 = completeSession(biz52.url, 'sub_bt52b');
+await billing.syncSubscription('sub_bt52p', NOW); // customer.subscription.created of the old one, first
+assert.equal((await org('bt_o52')).stripeSubscriptionId, 'sub_bt52p');
+await billing.handleStripeEvent(completedEvent(sBiz52, 'evt_bt_52b') as never);
+assert.equal((await org('bt_o52')).stripeSubscriptionId, 'sub_bt52b');
+await billing.handleStripeEvent(completedEvent(sPro52, 'evt_bt_52p') as never);
+o = await org('bt_o52');
+assert.equal(o.stripeSubscriptionId, 'sub_bt52b'); assert.equal(o.plan, 'business');
+ok('a superseded session\'s checkout.session.completed cannot bring its subscription back over the current one');
+const return52 = await app.inject({ method: 'POST', url: '/v1/billing/sync', payload: { sessionId: sPro52.id }, headers: { 'x-user': 'bt_u52', 'x-org': 'bt_o52' } });
+assert.equal(return52.statusCode, 200, return52.body);
+assert.equal((await org('bt_o52')).stripeSubscriptionId, 'sub_bt52b');
+const row52 = await checkoutOf('bt_o52');
+assert.equal(row52.sessionId, sBiz52.id); assert.equal(row52.status, 'mirrored'); assert.equal(row52.subscriptionId, 'sub_bt52b');
+ok('…nor its Checkout return; the org\'s checkout still names the current session');
+
+// (d) A sync that does not come from the session leaves the org's checkout alone.
+const pro53 = await billing.startCheckout(billingOrg('bt_o53', 'bt_u53'), 'pro', contactOf('bt_u53'), { trialDays: 0 });
+const s53 = completeSession(pro53.url, 'sub_bt53');
+await billing.syncSubscription('sub_bt53', NOW);
+assert.equal((await org('bt_o53')).stripeSubscriptionId, 'sub_bt53');
+let row53 = await checkoutOf('bt_o53');
+assert.equal(row53?.sessionId, s53.id); assert.equal(row53?.status, 'open');
+await billing.handleStripeEvent(completedEvent(s53, 'evt_bt_53') as never);
+row53 = await checkoutOf('bt_o53');
+assert.equal(row53.status, 'mirrored'); assert.equal(row53.subscriptionId, 'sub_bt53');
+ok('an unrelated sync never clears the org\'s checkout; its own completion settles it');
+
+/* 21. Conversion: the confirmed plan must be Stripe's current price */
+await db.insert(users).values({ id: 'bt_u54', email: 'fiftyfour@example.test', passwordHash: 'h' });
+await db.insert(organizations).values({ ...mkOrg('bt_o54', 'bt_u54'), plan: 'pro', stripeSubscriptionId: 'sub_bt54', subscriptionStatus: 'trialing', currentPeriodEnd: new Date(TRIAL_END * 1000), activatedAt: NOW });
+await db.insert(orgMembers).values({ id: 'bt_m54', orgId: 'bt_o54', userId: 'bt_u54', role: 'owner' });
+// The item moved to Business at Stripe; the update webhook has not arrived.
+subs.set('sub_bt54', { id: 'sub_bt54', status: 'trialing', customer: 'cus_o54', cancel_at_period_end: false, metadata: { orgId: 'bt_o54' }, items: { data: [{ price: { id: 'price_biz_test' }, current_period_end: TRIAL_END }] } });
+const updatesBefore54 = subscriptionUpdates.length;
+res = await endTrial('bt_o54', 'bt_u54', 'bt_o54', { plan: 'pro' });
+assert.equal(res.statusCode, 409, res.body); assert.equal(res.json().code, 'plan_changed');
+assert.equal(subscriptionUpdates.length, updatesBefore54);
+assert.equal(subs.get('sub_bt54')!.status, 'trialing');
+assert.equal((await org('bt_o54')).plan, 'business');
+ok('Stripe moved to Business behind a Pro mirror: confirming Pro → 409 plan_changed, nothing billed, the mirror refreshed');
+subs.get('sub_bt54')!.items.data[0].price.id = 'price_unknown';
+res = await endTrial('bt_o54', 'bt_u54', 'bt_o54', { plan: 'business' });
+assert.equal(res.statusCode, 409); assert.equal(res.json().code, 'plan_changed');
+assert.equal(subscriptionUpdates.length, updatesBefore54);
+ok('an unknown Stripe price is never converted');
+subs.get('sub_bt54')!.items.data[0].price.id = 'price_biz_test';
+res = await endTrial('bt_o54', 'bt_u54', 'bt_o54', { plan: 'business' });
+assert.equal(res.statusCode, 200, res.body); assert.equal(res.json().data.plan, 'business');
+assert.equal(subscriptionUpdates.length, updatesBefore54 + 1);
+ok('confirming the plan Stripe reports converts it');
+
+/* 22. A source is committed once: a replay never lowers the recorded bytes */
+await db.insert(assets).values({ id: 'bt_a9', orgId: 'bt_o54', title: 'a9', playbackId: 'pb_bt_a9' });
+assert.equal((await commitUploadedSource(db, { orgId: 'bt_o54', assetId: 'bt_a9', sourceKey: 'sources/bt_a9/input.one.mp4', bytes: 86_111 })).ok, true);
+await db.update(assets).set({ status: 'ready', storageBytes: 392_030 }).where(eq(assets.id, 'bt_a9'));
+const replay9 = await commitUploadedSource(db, { orgId: 'bt_o54', assetId: 'bt_a9', sourceKey: 'sources/bt_a9/input.two.mp4', bytes: 86_111 });
+assert.equal(replay9.ok, false); assert.equal((replay9 as { reason: string }).reason, 'state');
+const [a9] = await db.select().from(assets).where(eq(assets.id, 'bt_a9'));
+assert.equal(a9.status, 'ready'); assert.equal(a9.storageBytes, 392_030); assert.equal(a9.sourceKey, 'sources/bt_a9/input.one.mp4');
+ok('a repeated source commit on a ready asset changes nothing (392030 bytes kept)');
+
+/* 23. Independent organizations never deadlock each other (empty tables, 8 orgs at once, 3 batches) */
+const cOrgs = Array.from({ length: 8 }, (_, i) => ({ id: `bt_c${i}`, owner: `bt_cu${i}` }));
+await db.insert(users).values(cOrgs.map((c, i) => ({ id: c.owner, email: `c${i}@example.test`, passwordHash: 'h' })));
+await db.insert(organizations).values(cOrgs.map((c) => ({ ...mkOrg(c.id, c.owner), plan: 'business', subscriptionStatus: 'active', activatedAt: NOW })));
+await db.insert(orgMembers).values(cOrgs.map((c, i) => ({ id: `bt_cm${i}`, orgId: c.id, userId: c.owner, role: 'owner' })));
+const failures: string[] = [];
+const recordFailure = (label: string) => (err: unknown) => { failures.push(`${label}: ${(err as Error).message}`); return null; };
+const asOwner = (c: { id: string; owner: string }) => ({ 'x-user': c.owner, 'x-org': c.id });
+for (let batch = 0; batch < 3; batch++) {
+  // Empty tables: every organization's first row goes into the same index gap.
+  await pool.query('DELETE FROM usage_reservations');
+  await pool.query('DELETE FROM org_invitations');
+  await pool.query('DELETE FROM api_keys WHERE org_id LIKE ?', ['bt_c%']);
+  await db.insert(assets).values(cOrgs.map((c, i) => ({ id: `bt_ca${batch}${i}`, orgId: c.id, title: 'c', playbackId: `pb_bt_ca${batch}${i}` })));
+
+  const admitted = await Promise.all(cOrgs.map((c, i) => reserveUsage(db, { id: `encoding:bt_cj${batch}${i}`, orgId: c.id, kind: 'encoding', seconds: 1 }).catch(recordFailure('admission'))));
+  admitted.forEach((a) => { if (a && !a.ok) failures.push(`admission refused: ${a.message}`); });
+  const settled = await Promise.all(cOrgs.map((c, i) => settleUsage(db, { id: `encoding:bt_cj${batch}${i}`, orgId: c.id, kind: 'encoding', seconds: 1, reserved: true }).catch(recordFailure('settle'))));
+  settled.forEach((x) => { if (x === false) failures.push('settle recorded nothing'); });
+  const invited = await Promise.all(cOrgs.map((c) => app.inject({ method: 'POST', url: `/v1/orgs/${c.id}/members/invite`, payload: { email: `first${batch}@example.test` }, headers: asOwner(c) })));
+  invited.forEach((x) => { if (x.statusCode !== 201) failures.push(`invite ${x.statusCode}: ${x.body}`); });
+  const keyed = await Promise.all(cOrgs.map((c) => app.inject({ method: 'POST', url: `/v1/orgs/${c.id}/api-keys`, payload: { name: `k${batch}` }, headers: asOwner(c) })));
+  keyed.forEach((x) => { if (x.statusCode !== 201) failures.push(`api key ${x.statusCode}: ${x.body}`); });
+  const committed = await Promise.all(cOrgs.map((c, i) => commitUploadedSource(db, { orgId: c.id, assetId: `bt_ca${batch}${i}`, sourceKey: `sources/bt_ca${batch}${i}/input.x.mp4`, bytes: 1000 }).catch(recordFailure('source commit'))));
+  committed.forEach((x) => { if (x && !x.ok) failures.push(`source commit refused: ${x.reason}`); });
+}
+assert.deepEqual(failures, []);
+const [[encoded]] = await pool.query("SELECT SUM(encoding_sec) AS s FROM usage_monthly WHERE org_id LIKE 'bt_c%'") as never as [[{ s: string }]];
+assert.equal(Number(encoded.s), 8 * 3);
+ok('8 orgs × 3 batches on empty tables: admissions, settlements, invitations, API keys and source commits all succeed (no deadlock, no 500)');
+
+/* 24. Expired reservations are swept by the maintenance job, never by an admission */
+await db.insert(usageReservations).values([
+  { id: 'bt_sweep_old', orgId: 'bt_c0', kind: 'encoding', month: thisMonth, seconds: 5, expiresAt: new Date(Date.now() - RESERVATION_SWEEP_AFTER_MS - 3_600_000) },
+  { id: 'bt_sweep_recent', orgId: 'bt_c0', kind: 'encoding', month: thisMonth, seconds: 5, expiresAt: new Date(Date.now() - 3_600_000) },
+]);
+assert.equal((await reserveUsage(db, { id: 'encoding:bt_sweep_job', orgId: 'bt_c0', kind: 'encoding', seconds: 1 })).ok, true);
+const reservationIds = async () => (await db.select({ id: usageReservations.id }).from(usageReservations).where(eq(usageReservations.orgId, 'bt_c0'))).map((x) => x.id).sort();
+assert.deepEqual(await reservationIds(), ['bt_sweep_old', 'bt_sweep_recent', 'encoding:bt_sweep_job']);
+assert.equal(await sweepExpiredUsageReservations(db), 1);
+assert.deepEqual(await reservationIds(), ['bt_sweep_recent', 'encoding:bt_sweep_job']);
+ok('an admission deletes nothing; the maintenance sweep removes only reservations expired for over a week');
+
+/* 25. An invitation that expires while its acceptance waits for the org lock is refused */
+await db.insert(users).values({ id: 'bt_u60', email: 'sixty@example.test', passwordHash: 'h' });
+await db.insert(organizations).values({ ...mkOrg('bt_o60', 'bt_u60'), plan: 'pro', stripeSubscriptionId: 'sub_bt60', subscriptionStatus: 'trialing', currentPeriodEnd: new Date(TRIAL_END * 1000), activatedAt: NOW });
+await db.insert(orgMembers).values({ id: 'bt_m60', orgId: 'bt_o60', userId: 'bt_u60', role: 'owner' });
+const rawA = 'bt-invitation-a-'.padEnd(40, 'x');
+const expiresA = new Date(Math.floor(Date.now() / 1000) * 1000 + 3_000);
+await db.insert(orgInvitations).values({ id: 'bt_inv_a', orgId: 'bt_o60', email: 'late@bt-invite.example.test', role: 'member', tokenHash: hashToken(rawA), invitedBy: 'bt_u60', expiresAt: expiresA });
+const holder = await pool.getConnection();
+await holder.query('START TRANSACTION');
+await holder.query('SELECT id FROM organizations WHERE id = ? FOR UPDATE', ['bt_o60']);
+const inviteB = app.inject({ method: 'POST', url: '/v1/orgs/bt_o60/members/invite', payload: { email: 'next@bt-invite.example.test' }, headers: { 'x-user': 'bt_u60', 'x-org': 'bt_o60' } });
+await sleep(300);
+const acceptA = app.inject({ method: 'POST', url: `/v1/invitations/${rawA}/accept`, payload: { password: 'password123' } });
+await sleep(Math.max(0, expiresA.getTime() - Date.now()) + 1_200);
+await holder.query('COMMIT');
+holder.release();
+const [resB, resA] = await Promise.all([inviteB, acceptA]);
+assert.equal(resA.statusCode, 410, resA.body); assert.match(resA.json().error, /expired/);
+assert.equal(resB.statusCode, 201, resB.body);
+const [[late]] = await pool.query('SELECT COUNT(*) AS n FROM users WHERE email = ?', ['late@bt-invite.example.test']) as never as [[{ n: number }]];
+const [[seats]] = await pool.query('SELECT (SELECT COUNT(*) FROM org_members WHERE org_id = ?) AS members, (SELECT COUNT(*) FROM org_invitations WHERE org_id = ? AND accepted_at IS NULL AND expires_at > NOW()) AS pending', ['bt_o60', 'bt_o60']) as never as [[{ members: number; pending: number }]];
+assert.equal(Number(late.n), 0);
+assert.equal(Number(seats.members), 1); assert.equal(Number(seats.pending), 1);
+ok('an invitation that expired while waiting for the lock → 410, no account, no member (owner + 1 pending on a 2-seat trial)');
+
 await app.close();
 
 await cleanup();

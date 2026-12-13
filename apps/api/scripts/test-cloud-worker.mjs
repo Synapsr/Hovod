@@ -139,6 +139,15 @@ try {
   assert.equal(r.json.data.usage.encodingMinutes, 0.1); assert.equal(r.json.data.usage.storageBytes, Number(row.storage_bytes));
   ok(`/v1/auth/me usage → encodingMinutes=${r.json.data.usage.encodingMinutes}, storageBytes=${r.json.data.usage.storageBytes}`);
 
+  // A replayed upload confirmation on the ready asset changes nothing: its outputs stay counted.
+  r = await api('POST', `/v1/assets/${a1.id}/upload-complete`, {}, token);
+  assert.equal(r.status, 409, JSON.stringify(r.json));
+  r = await api('POST', `/v1/assets/${a1.id}/multipart/complete`, { uploadId: 'x', parts: [{ PartNumber: 1, ETag: 'x' }] }, token);
+  assert.equal(r.status, 409, JSON.stringify(r.json));
+  const [[replayed]] = await c.query('SELECT status, storage_bytes FROM assets WHERE id = ?', [a1.id]);
+  assert.equal(replayed.status, 'ready'); assert.equal(Number(replayed.storage_bytes), Number(row.storage_bytes));
+  ok(`upload confirmations replayed on the ready asset → 409, storage_bytes still ${row.storage_bytes}`);
+
   const a2 = await processOne('e2e-accumulate');
   assert.equal(a2.status, 'ready');
   const [[u2]] = await c.query('SELECT encoding_sec FROM usage_monthly WHERE org_id = ?', [org.id]);

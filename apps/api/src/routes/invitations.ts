@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { eq, and, gt, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { users, organizations, orgMembers, orgInvitations, ID_LENGTH } from '@hovod/db';
+import { users, organizations, orgMembers, orgInvitations, ID_LENGTH, withDeadlockRetry } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { hashPassword, verifyPassword, signJwt, verifyJwt } from '../services/cloud.js';
@@ -123,24 +123,39 @@ export async function invitationRoutes(app: FastifyInstance) {
 
     const entitlement = await getOrgEntitlement(invite.orgId);
 
-    // Join (idempotent when a membership already exists) and burn the invitation,
+    // Burn the invitation and join (idempotent when a membership already exists),
     // under the org lock that also serialises invitations and their member limit.
-    await db.transaction(async (tx) => {
+    // The invitation is revalidated under that lock — it may have been accepted,
+    // revoked or have expired while this request waited — and the claim itself
+    // requires it unexpired, so an expired one rolls back the account and the
+    // membership. Pure database work: a deadlock is retried.
+    await withDeadlockRetry(() => db.transaction(async (tx) => {
       await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, invite.orgId)).for('update');
+      const now = new Date();
+      const [claimed] = await tx.update(orgInvitations)
+        .set({ acceptedAt: now })
+        .where(and(eq(orgInvitations.id, invite.id), isNull(orgInvitations.acceptedAt), gt(orgInvitations.expiresAt, now)));
+      if (claimed.affectedRows === 0) {
+        const [current] = await tx.select({ acceptedAt: orgInvitations.acceptedAt })
+          .from(orgInvitations).where(eq(orgInvitations.id, invite.id)).limit(1);
+        if (!current) throw new NotFoundError('This invitation does not exist');
+        if (current.acceptedAt) throw new AppError(410, 'This invitation has already been accepted');
+        throw new AppError(410, 'This invitation has expired');
+      }
       if (newUser) await tx.insert(users).values(newUser);
       const [member] = await tx.select({ id: orgMembers.id })
         .from(orgMembers)
         .where(and(eq(orgMembers.orgId, invite.orgId), eq(orgMembers.userId, userId)))
         .limit(1);
       if (!member && entitlement.limits) {
-        // Accepting turns an open invitation into a member: the total must still fit
-        // (the plan may have shrunk since the invitation was sent).
+        // Accepting turns this invitation into a member: with the other open
+        // invitations, the total must still fit (the plan may have shrunk since).
         const [[members], [pending]] = await Promise.all([
           tx.select({ count: sql<number>`COUNT(*)` }).from(orgMembers).where(eq(orgMembers.orgId, invite.orgId)),
           tx.select({ count: sql<number>`COUNT(*)` }).from(orgInvitations)
-            .where(and(eq(orgInvitations.orgId, invite.orgId), isNull(orgInvitations.acceptedAt), gt(orgInvitations.expiresAt, new Date()))),
+            .where(and(eq(orgInvitations.orgId, invite.orgId), isNull(orgInvitations.acceptedAt), gt(orgInvitations.expiresAt, now))),
         ]);
-        if (Number(members?.count ?? 0) + Number(pending?.count ?? 0) > entitlement.limits.members) {
+        if (Number(members?.count ?? 0) + Number(pending?.count ?? 0) + 1 > entitlement.limits.members) {
           throw new LimitError('members_limit', countLimitMessage('members', entitlement, entitlement.limits.members));
         }
       }
@@ -152,11 +167,7 @@ export async function invitationRoutes(app: FastifyInstance) {
           role: invite.role,
         });
       }
-      const [claimed] = await tx.update(orgInvitations)
-        .set({ acceptedAt: new Date() })
-        .where(and(eq(orgInvitations.id, invite.id), isNull(orgInvitations.acceptedAt)));
-      if (claimed.affectedRows === 0) throw new AppError(410, 'This invitation has already been accepted');
-    });
+    }));
 
     const jwt = signJwt({ sub: userId, org: invite.orgId, tv: await tokenVersionOf(userId) }, env.JWT_SECRET);
 

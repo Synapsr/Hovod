@@ -9,7 +9,6 @@ import {
   quotaMessage,
   trialQuotaMessage,
   storageLimitMessage,
-  reserveStorage,
   TRIAL_LIMIT_HINT,
   type PlanLimits,
 } from '@hovod/db';
@@ -141,16 +140,4 @@ export async function assertStorageHeadroom(orgId: string, entitlement: Entitlem
   if (storageLimitReached(usage, entitlement.limits)) {
     throw new LimitError('storage_limit', storageLimitMessage(entitlement.limits.storageGb, !!entitlement.trial));
   }
-}
-
-/**
- * Account an uploaded source as soon as it lands: `assets.storage_bytes` takes
- * its real size under the org's storage lock, so an unprocessed upload counts
- * against the plan and two uploads cannot both take the last bytes. Throws a
- * 402 `storage_limit` (the caller deletes the object) when it does not fit.
- * Self-host only records the size.
- */
-export async function accountUploadedSource(orgId: string, assetId: string, bytes: number): Promise<void> {
-  const outcome = await reserveStorage(db, { orgId, assetId, bytes });
-  if (!outcome.ok && isCloud) throw new LimitError('storage_limit', outcome.message);
 }
