@@ -199,10 +199,16 @@ async function exportAsset(item, options, api, auth) {
     try {
       ({ data } = await api(endpoint + '/download' + query));
     } catch (error) {
-      // While an original is being archived (409) or its archival needs the
-      // operator (503), the server still holds it on its upload volume.
-      if (query || ![409, 503].includes(error.status)) throw error;
-      await save(name, options.url + endpoint + '/export/source', null, false, auth);
+      // The server may still hold the original on its upload volume: while it
+      // is being archived (409), when its archival needs the operator (503), or
+      // before it was ever archived because processing is running or failed (404).
+      if (query || ![404, 409, 503].includes(error.status)) throw error;
+      try {
+        await save(name, options.url + endpoint + '/export/source', null, false, auth);
+      } catch (local) {
+        // Not on the volume either: report the original answer.
+        throw local.status === 404 ? error : local;
+      }
       return;
     }
     if (!query && data.fileSizeBytes == null) {

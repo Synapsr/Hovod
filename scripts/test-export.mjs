@@ -72,6 +72,8 @@ test('follows asset cursors, keeps credentials off storage requests and reports 
     } else if (req.url.endsWith('/download')) {
       if (req.url.includes('/b/')) res.writeHead(404).end();
       else res.end(JSON.stringify({ data: { downloadUrl: options.url + '/media', fileSizeBytes: 5 } }));
+    } else if (req.url.endsWith('/export/source')) {
+      res.writeHead(404).end();
     } else {
       res.end(JSON.stringify({ data: { ...item, id: req.url.split('/').at(-1) } }));
     }
@@ -94,6 +96,30 @@ test('reads an original from the server volume while it is being archived', asyn
       res.end(JSON.stringify({ data: { timeSeries: [] } }));
     } else if (req.url.endsWith('/download')) {
       res.writeHead(409).end(JSON.stringify({ error: 'Original is still being archived', code: 'archive_pending' }));
+    } else if (req.url.endsWith('/export/source')) {
+      res.end('local');
+    } else {
+      res.end(JSON.stringify({ data: item }));
+    }
+  });
+  const result = await run(options, 'test');
+  assert.deepEqual(result.summary.failures, []);
+  assert.equal(result.assets[0].original, true);
+  assert.equal(await readFile(join(options.out, 'a/source.mp4'), 'utf8'), 'local');
+});
+
+test('reads an original from the server volume before it was ever archived', async t => {
+  const options = await fixture(t, (req, res) => {
+    const item = { id: 'a', orgId: 'org', status: 'error', sourceKey: 'key' };
+    if (req.url.startsWith('/v1/assets?')) {
+      res.end(JSON.stringify({ data: [item], pagination: {} }));
+    } else if (req.url.includes('/export?')) {
+      res.end(JSON.stringify({ data: { comments: [], reactions: [], tracks: {} }, pagination: {} }));
+    } else if (req.url.includes('/analytics?')) {
+      res.end(JSON.stringify({ data: { timeSeries: [] } }));
+    } else if (req.url.endsWith('/download')) {
+      // Processing failed before the original reached object storage.
+      res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
     } else if (req.url.endsWith('/export/source')) {
       res.end('local');
     } else {
