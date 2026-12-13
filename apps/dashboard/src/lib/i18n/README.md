@@ -64,7 +64,13 @@ Rules:
   French 0.
 
 In code, use `fmt.plural(count, t.library.results)` from `useT()` (or `plural()`
-from `plural.ts` outside React). Never choose a message with `count === 1`.
+from `plural.ts` outside React). Never pick a plural form yourself
+(`count === 1 ? one : other`): `count === 1` only chooses an exact-one
+sentence like the one above.
+
+A key a language does not translate yet is shown in English, and its English
+forms are picked with English rules ("21 videos found" in Lithuanian, "0
+videos" in French), with the number still in the language's format.
 
 ## Relative times
 
@@ -72,8 +78,24 @@ from `plural.ts` outside React). Never choose a message with `count === 1`.
 Chromium has no such data for Irish and Maltese; there, the app builds them from
 the `time` messages (`minutesAgo`, `inMinutes`, … `inYears`, `yesterday`,
 `tomorrow`) with the same units and thresholds. They are plural forms like any
-other, and only these two languages need them translated (`messages/ga/time.ts`,
-`messages/mt/time.ts`).
+other.
+
+- `time.justNow` is needed in every language.
+- The other twelve `time` keys are needed only in the languages listed in
+  `RELATIVE_TIME_LOCALES` (`loader.ts`): Irish and Maltese
+  (`messages/ga/time.ts`, `messages/mt/time.ts`), and English, French, German
+  and Spanish, kept complete as references. Elsewhere the browser words
+  relative times itself and the report does not count them as missing; a
+  language may still add them, and they are checked like any plural entry.
+
+Built from the messages, relative times are simpler than the browser's:
+
+- **No calendar words for two days.** Only "yesterday" and "tomorrow" replace a
+  number. Where the browser would say "the day before yesterday" or "the day
+  after tomorrow" (Irish "arú inné", "arú amárach"; French "avant-hier",
+  "après-demain"), the messages say "2 days ago" or "in 2 days".
+- **Long style only.** Places that ask the browser for the short style
+  ("3 min. ago") get the long wording of the messages.
 
 ## Checking a translation
 
@@ -82,9 +104,13 @@ npm run i18n:report -w @hovod/dashboard          # coverage, plural forms per la
 npm run i18n:report -w @hovod/dashboard -- pl    # every missing or unchanged key for Polish
 ```
 
-The report counts a plural entry as one key. It exits with an error when a
-plural entry lacks a form its language needs, uses an unknown category, has a
-form without `{count}`, or is a plain text where English has plural forms (or
-the reverse). The forms a language needs are those `Intl.PluralRules` gives to
-the whole numbers 0 to 1000, plus `other`, from the CLDR data of the Node.js
-running the report (Node 24: CLDR 48).
+The report counts a plural entry as one key, and measures each language
+against the keys it needs (the relative-time keys only where listed above). It
+exits with an error when a plural entry lacks a form its language needs, uses
+an unknown category, has a form without `{count}`, or is a plain text where
+English has plural forms (or the reverse); when a language has a key English
+does not (a renamed or removed key, the "unknown" column); and when a
+`messages/<locale>/index.ts` exists but does not load. The forms a language
+needs are those `Intl.PluralRules` gives to the whole numbers 0 to 1000, plus
+`other`, from the CLDR data of the Node.js running the report (Node 24: CLDR
+48).
