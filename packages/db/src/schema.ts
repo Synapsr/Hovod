@@ -327,3 +327,53 @@ export const passwordResets = mysqlTable('password_resets', {
 }, (table) => ({
   userIdIdx: index('idx_password_resets_user_id').on(table.userId),
 }));
+
+/**
+ * One free trial per owner, ever (migration 0009). Reserved when a Checkout with
+ * a trial opens (with that session's id and expiry), released only once Stripe
+ * says that session expired, consumed when a trialing subscription is mirrored.
+ * Outlives the org and its customer.
+ */
+export const trialClaims = mysqlTable('trial_claims', {
+  ownerId: varchar('owner_id', { length: 36 }).primaryKey(),
+  orgId: varchar('org_id', { length: 36 }).notNull(),
+  checkoutSessionId: varchar('checkout_session_id', { length: 255 }),
+  expiresAt: timestamp('expires_at'),
+  consumedAt: timestamp('consumed_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  orgIdIdx: index('idx_trial_claims_org_id').on(table.orgId),
+}));
+
+/**
+ * The last Checkout session an org authorized (one row per org, `CHECKOUT_STATUS`):
+ * `open` while its URL may be paid, `completing` once Stripe reports it complete
+ * with `subscriptionId`, `mirrored` once that subscription is tracked.
+ */
+export const checkoutReservations = mysqlTable('checkout_reservations', {
+  orgId: varchar('org_id', { length: 36 }).primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
+  sessionId: varchar('session_id', { length: 255 }).notNull(),
+  plan: varchar('plan', { length: 32 }).notNull(),
+  trial: tinyint('trial').notNull().default(0),
+  status: varchar('status', { length: 16 }).notNull().default('open'),
+  subscriptionId: varchar('subscription_id', { length: 255 }),
+  expiresAt: timestamp('expires_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+/**
+ * Seconds admitted by the worker but not yet recorded in `usage_monthly`
+ * (`kind`: `encoding` | `ai`). Counted with the recorded usage when a new job is
+ * admitted, so parallel jobs cannot overbook the same remaining minutes.
+ */
+export const usageReservations = mysqlTable('usage_reservations', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  orgId: varchar('org_id', { length: 36 }).notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  kind: varchar('kind', { length: 16 }).notNull(),
+  month: char('month', { length: 7 }).notNull(),
+  seconds: bigint('seconds', { mode: 'number' }).notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (table) => ({
+  orgKindIdx: index('idx_usage_reservations_org_kind').on(table.orgId, table.kind),
+}));

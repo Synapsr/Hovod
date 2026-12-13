@@ -175,7 +175,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 - Statuses and enums come from `@hovod/db` constants — never inline the strings.
 - IDs: `nanoid` with the lengths in `ID_LENGTH` (asset 12, playback 16, …).
 - DB columns are `snake_case`, Drizzle fields are `camelCase`.
-- S3 paths: sources at `sources/{assetId}/input.mp4`, HLS at `playback/{assetId}/` — prefixes in `S3_PATHS`.
+- S3 paths: sources at `sources/{assetId}/input.{attempt}.mp4` (`input.mp4` for older uploads), presigned uploads staged at `uploads/{assetId}/{attempt}.mp4`, HLS at `playback/{assetId}/` — prefixes in `S3_PATHS`, key shapes in `packages/db/src/upload-keys.ts`.
 - ESM everywhere (`"type": "module"`), relative imports end in `.js`.
 - New migration → new numbered file in `packages/db/migrations/`, never an edit to an applied one, never an ad-hoc `ALTER` at runtime.
 - Worker DB updates are wrapped so a bookkeeping failure never flips a `ready` asset back to `error`.

@@ -16,13 +16,15 @@ import { nanoid } from 'nanoid';
 import {
   assets, organizations, settings, aiJobs, usageMonthly, createDb, unwrapDbError, jobs, renditions,
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
-  PLAN_LIMITS, deliverWebhook, type WebhookEvent, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
-  usageMonthKey, quotaWouldExceed, quotaMessage, type PlanLimits,
+  deliverWebhook, type WebhookEvent, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
+  usageMonthKey, orgWriteRefusal, reserveUsage, settleUsage, releaseUsage, reserveStorage,
+  type UsageKind,
 } from '@hovod/db';
 import { initialArchiveMetadata, retryArchives } from './archive.js';
 import { localUploadPath } from './source-path.js';
 import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
+import { startMaintenance } from './maintenance.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
 import { detectHardware } from './hardware.js';
 import { ensureFreeSpace, sweepStaleJobDirs, JOB_DIR_PREFIX } from './scratch.js';
@@ -113,9 +115,9 @@ const { db } = createDb(env.DATABASE_URL, {
 /* ─── Usage & quotas (cloud mode) ─────────────────────────── */
 
 /**
- * `usage_monthly` counters for the current UTC month. Written with
- * INSERT … ON DUPLICATE KEY UPDATE so concurrent jobs never lose an increment.
- * Best effort: a failure here must never fail the job.
+ * `usage_monthly` counters for the current UTC month (self-host, where nothing
+ * is enforced). Written with INSERT … ON DUPLICATE KEY UPDATE so concurrent jobs
+ * never lose an increment. Best effort: a failure here must never fail the job.
  */
 async function recordUsage(orgId: string | null, delta: { encodingSec?: number; aiSec?: number }): Promise<void> {
   if (!orgId) return;
@@ -136,26 +138,60 @@ async function recordUsage(orgId: string | null, delta: { encodingSec?: number; 
   }
 }
 
-interface OrgQuota {
-  limits: PlanLimits;
-  encodingSec: number;
-  aiSec: number;
+/** Reservation of minutes for one job step (cloud). `null` = nothing enforced, record directly. */
+interface MinutesTicket {
+  id: string;
+  orgId: string;
+  kind: UsageKind;
+  seconds: number;
+  reserved: boolean;
 }
 
 /**
- * Plan limits + current-month counters of an org. `null` outside cloud mode or
- * when the org has no plan (nothing to enforce).
+ * Cloud: admit `seconds` of `kind` for the org atomically (subscription state +
+ * recorded usage + other jobs' reservations, under a lock on the org row).
+ * Throws/returns the refusal message; self-host always admits.
  */
-async function loadOrgQuota(orgId: string | null): Promise<OrgQuota | null> {
-  if (!env.HOVOD_CLOUD || !orgId) return null;
-  const [org] = await db.select({ plan: organizations.plan }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
-  const plan = org?.plan;
-  if (plan !== 'pro' && plan !== 'business') return null;
-  const [row] = await db.select({ encodingSec: usageMonthly.encodingSec, aiSec: usageMonthly.aiSec })
-    .from(usageMonthly)
-    .where(and(eq(usageMonthly.orgId, orgId), eq(usageMonthly.month, usageMonthKey())))
-    .limit(1);
-  return { limits: PLAN_LIMITS[plan], encodingSec: Number(row?.encodingSec ?? 0), aiSec: Number(row?.aiSec ?? 0) };
+async function admitMinutes(orgId: string | null, jobKey: string, kind: UsageKind, seconds: number): Promise<{ ticket: MinutesTicket | null; refusal: string | null }> {
+  if (!env.HOVOD_CLOUD || !orgId) return { ticket: null, refusal: null };
+  const id = `${kind}:${jobKey}`;
+  const admission = await reserveUsage(db, { id, orgId, kind, seconds, cloud: env.HOVOD_CLOUD });
+  if (!admission.ok) return { ticket: null, refusal: admission.message };
+  return { ticket: { id, orgId, kind, seconds, reserved: admission.reserved }, refusal: null };
+}
+
+/** Record the minutes of a finished step exactly once. Best effort: never fails the job. */
+async function settleMinutes(orgId: string | null, ticket: MinutesTicket | null, kind: UsageKind, seconds: number): Promise<void> {
+  if (!ticket) {
+    await recordUsage(orgId, kind === 'encoding' ? { encodingSec: seconds } : { aiSec: seconds });
+    return;
+  }
+  try {
+    await settleUsage(db, { ...ticket, seconds });
+  } catch (err) {
+    console.warn(`[worker] Could not record usage for org ${ticket.orgId}: ${(err as Error).message}`);
+  }
+}
+
+async function releaseMinutes(ticket: MinutesTicket | null): Promise<void> {
+  if (!ticket?.reserved) return;
+  await releaseUsage(db, ticket.id).catch((err) => {
+    console.warn(`[worker] Could not release reservation ${ticket.id}: ${(err as Error).message}`);
+  });
+}
+
+/**
+ * Set `assets.storage_bytes`, refusing (cloud) when the org's other assets plus
+ * `bytes` would cross its storage limit. Atomic with every other storage
+ * decision of the org. Returns the refusal message, or `null` once written.
+ */
+async function claimStorage(orgId: string | null, assetId: string, bytes: number): Promise<string | null> {
+  if (!env.HOVOD_CLOUD || !orgId) {
+    await writeStorageBytes(assetId, bytes);
+    return null;
+  }
+  const outcome = await reserveStorage(db, { orgId, assetId, bytes, cloud: env.HOVOD_CLOUD });
+  return outcome.ok ? null : outcome.message;
 }
 
 /** Total size of every regular file under `dir` (what `uploadDirectory` ships to S3). */
@@ -172,6 +208,18 @@ async function directorySize(dir: string): Promise<number> {
       const info = await stat(path.join(dir, entry));
       if (info.isFile()) total += info.size;
     } catch { /* vanished between readdir and stat */ }
+  }
+  return total;
+}
+
+/** Total size of the listed files under `root` (what `uploadFiles` ships to S3). */
+async function filesSize(root: string, entries: string[]): Promise<number> {
+  let total = 0;
+  for (const entry of entries) {
+    try {
+      const info = await stat(path.join(root, entry));
+      if (info.isFile()) total += info.size;
+    } catch { /* missing: not uploaded either */ }
   }
   return total;
 }
@@ -465,6 +513,8 @@ function describeSource(probe: SourceProbe, toneMap: boolean): string {
 interface PostReadyContext {
   asset: typeof assets.$inferSelect;
   assetId: string;
+  /** Job id: keys the job's usage reservations. */
+  jobKey: string;
   sourcePath: string;
   tmpDir: string;
   probe: SourceProbe;
@@ -476,8 +526,9 @@ interface PostReadyContext {
  * Everything that happens after the asset is READY. Nothing in here may flip
  * the asset back to error — every step is individually guarded.
  */
-async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, storageBytes }: PostReadyContext): Promise<void> {
+async function runPostReadyPhase({ asset, assetId, jobKey, sourcePath, tmpDir, probe, storageBytes }: PostReadyContext): Promise<void> {
   /* AI Processing — enrichment only */
+  let aiTicket: MinutesTicket | null = null;
   try {
     // The column type decodes the JSON on both engines; malformed metadata reads as null.
     const meta = asset.metadata ?? {};
@@ -500,12 +551,15 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, st
     }
 
     if (isAiConfigured()) {
-      // Cloud: the AI phase has its own monthly budget — skip (never fail) when exhausted.
-      const quota = aiOptions?.transcription === false ? null : await loadOrgQuota(asset.orgId);
-      if (quota && quotaWouldExceed(quota.aiSec, probe.duration, quota.limits.aiMinutes)) {
-        const message = quotaMessage('AI', quota.limits.aiMinutes);
-        console.warn(`[worker] ${message} — skipping AI for asset ${assetId}`);
-        await db.insert(aiJobs).values({ id: nanoid(ID_LENGTH.AI_JOB), assetId, status: AI_JOB_STATUS.SKIPPED, errorMessage: message });
+      // Cloud: the AI phase has its own budget, reserved atomically like encoding —
+      // skip (never fail) when exhausted or when the subscription lapsed meanwhile.
+      const admission = aiOptions?.transcription === false
+        ? { ticket: null, refusal: null }
+        : await admitMinutes(asset.orgId, jobKey, 'ai', probe.duration);
+      aiTicket = admission.ticket;
+      if (admission.refusal) {
+        console.warn(`[worker] ${admission.refusal} — skipping AI for asset ${assetId}`);
+        await db.insert(aiJobs).values({ id: nanoid(ID_LENGTH.AI_JOB), assetId, status: AI_JOB_STATUS.SKIPPED, errorMessage: admission.refusal });
       } else {
         const aiJobId = nanoid(ID_LENGTH.AI_JOB);
         await db.insert(aiJobs).values({ id: aiJobId, assetId, status: AI_JOB_STATUS.QUEUED });
@@ -514,20 +568,29 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, st
           audioStreamIndex: probe.audioStreamIndex, db, aiOptions,
         });
         if (tracks.length) {
-          const trackBytes = await uploadFiles(tmpDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`, tracks);
-          console.log(`[worker] AI outputs uploaded for asset ${assetId}`);
-          await writeStorageBytes(assetId, storageBytes + trackBytes);
+          // The outputs are published only if they fit in the org's storage.
+          const refusal = await claimStorage(asset.orgId, assetId, storageBytes + await filesSize(tmpDir, tracks));
+          if (refusal) {
+            console.warn(`[worker] ${refusal} — AI outputs of asset ${assetId} not published`);
+            await db.update(aiJobs).set({ status: AI_JOB_STATUS.FAILED, errorMessage: refusal }).where(eq(aiJobs.id, aiJobId)).catch(() => {});
+          } else {
+            await uploadFiles(tmpDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`, tracks);
+            console.log(`[worker] AI outputs uploaded for asset ${assetId}`);
 
-          // Transcription minutes count only when Whisper actually transcribed the source.
-          const [aiJob] = await db.select({ transcriptionStatus: aiJobs.transcriptionStatus }).from(aiJobs).where(eq(aiJobs.id, aiJobId)).limit(1);
-          if (aiJob?.transcriptionStatus === AI_STEP_STATUS.COMPLETED) {
-            await recordUsage(asset.orgId, { aiSec: probe.duration });
+            // Transcription minutes count only when Whisper actually transcribed the source.
+            const [aiJob] = await db.select({ transcriptionStatus: aiJobs.transcriptionStatus }).from(aiJobs).where(eq(aiJobs.id, aiJobId)).limit(1);
+            if (aiJob?.transcriptionStatus === AI_STEP_STATUS.COMPLETED) {
+              await settleMinutes(asset.orgId, aiTicket, 'ai', probe.duration);
+            }
           }
         }
       }
     }
   } catch (aiError) {
     console.error('[worker] AI processing failed (non-fatal):', sanitizeErrorMessage(aiError));
+  } finally {
+    // Whatever was not settled above (skipped, failed, nothing transcribed) is given back.
+    await releaseMinutes(aiTicket);
   }
 
   /* Fire webhook (fire-and-forget) */
@@ -557,6 +620,16 @@ async function processTranscodeJob(job: Job): Promise<void> {
     return;
   }
 
+  // Cloud: a canceled / read-only / pending org gets no new processing, even for a
+  // job queued while it was still active (same state machine as the API guard).
+  if (env.HOVOD_CLOUD && asset.orgId) {
+    const inactive = await orgWriteRefusal(db, asset.orgId, { cloud: env.HOVOD_CLOUD });
+    if (inactive) {
+      await markAssetFailed(assetId, jobId, inactive);
+      throw new UnrecoverableError(inactive);
+    }
+  }
+
   const setStep = (step: string) => db.update(jobs).set({ currentStep: step }).where(eq(jobs.id, jobId)).catch(() => {});
 
   await db.update(jobs)
@@ -569,6 +642,9 @@ async function processTranscodeJob(job: Job): Promise<void> {
   const tmpDir = path.join(workDir, `${JOB_DIR_PREFIX}${assetId}-${randomUUID().slice(0, 8)}`);
   const outputDir = path.join(tmpDir, 'hls');
   await mkdir(outputDir, { recursive: true });
+
+  let encodingTicket: MinutesTicket | null = null;
+  let storageClaimed = false;
 
   try {
     const source = await resolveSource(asset, tmpDir);
@@ -587,11 +663,11 @@ async function processTranscodeJob(job: Job): Promise<void> {
     console.log(`[worker] Source: ${describeSource(probe, toneMap)}`);
     if (probe.duration <= 0) console.warn('[worker] Source duration unknown — timeouts fall back to defaults');
 
-    /* Cloud: authoritative monthly encoding quota check, now that the duration is known */
-    const quota = await loadOrgQuota(asset.orgId);
-    if (quota && quotaWouldExceed(quota.encodingSec, probe.duration, quota.limits.encodingMinutes)) {
-      throw new UnrecoverableError(quotaMessage('encoding', quota.limits.encodingMinutes));
-    }
+    /* Cloud: authoritative encoding admission now that the duration is known —
+       reserved atomically so parallel jobs cannot share the same remaining minutes */
+    const admission = await admitMinutes(asset.orgId, jobId, 'encoding', probe.duration);
+    if (admission.refusal) throw new UnrecoverableError(admission.refusal);
+    encodingTicket = admission.ticket;
 
     /* Transcode each rendition (skip resolutions above source) */
     const ladder = filterLadder(probe.width, probe.height);
@@ -655,12 +731,17 @@ async function processTranscodeJob(job: Job): Promise<void> {
     /* Create master playlist and upload */
     await createMasterPlaylist(outputDir, outputs);
 
+    /* Storage: source object + everything about to be published (AI outputs are added
+       later). Checked against the org's limit before anything is uploaded; the local
+       output is discarded with the job directory when it does not fit. */
+    const storageBytes = source.sizeBytes + await directorySize(outputDir);
+    const storageRefusal = await claimStorage(asset.orgId, assetId, storageBytes);
+    if (storageRefusal) throw new UnrecoverableError(storageRefusal);
+    storageClaimed = true;
+
     await setStep(PROCESSING_STEP.UPLOADING);
     console.log('[worker] Uploading to S3...');
     await uploadDirectory(outputDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`);
-
-    /* Storage accounting: source object + everything just uploaded (AI outputs are added later) */
-    const storageBytes = source.sizeBytes + await directorySize(outputDir);
 
     /* Mark as ready — the job is complete from here on */
     await db.update(assets).set({
@@ -673,13 +754,18 @@ async function processTranscodeJob(job: Job): Promise<void> {
     await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, errorMessage: null }).where(eq(jobs.id, jobId));
     console.log(`[worker] Asset ${assetId} is ready (${(storageBytes / (1024 * 1024)).toFixed(1)} MB stored)`);
 
-    /* Monthly encoding usage — the probed duration, once per successful transcode */
-    await recordUsage(asset.orgId, { encodingSec: probe.duration });
+    /* Encoding usage — the probed duration, settled once per successful transcode */
+    await settleMinutes(asset.orgId, encodingTicket, 'encoding', probe.duration);
+    encodingTicket = null;
 
-    await runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, storageBytes });
+    await runPostReadyPhase({ asset, assetId, jobKey: jobId, sourcePath, tmpDir, probe, storageBytes });
 
     console.log(`[worker] Job ${jobId} completed successfully`);
   } catch (error) {
+    // Give back what this attempt reserved: a retry reserves again.
+    await releaseMinutes(encodingTicket);
+    if (storageClaimed) await writeStorageBytes(assetId, asset.storageBytes);
+
     const message = sanitizeErrorMessage(error);
     const willRetry = !(error instanceof UnrecoverableError) && attempt < maxAttempts;
     console.error(`[worker] Job ${jobId} failed (attempt ${attempt}/${maxAttempts}${willRetry ? ', will retry' : ''}):`, message);
@@ -776,6 +862,10 @@ worker.on('stalled', (jobId) => {
 
 const analyticsWorker = createAnalyticsWorker(env.REDIS_URL);
 
+/* ─── Maintenance (expired reservations, abandoned uploads) ── */
+
+const maintenance = startMaintenance(db, s3, env.S3_BUCKET);
+
 /* ─── Lifecycle ───────────────────────────────────────────── */
 
 let shuttingDown = false;
@@ -789,6 +879,7 @@ async function shutdown(signal: string, exitCode = 0) {
     process.exit(exitCode || 1);
   }, 30_000);
   forceExit.unref();
+  maintenance.stop();
   try {
     await Promise.allSettled([worker.close(), analyticsWorker.close(), transcodeQueue.close()]);
   } finally {

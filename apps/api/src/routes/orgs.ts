@@ -13,6 +13,7 @@ import {
   PLAN,
   TOKEN_TTL,
   assertPublicHttpUrl,
+  withDeadlockRetry,
   BlockedUrlError,
   type Plan,
 } from '@hovod/db';
@@ -23,7 +24,7 @@ import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
 import { canMutate, getOrgEntitlement, isReadOnlyKey, LimitError } from '../services/entitlements.js';
-import { getUsageSummary } from '../services/usage.js';
+import { getUsageSummary, countLimitMessage } from '../services/usage.js';
 import { sendEmail, invitationTemplate } from '../services/email.js';
 import { hashToken, newRawToken, tokenVersionOf, uniqueSlug } from './auth.js';
 
@@ -132,24 +133,41 @@ async function endMembership(orgId: string, memberId: string): Promise<number | 
   return ended.revokedApiKeys;
 }
 
-async function countRows(table: typeof apiKeys | typeof orgMembers, orgId: string): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`COUNT(*)` }).from(table).where(eq(table.orgId, orgId));
+type Executor = Pick<typeof db, 'select'>;
+
+async function countRows(table: typeof apiKeys | typeof orgMembers, orgId: string, exec: Executor = db): Promise<number> {
+  const [row] = await exec.select({ count: sql<number>`COUNT(*)` }).from(table).where(eq(table.orgId, orgId));
   return Number(row?.count ?? 0);
 }
 
 /** Keys that can still authenticate: expired keys do not count against the plan limit. */
-async function countUsableApiKeys(orgId: string): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`COUNT(*)` })
+async function countUsableApiKeys(orgId: string, exec: Executor = db): Promise<number> {
+  const [row] = await exec.select({ count: sql<number>`COUNT(*)` })
     .from(apiKeys)
     .where(and(eq(apiKeys.orgId, orgId), sql`(${apiKeys.expiresAt} IS NULL OR ${apiKeys.expiresAt} > ${new Date()})`));
   return Number(row?.count ?? 0);
 }
 
-async function countPendingInvitations(orgId: string): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`COUNT(*)` })
+async function countPendingInvitations(orgId: string, exec: Executor = db): Promise<number> {
+  const [row] = await exec.select({ count: sql<number>`COUNT(*)` })
     .from(orgInvitations)
     .where(and(eq(orgInvitations.orgId, orgId), isNull(orgInvitations.acceptedAt), gt(orgInvitations.expiresAt, new Date())));
   return Number(row?.count ?? 0);
+}
+
+/**
+ * Run `fn` in a transaction holding the organization row lock, so a limit
+ * check (count) and the insert it guards cannot interleave with another
+ * request doing the same: parallel creates cannot overshoot a plan limit.
+ * Inside, read with plain selects (the lock already serialises the org) and
+ * write by primary key, so no gap lock is shared with other organizations.
+ * `fn` must only touch the database: a deadlock runs it again.
+ */
+export async function withOrgLock<T>(orgId: string, fn: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<T>): Promise<T> {
+  return withDeadlockRetry(() => db.transaction(async (tx) => {
+    await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, orgId)).for('update');
+    return fn(tx);
+  }));
 }
 
 /** Org projection shared by the list / detail endpoints (no Stripe ids, no webhook secret). */
@@ -242,14 +260,14 @@ export async function orgRoutes(app: FastifyInstance) {
 
     const [me] = await db.select({ email: users.email, name: users.name }).from(users).where(eq(users.id, request.userId)).limit(1);
     if (!me) throw new AppError(401, 'Account not found');
-    const checkoutUrl = await startCheckout(
-      { id: orgId, name: body.name, stripeCustomerId: null },
+    const checkout = await startCheckout(
+      { id: orgId, name: body.name, stripeCustomerId: null, ownerId: request.userId },
       plan!,
       { email: me.email, name: me.name, userId: request.userId },
     );
 
     reply.code(201);
-    return { data: { id: orgId, name: body.name, slug, token, checkoutUrl } };
+    return { data: { id: orgId, name: body.name, slug, token, checkoutUrl: checkout.url, trial: checkout.trial } };
   });
 
   /* ─── Update organization ──────────────────────────────── */
@@ -293,21 +311,19 @@ export async function orgRoutes(app: FastifyInstance) {
     const [org] = await db.select(ORG_COLUMNS).from(organizations).where(eq(organizations.id, request.params.orgId)).limit(1);
     if (!org) throw new NotFoundError('Organization not found');
 
-    const [entitlement, usage] = await Promise.all([
-      getOrgEntitlement(org.id),
-      getUsageSummary(org.id),
-    ]);
+    const entitlement = await getOrgEntitlement(org.id);
+    const usage = await getUsageSummary(org.id, entitlement);
 
-    return { data: { ...org, cancelAtPeriodEnd: !!org.cancelAtPeriodEnd, usage, limits: entitlement.limits, entitlement: entitlement.mode } };
+    return { data: { ...org, cancelAtPeriodEnd: !!org.cancelAtPeriodEnd, usage, limits: entitlement.limits, entitlement: entitlement.mode, trial: entitlement.trial } };
   });
 
   /* ─── Get org usage ──────────────────────────────────────── */
   app.get<{ Params: { orgId: string } }>('/v1/orgs/:orgId/usage', async (request) => {
     await assertMembership(request.userId, request.params.orgId);
 
-    const [entitlement, usage, apiKeyCount, memberCount, invitationCount] = await Promise.all([
-      getOrgEntitlement(request.params.orgId),
-      getUsageSummary(request.params.orgId),
+    const entitlement = await getOrgEntitlement(request.params.orgId);
+    const [usage, apiKeyCount, memberCount, invitationCount] = await Promise.all([
+      getUsageSummary(request.params.orgId, entitlement),
       countUsableApiKeys(request.params.orgId),
       countRows(orgMembers, request.params.orgId),
       countPendingInvitations(request.params.orgId),
@@ -319,6 +335,7 @@ export async function orgRoutes(app: FastifyInstance) {
         limits: entitlement.limits,
         plan: entitlement.plan,
         entitlement: entitlement.mode,
+        trial: entitlement.trial,
       },
     };
   });
@@ -329,17 +346,10 @@ export async function orgRoutes(app: FastifyInstance) {
     await assertRole(request.userId, request.params.orgId, ADMINS);
     const body = createKeyBody.parse(request.body);
 
-    // Plan limit (cloud only — self-host is unlimited).
     const entitlement = await getOrgEntitlement(request.params.orgId);
     // A session can target another organization where the user is an admin.
     if (!canMutate(entitlement) && !isReadOnlyKey(body)) {
       throw new LimitError('subscription_required', 'subscription_required');
-    }
-    if (entitlement.limits) {
-      const existing = await countUsableApiKeys(request.params.orgId);
-      if (existing >= entitlement.limits.apiKeys) {
-        throw new LimitError('api_keys_limit', `API key limit reached (${entitlement.limits.apiKeys} keys on the ${entitlement.plan} plan). Revoke one or upgrade.`);
-      }
     }
 
     let expiresAt: Date | null = null;
@@ -358,12 +368,19 @@ export async function orgRoutes(app: FastifyInstance) {
     const { raw, hash, prefix } = generateApiKey(apiKeySecret);
     const id = nanoid(ID_LENGTH.MEMBER);
 
-    await db.transaction(async (tx) => {
-      // The creator's membership is locked and re-checked with the insert: a
-      // removal running at the same time either waits and revokes this key
-      // with the others, or has already ended the membership and the key is
-      // never stored.
+    // Plan limit (cloud only — self-host is unlimited), counted and inserted
+    // under the org lock. The creator's membership is locked and re-checked
+    // with the insert: a removal running at the same time either waits and
+    // revokes this key with the others, or has already ended the membership
+    // and the key is never stored.
+    await withOrgLock(request.params.orgId, async (tx) => {
       const creator = await lockOwnMembership(tx, request, request.params.orgId, ADMINS);
+      if (entitlement.limits) {
+        const existing = await countUsableApiKeys(request.params.orgId, tx);
+        if (existing >= entitlement.limits.apiKeys) {
+          throw new LimitError('api_keys_limit', countLimitMessage('api_keys', entitlement, entitlement.limits.apiKeys));
+        }
+      }
       await tx.insert(apiKeys).values({
         id,
         orgId: creator.orgId,
@@ -469,24 +486,12 @@ export async function orgRoutes(app: FastifyInstance) {
       .limit(1);
     if (member) throw new AppError(409, 'This person is already a member of the organization');
 
-    // Plan limit: members + open invitations (cloud only).
     const entitlement = await getOrgEntitlement(orgId);
-    if (entitlement.limits) {
-      const [members, pending] = await Promise.all([countRows(orgMembers, orgId), countPendingInvitations(orgId)]);
-      if (members + pending >= entitlement.limits.members) {
-        throw new LimitError('members_limit', `Member limit reached (${entitlement.limits.members} on the ${entitlement.plan} plan). Remove a member, revoke an invitation or upgrade.`);
-      }
-    }
-
-    // A fresh invitation replaces any open one for the same address.
-    const open = await db.select({ id: orgInvitations.id })
-      .from(orgInvitations)
-      .where(and(eq(orgInvitations.orgId, orgId), eq(orgInvitations.email, body.email), isNull(orgInvitations.acceptedAt)));
-
     const raw = newRawToken();
     const id = nanoid(ID_LENGTH.INVITATION);
     const expiresAt = new Date(Date.now() + TOKEN_TTL.INVITATION_DAYS * 86_400_000);
-    await db.transaction(async (tx) => {
+
+    await withOrgLock(orgId, async (tx) => {
       // As for API keys: the inviter's membership is locked and re-checked
       // with the insert, so an invitation is never issued on behalf of a
       // membership that has ended.
@@ -494,12 +499,27 @@ export async function orgRoutes(app: FastifyInstance) {
       if (body.role === ORG_ROLE.ADMIN && membership.role !== ORG_ROLE.OWNER) {
         throw new AppError(403, 'Only org owners can assign admin roles');
       }
-      // Deleted by primary key: a range delete here would hold gap locks that
-      // two admins inviting at the same time could deadlock on.
-      if (open.length > 0) {
-        await tx.delete(orgInvitations)
-          .where(and(inArray(orgInvitations.id, open.map((row) => row.id)), isNull(orgInvitations.acceptedAt)));
+
+      // A fresh invitation replaces any open one for the same address: found with
+      // a plain read under the org lock, deleted by primary key only when there is
+      // one (a DELETE by org and email would gap-lock the index that every other
+      // organization's first invitation is inserted into).
+      const replaced = await tx.select({ id: orgInvitations.id })
+        .from(orgInvitations)
+        .where(and(eq(orgInvitations.orgId, orgId), eq(orgInvitations.email, body.email), isNull(orgInvitations.acceptedAt)));
+      if (replaced.length > 0) {
+        await tx.delete(orgInvitations).where(inArray(orgInvitations.id, replaced.map((row) => row.id)));
       }
+
+      // Plan limit: members + open invitations (cloud only), under the org lock.
+      if (entitlement.limits) {
+        const members = await countRows(orgMembers, orgId, tx);
+        const pending = await countPendingInvitations(orgId, tx);
+        if (members + pending >= entitlement.limits.members) {
+          throw new LimitError('members_limit', countLimitMessage('members', entitlement, entitlement.limits.members));
+        }
+      }
+
       await tx.insert(orgInvitations).values({
         id,
         orgId: membership.orgId,

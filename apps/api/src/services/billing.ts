@@ -1,19 +1,24 @@
-import { eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import Stripe from 'stripe';
 import {
   organizations,
   unwrapDbError,
   users,
   stripeEvents,
+  trialClaims,
+  checkoutReservations,
+  withDeadlockRetry,
+  CHECKOUT_STATUS,
   GRACE_DAYS,
   PLAN,
   SUBSCRIPTION_STATUS,
   type Plan,
 } from '@hovod/db';
 import { db } from '../db.js';
-import { env, appUrl } from '../env.js';
+import { env, appUrl, trialDays as configuredTrialDays } from '../env.js';
 import { AppError } from '../middleware/error-handler.js';
-import { invalidateEntitlement } from './entitlements.js';
+import { invalidateEntitlement, setStaleTrialRefresher } from './entitlements.js';
 import { sendEmail, welcomeTemplate, paymentFailedTemplate, subscriptionCanceledTemplate } from './email.js';
 
 /**
@@ -125,64 +130,110 @@ export interface OrgForBilling {
   id: string;
   name: string;
   stripeCustomerId: string | null;
+  /** Owner of the org: one free trial per owner, across all their orgs. */
+  ownerId: string;
 }
 
 /**
- * True when Stripe says the customer we have on file no longer exists: deleted in
+ * True when Stripe says an object we have on file no longer exists: deleted in
  * the dashboard, or recorded against the other mode (a test-mode id read with a
- * live key, which is what a test → live migration leaves behind). In both cases
- * the stored id is dead and the org needs a fresh customer, not a 502.
+ * live key, which is what a test → live migration leaves behind). For a
+ * customer, the stored id is dead and the org needs a fresh one, not a 502.
  */
-function isMissingCustomer(err: unknown): boolean {
+function isMissingResource(err: unknown): boolean {
   const e = err as { type?: string; code?: string; statusCode?: number; message?: string } | null;
   if (!e) return false;
   return e.code === 'resource_missing'
     || (e.statusCode === 404 && e.type === 'StripeInvalidRequestError')
-    || /No such customer/i.test(e.message ?? '');
+    || /No such (customer|subscription|checkout\.session|checkout session)/i.test(e.message ?? '');
+}
+
+/** Whether Stripe still knows the customer (a deleted or unknown one is not). Transient errors throw a 502. */
+async function customerExists(customerId: string): Promise<boolean> {
+  try {
+    const customer = await getStripe().customers.retrieve(customerId);
+    return !(customer as { deleted?: boolean }).deleted;
+  } catch (err) {
+    if (isMissingResource(err)) return false;
+    throw stripeError(err, 'reading the billing account');
+  }
 }
 
 /**
- * Stripe customer of an org, created on first use and persisted immediately
- * (before Checkout) so a crash between the two calls never orphans a customer.
+ * Give the org a new Stripe customer, under the org lock held by
+ * {@link startCheckout}: `stale` is the id the locked row holds (`null` for a
+ * first customer), and the new id is written only while the row still holds it
+ * (compare-and-set). Nothing else changes: the subscription mirror and the plan
+ * are never cleared here — whether a subscription can still bill is Stripe's
+ * answer ({@link liveSubscriptionOf}), not the customer's.
  *
- * A stored id that Stripe no longer knows is replaced rather than propagated.
+ * Stripe replays a 24 h idempotency key, so the key names the stale id:
+ * reusing `customer:<org>` after a stale id would hand back the very customer
+ * being replaced, while a crash between the create and the commit gets the same
+ * customer back on retry.
  */
-export async function ensureStripeCustomer(org: OrgForBilling, contact: { email: string; name?: string | null; userId?: string }): Promise<string> {
-  let stale: string | null = null;
-
-  if (org.stripeCustomerId) {
-    try {
-      const existing = await getStripe().customers.retrieve(org.stripeCustomerId);
-      if (!existing.deleted) return existing.id;
-      stale = org.stripeCustomerId;
-    } catch (err) {
-      if (!isMissingCustomer(err)) throw stripeError(err, 'reading the billing account');
-      stale = org.stripeCustomerId;
-    }
-  }
-
-  // Stripe replays a 24 h idempotency key, so reusing `customer:<org>` after a
-  // stale id would hand back the very customer we are replacing.
-  const idempotencyKey = stale ? `customer:${org.id}:${stale}` : `customer:${org.id}`;
-
+async function replaceCustomer(tx: Tx, org: OrgRow, contact: { email: string; name?: string | null; userId?: string }): Promise<string> {
+  const stale = org.stripeCustomerId;
   const customer = await stripeCall('creating the billing account', () =>
     getStripe().customers.create({
       email: contact.email,
       name: contact.name || org.name,
       metadata: { orgId: org.id, ...(contact.userId ? { userId: contact.userId } : {}) },
-    }, { idempotencyKey }),
+    }, { idempotencyKey: stale ? `customer:${org.id}:${stale}` : `customer:${org.id}` }),
   );
-
-  await db.update(organizations)
-    .set({
-      stripeCustomerId: customer.id,
-      // The subscription recorded against a dead customer is dead too: leaving it
-      // would make syncSubscription chase an id this account cannot resolve.
-      ...(stale ? { stripeSubscriptionId: null, stripePriceId: null, plan: null, subscriptionStatus: null, currentPeriodEnd: null, cancelAtPeriodEnd: 0, graceUntil: null, activatedAt: null } : {}),
-    })
-    .where(eq(organizations.id, org.id));
-
+  const [updated] = await tx.update(organizations)
+    .set({ stripeCustomerId: customer.id })
+    .where(and(eq(organizations.id, org.id), stale ? eq(organizations.stripeCustomerId, stale) : isNull(organizations.stripeCustomerId)));
+  if (updated.affectedRows === 0) {
+    throw new AppError(409, 'The billing account of this organization changed meanwhile — please try again', 'billing_account_changed');
+  }
   return customer.id;
+}
+
+/**
+ * A subscription of the org that can still bill (any status but `canceled` /
+ * `incomplete_expired`): the one the mirror tracks, read from Stripe whatever
+ * the mirror says, or any other on the org's customer. `null` when Stripe
+ * confirms there is none. Stripe reads only.
+ */
+async function liveSubscriptionOf(org: OrgRow, customerId: string | null): Promise<string | null> {
+  let onCustomer: { id: string; status: string }[] = [];
+  if (customerId) {
+    try {
+      onCustomer = (await getStripe().subscriptions.list({ customer: customerId, limit: 100 })).data;
+    } catch (err) {
+      if (!isMissingResource(err)) throw stripeError(err, 'checking the subscriptions');
+    }
+  }
+  const live = onCustomer.filter((sub) => !TERMINAL_STATUSES.includes(sub.status));
+  const tracked = org.stripeSubscriptionId;
+  if (tracked) {
+    if (live.some((sub) => sub.id === tracked)) return tracked;
+    if (!onCustomer.some((sub) => sub.id === tracked)) {
+      try {
+        const sub = await getStripe().subscriptions.retrieve(tracked);
+        if (!TERMINAL_STATUSES.includes(sub.status)) return sub.id;
+      } catch (err) {
+        if (!isMissingResource(err)) throw stripeError(err, 'reading the subscription');
+      }
+    }
+  }
+  return live[0]?.id ?? null;
+}
+
+/**
+ * True only when Stripe confirms it no longer knows the subscription (deleted,
+ * or the other mode's id). A transient error is not a confirmation: false.
+ */
+async function subscriptionMissing(subscriptionId: string): Promise<boolean> {
+  try {
+    await getStripe().subscriptions.retrieve(subscriptionId);
+    return false;
+  } catch (err) {
+    if (isMissingResource(err)) return true;
+    console.warn(`[billing] could not read subscription ${subscriptionId}: ${(err as Error).message}`);
+    return false;
+  }
 }
 
 /* ─── Checkout ───────────────────────────────────────────── */
@@ -192,15 +243,189 @@ export function dayStamp(date: Date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Hosted Checkout URL for a subscription of `plan` on the org's customer. */
-export async function createCheckoutSession(orgId: string, customerId: string, plan: Plan): Promise<string> {
+/* ─── Locks ──────────────────────────────────────────────── */
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Executor = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete'>;
+type OrgRow = typeof organizations.$inferSelect;
+type CheckoutRow = typeof checkoutReservations.$inferSelect;
+type ClaimRow = typeof trialClaims.$inferSelect;
+
+/**
+ * Lock the given users' rows (sorted, so every caller takes them in the same
+ * order) and then the organization row. Every checkout decision and every sync
+ * takes its locks this way — users first, then the org — and touches
+ * `checkout_reservations` / `trial_claims` only by primary key after a plain
+ * read, so these transactions cannot deadlock with one another.
+ */
+async function lockUsersThenOrg(tx: Tx, userIds: string[], orgId: string): Promise<OrgRow | null> {
+  for (const id of [...new Set(userIds.filter(Boolean))].sort()) {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update');
+  }
+  const [org] = await tx.select().from(organizations).where(eq(organizations.id, orgId)).for('update');
+  return org ?? null;
+}
+
+/** Statuses for which the org already has a subscription a new Checkout would duplicate. */
+const LIVE_STATUSES: string[] = [SUBSCRIPTION_STATUS.ACTIVE, SUBSCRIPTION_STATUS.TRIALING, SUBSCRIPTION_STATUS.PAST_DUE];
+
+/** Statuses Stripe never leaves: such a subscription can no longer bill or grant access. */
+const TERMINAL_STATUSES: string[] = [SUBSCRIPTION_STATUS.CANCELED, SUBSCRIPTION_STATUS.INCOMPLETE_EXPIRED];
+
+/* ─── Free trial ─────────────────────────────────────────── */
+
+/**
+ * True when neither the org nor any org owned by `ownerIds` ever had a
+ * subscription in our database (a subscription id, a Stripe status or a first
+ * activation recorded), and no trial was claimed by those owners — consumed, or
+ * reserved by another org's Checkout that has not reached its expiry. Cheap: no
+ * Stripe call. `/me` uses it to word the paywall; {@link startCheckout}
+ * completes it with Stripe.
+ */
+export async function trialEligibleInDb(orgId: string, ownerIds: string[], exec: Executor = db, now: Date = new Date()): Promise<boolean> {
+  const owners = [...new Set(ownerIds.filter(Boolean))];
+  const ownerClause = owners.length
+    ? sql`${organizations.id} = ${orgId} OR ${organizations.ownerId} IN (${sql.join(owners.map((id) => sql`${id}`), sql`, `)})`
+    : sql`${organizations.id} = ${orgId}`;
+  const [row] = await exec.select({ count: sql<number>`COUNT(*)` })
+    .from(organizations)
+    .where(sql`(${ownerClause}) AND (${organizations.stripeSubscriptionId} IS NOT NULL OR ${organizations.subscriptionStatus} IS NOT NULL OR ${organizations.activatedAt} IS NOT NULL)`);
+  if (Number(row?.count ?? 0) > 0) return false;
+  if (!owners.length) return true;
+  const claims = await exec.select({ orgId: trialClaims.orgId, consumedAt: trialClaims.consumedAt, expiresAt: trialClaims.expiresAt })
+    .from(trialClaims)
+    .where(inArray(trialClaims.ownerId, owners));
+  return !claims.some((claim) => claim.consumedAt
+    || (claim.orgId !== orgId && !(claim.expiresAt && claim.expiresAt.getTime() <= now.getTime())));
+}
+
+/** Record that the owner used their free trial (the first date wins). Under the owner's lock. */
+async function consumeTrialClaim(tx: Tx, ownerId: string, orgId: string, now: Date = new Date()): Promise<void> {
+  const [claim] = await tx.select({ consumedAt: trialClaims.consumedAt }).from(trialClaims).where(eq(trialClaims.ownerId, ownerId)).limit(1);
+  if (!claim) {
+    await tx.insert(trialClaims).values({ ownerId, orgId, consumedAt: now });
+  } else if (!claim.consumedAt) {
+    await tx.update(trialClaims).set({ consumedAt: now }).where(eq(trialClaims.ownerId, ownerId));
+  }
+}
+
+/** Drop the owner's trial reservation held by `sessionId` (Stripe confirmed it expired). Under the owner's lock. */
+async function releaseTrialClaim(tx: Tx, ownerId: string, sessionId: string | null): Promise<void> {
+  const [claim] = await tx.select().from(trialClaims).where(eq(trialClaims.ownerId, ownerId)).limit(1);
+  if (!claim || claim.consumedAt || claim.checkoutSessionId !== sessionId) return;
+  await tx.delete(trialClaims).where(and(eq(trialClaims.ownerId, ownerId), isNull(trialClaims.consumedAt)));
+}
+
+/** A Checkout Session, or `null` when Stripe no longer knows it. Transient errors throw a 502. */
+async function retrieveSessionOrNull(sessionId: string): Promise<Stripe.Checkout.Session | null> {
+  try {
+    return await getStripe().checkout.sessions.retrieve(sessionId);
+  } catch (err) {
+    if (isMissingResource(err)) return null;
+    throw stripeError(err, 'reading the checkout session');
+  }
+}
+
+/**
+ * Expire an open Checkout Session and return its final state, but only once
+ * Stripe confirms it: `expired`, `complete` (the customer paid meanwhile), or
+ * `null` when Stripe does not know it. Anything else — a transient error and the
+ * session still open, or unreadable — throws a retryable 502, and the caller's
+ * transaction keeps the reservation as it was.
+ */
+async function expireSessionConfirmed(sessionId: string): Promise<Stripe.Checkout.Session | null> {
+  try {
+    const expired = await getStripe().checkout.sessions.expire(sessionId);
+    if (expired.status === 'expired') return expired;
+  } catch (err) {
+    if (isMissingResource(err)) return null;
+    console.warn(`[billing] could not expire checkout session ${sessionId}: ${(err as Error).message}`);
+  }
+  const final = await retrieveSessionOrNull(sessionId);
+  if (final === null || final.status === 'expired' || final.status === 'complete') return final;
+  throw new AppError(502, 'Billing provider error while closing the previous checkout. Please try again in a moment.', 'stripe_unavailable');
+}
+
+/**
+ * Decide whether the next Checkout of `org` may carry the free trial, under the
+ * owners' locks taken by {@link startCheckout}. One trial per owner, ever:
+ *
+ * - a consumed claim of the owner (or of the user starting the checkout) refuses it;
+ * - a claim reserved by another open Checkout refuses it while Stripe says that
+ *   session is open, and is released only once Stripe says it expired
+ *   (a completed one is marked consumed);
+ * - then our database history ({@link trialEligibleInDb}) and Stripe's: any
+ *   subscription, whatever its status, on any customer we ever recorded for
+ *   these owners' organizations or on the customer about to be used.
+ */
+async function trialDecision(tx: Tx, org: OrgForBilling, customerId: string, owners: string[]): Promise<boolean> {
+  const claims: ClaimRow[] = await tx.select().from(trialClaims).where(inArray(trialClaims.ownerId, owners));
+  for (const claim of claims) {
+    if (claim.consumedAt) return false;
+    const session = claim.checkoutSessionId ? await retrieveSessionOrNull(claim.checkoutSessionId) : null;
+    if (session?.status === 'open') return false;
+    if (session?.status === 'complete') {
+      await consumeTrialClaim(tx, claim.ownerId, claim.orgId);
+      return false;
+    }
+    // Stripe confirms the session expired (or never existed): the reservation goes.
+    await releaseTrialClaim(tx, claim.ownerId, claim.checkoutSessionId);
+  }
+
+  if (!(await trialEligibleInDb(org.id, owners, tx))) return false;
+
+  const known = await tx.select({ customerId: organizations.stripeCustomerId })
+    .from(organizations)
+    .where(or(eq(organizations.id, org.id), inArray(organizations.ownerId, owners)));
+  const customerIds = new Set([customerId, ...known.map((r) => r.customerId).filter((id): id is string => !!id)]);
+  for (const id of customerIds) {
+    let history: { data: unknown[] };
+    try {
+      history = await getStripe().subscriptions.list({ customer: id, status: 'all', limit: 1 });
+    } catch (err) {
+      if (isMissingResource(err)) continue; // a customer deleted at Stripe has no usable history
+      throw stripeError(err, 'checking the subscription history');
+    }
+    if (history.data.length > 0) return false;
+  }
+  return true;
+}
+
+/* ─── Checkout ───────────────────────────────────────────── */
+
+export interface CreatedCheckout {
+  id: string;
+  url: string;
+  expiresAt: Date | null;
+}
+
+/**
+ * Hosted Checkout session for a subscription of `plan` on the org's customer.
+ * `trialDays > 0` adds a free trial: a card is required (`payment_method_types`
+ * pinned to `card`, `payment_method_collection: 'always'`), and a trial that
+ * ends without a usable payment method cancels the subscription.
+ *
+ * Double clicks are handled by the org's checkout reservation, not by Stripe's
+ * idempotency key: the key is unique per session so a session expired on
+ * purpose is never replayed.
+ */
+export async function createCheckoutSession(orgId: string, customerId: string, plan: Plan, trialDays = 0): Promise<CreatedCheckout> {
+  const trial = trialDays > 0;
   const session = await stripeCall('starting the checkout', () =>
     getStripe().checkout.sessions.create({
       mode: 'subscription',
       customer: customerId,
       line_items: [{ price: priceIdFor(plan), quantity: 1 }],
       client_reference_id: orgId,
-      subscription_data: { metadata: { orgId } },
+      subscription_data: {
+        metadata: { orgId },
+        ...(trial
+          ? {
+              trial_period_days: trialDays,
+              trial_settings: { end_behavior: { missing_payment_method: 'cancel' as const } },
+            }
+          : {}),
+      },
       success_url: `${appUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/billing/cancel`,
       automatic_tax: { enabled: true },
@@ -209,17 +434,243 @@ export async function createCheckoutSession(orgId: string, customerId: string, p
       customer_update: { name: 'auto', address: 'auto' },
       allow_promotion_codes: true,
       payment_method_collection: 'always',
-    }, { idempotencyKey: `checkout:${orgId}:${plan}:${dayStamp()}` }),
+      // A trial must end on a chargeable card: no dynamic payment methods.
+      ...(trial ? { payment_method_types: ['card' as const] } : {}),
+    }, { idempotencyKey: `checkout:${orgId}:${plan}:${trial ? `trial${trialDays}` : 'paid'}:${randomUUID()}` }),
   );
 
   if (!session.url) throw new AppError(502, 'Billing provider did not return a checkout URL', 'stripe_unavailable');
-  return session.url;
+  return { id: session.id, url: session.url, expiresAt: session.expires_at ? unixToDate(session.expires_at) : null };
 }
 
-/** Customer/Checkout in one go — used by signup and org creation in cloud mode. */
-export async function startCheckout(org: OrgForBilling, plan: Plan, contact: { email: string; name?: string | null; userId?: string }): Promise<string> {
-  const customerId = await ensureStripeCustomer(org, contact);
-  return createCheckoutSession(org.id, customerId, plan);
+export interface CheckoutStart {
+  url: string;
+  /** The session carries the free trial. */
+  trial: boolean;
+}
+
+const ALREADY_SUBSCRIBED = 'This organization already has a subscription — manage it from the billing portal';
+
+type CheckoutOutcome =
+  | { kind: 'open'; url: string; trial: boolean; planChanged: boolean }
+  | { kind: 'subscribed' }
+  | { kind: 'live'; subscriptionId: string }
+  | { kind: 'completing'; sessionId: string; subscriptionId: string | null };
+
+/**
+ * Customer/Checkout in one go — used by signup, org creation and the paywall in
+ * cloud mode. Offers the free trial (`STRIPE_TRIAL_DAYS`) when the org and its
+ * owner are eligible. Implements the checkout state machine of docs/cloud.md:
+ *
+ * - under the owner's (and requester's) user row lock and the org row lock, the
+ *   org is re-read: a live mirror, or a checkout `completing`, answers 409
+ *   `already_subscribed` (the completing subscription is synced again; one Stripe
+ *   no longer knows settles instead);
+ * - the customer is resolved from the locked row: a stored id Stripe still knows
+ *   is kept, a dead one is replaced (compare-and-set) only when a new session is
+ *   about to be issued, and the subscription mirror is never cleared;
+ * - Stripe is asked whether a subscription of the org can still bill (the one the
+ *   mirror tracks, whatever the mirror says, and any other on the customer): if
+ *   one can, no URL is handed out — an open session is expired, the subscription
+ *   mirrored and the answer is 409 `already_subscribed`;
+ * - the org's `open` session is returned again for the same offer; otherwise it
+ *   is expired at Stripe and a new one issued only once Stripe confirms the
+ *   expiry (a transient error answers 502 and keeps the reservation); a session
+ *   found complete moves to `completing` instead;
+ * - a new session is recorded as `open`, with the chosen plan written to the org
+ *   in the same transaction, and its URL returned only after that commit.
+ *
+ * The transaction calls Stripe, so it is never retried; its locks are always
+ * taken users first, then the org, which keeps it deadlock-free.
+ *
+ * `expectTrial: true` (the paywall promised a trial) answers 409
+ * `trial_unavailable` instead of opening a paid Checkout.
+ */
+export async function startCheckout(
+  org: OrgForBilling,
+  plan: Plan,
+  contact: { email: string; name?: string | null; userId?: string },
+  opts: { trialDays?: number; expectTrial?: boolean } = {},
+): Promise<CheckoutStart> {
+  const trialDays = opts.trialDays ?? configuredTrialDays;
+  const owners = [...new Set([org.ownerId, contact.userId ?? ''].filter(Boolean))];
+  // Read before taking any lock (the common case then needs no Stripe call under
+  // them), and trusted under the locks only if the org still stores that very id.
+  const checked = org.stripeCustomerId ? { id: org.stripeCustomerId, exists: await customerExists(org.stripeCustomerId) } : null;
+
+  const outcome = await db.transaction(async (tx): Promise<CheckoutOutcome> => {
+    const locked = await lockUsersThenOrg(tx, owners, org.id);
+    if (!locked) throw new AppError(404, 'Organization not found');
+    if (locked.subscriptionStatus && LIVE_STATUSES.includes(locked.subscriptionStatus)) return { kind: 'subscribed' };
+
+    let [current]: (CheckoutRow | undefined)[] = await tx.select().from(checkoutReservations).where(eq(checkoutReservations.orgId, org.id)).limit(1);
+    if (current?.status === CHECKOUT_STATUS.COMPLETING) {
+      // A subscription Stripe no longer knows (e.g. a test-mode id after going
+      // live) leaves nothing to wait for.
+      if (!current.subscriptionId || !(await subscriptionMissing(current.subscriptionId))) {
+        return { kind: 'completing', sessionId: current.sessionId, subscriptionId: current.subscriptionId };
+      }
+      await setCheckoutState(tx, org.id, current.sessionId, CHECKOUT_STATUS.MIRRORED, current.subscriptionId);
+      current = { ...current, status: CHECKOUT_STATUS.MIRRORED };
+    }
+
+    // The customer of the locked row. A dead one is only replaced when a new
+    // session is about to be issued (never while a subscription can bill).
+    const stored = locked.stripeCustomerId;
+    const storedAlive = !!stored && (checked?.id === stored ? checked.exists : await customerExists(stored));
+    let customerId: string | null = storedAlive ? stored : null;
+    const customer = async () => (customerId ??= await replaceCustomer(tx, locked, contact));
+
+    // Stripe, not the mirror, says whether a subscription of this org can still bill.
+    const live = await liveSubscriptionOf(locked, customerId);
+
+    let trial: boolean | null = null;
+    const decideTrial = async () => {
+      trial ??= trialDays > 0 && await trialDecision(tx, org, await customer(), owners);
+      return trial;
+    };
+
+    if (current?.status === CHECKOUT_STATUS.OPEN) {
+      let session = await retrieveSessionOrNull(current.sessionId);
+      if (session?.status === 'open') {
+        // Never handed out again while a subscription can bill, nor on a dead customer.
+        if (!live && storedAlive) {
+          if (current.trial) {
+            // The trial is held by this very session.
+            if (current.plan === plan && session.url) return { kind: 'open', url: session.url, trial: true, planChanged: await writePlan(tx, locked, plan) };
+          } else {
+            // A paid offer is reused only while the owner's trial is still unavailable
+            // (another org's trial session may have expired since).
+            const trialNow = await decideTrial();
+            if (opts.expectTrial && !trialNow) throw trialUnavailable();
+            if (current.plan === plan && !trialNow && session.url) return { kind: 'open', url: session.url, trial: false, planChanged: await writePlan(tx, locked, plan) };
+          }
+        }
+        session = await expireSessionConfirmed(current.sessionId);
+      }
+      if (session?.status === 'complete') {
+        const subscriptionId = idOf(session.subscription as string | { id: string } | null);
+        if (!subscriptionId) throw stripeError(new Error(`session ${current.sessionId} is complete without a subscription`), 'reading the checkout session');
+        if (current.trial) await consumeTrialClaim(tx, org.ownerId, org.id);
+        if (subscriptionId !== locked.stripeSubscriptionId) {
+          await setCheckoutState(tx, org.id, current.sessionId, CHECKOUT_STATUS.COMPLETING, subscriptionId);
+          return { kind: 'completing', sessionId: current.sessionId, subscriptionId };
+        }
+        // Its subscription is the one already tracked: nothing to wait for (whether
+        // it can still bill is Stripe's answer above).
+        await setCheckoutState(tx, org.id, current.sessionId, CHECKOUT_STATUS.MIRRORED, subscriptionId);
+        trial = false;
+      } else if (current.trial) {
+        // Stripe confirms the session expired (or never existed): its trial reservation goes.
+        await releaseTrialClaim(tx, org.ownerId, current.sessionId);
+      }
+    }
+
+    if (live) return { kind: 'live', subscriptionId: live };
+
+    const withTrial = await decideTrial();
+    if (opts.expectTrial && !withTrial) throw trialUnavailable();
+
+    const created = await createCheckoutSession(org.id, await customer(), plan, withTrial ? trialDays : 0);
+    const next = {
+      sessionId: created.id, plan, trial: withTrial ? 1 : 0, status: CHECKOUT_STATUS.OPEN,
+      subscriptionId: null, expiresAt: created.expiresAt, createdAt: new Date(),
+    };
+    if (current) {
+      await tx.update(checkoutReservations).set(next).where(eq(checkoutReservations.orgId, org.id));
+    } else {
+      await tx.insert(checkoutReservations).values({ orgId: org.id, ...next });
+    }
+    if (withTrial) {
+      await tx.insert(trialClaims).values({ ownerId: org.ownerId, orgId: org.id, checkoutSessionId: created.id, expiresAt: created.expiresAt });
+    }
+    return { kind: 'open', url: created.url, trial: withTrial, planChanged: await writePlan(tx, locked, plan) };
+  });
+
+  if (outcome.kind === 'completing') {
+    // The authorized session was paid: mirror its subscription instead of opening a
+    // second one. The state stays `completing` until that succeeds.
+    if (outcome.subscriptionId) {
+      await syncSubscription(outcome.subscriptionId, new Date(), { checkout: { orgId: org.id, sessionId: outcome.sessionId } }).catch((err) => {
+        console.warn(`[billing] sync after completed checkout for org ${org.id} failed: ${(err as Error).message}`);
+      });
+    }
+    throw new AppError(409, ALREADY_SUBSCRIBED, 'already_subscribed');
+  }
+  if (outcome.kind === 'live') {
+    // Stripe holds a subscription of this org that can still bill: mirror it
+    // rather than open a second one.
+    await syncSubscription(outcome.subscriptionId).catch((err) => {
+      console.warn(`[billing] sync of live subscription ${outcome.subscriptionId} for org ${org.id} failed: ${(err as Error).message}`);
+    });
+    throw new AppError(409, ALREADY_SUBSCRIBED, 'already_subscribed');
+  }
+  if (outcome.kind === 'subscribed') throw new AppError(409, ALREADY_SUBSCRIBED, 'already_subscribed');
+  if (outcome.planChanged) invalidateEntitlement(org.id);
+  return { url: outcome.url, trial: outcome.trial };
+}
+
+function trialUnavailable(): AppError {
+  return new AppError(409, 'The free trial is not available for this organization: its owner already used one. Continue to a paid checkout or close.', 'trial_unavailable');
+}
+
+/** Remember the plan the user picked (the paywall and limits know it before activation). In the checkout transaction. */
+async function writePlan(tx: Tx, org: OrgRow, plan: Plan): Promise<boolean> {
+  if (org.plan === plan) return false;
+  await tx.update(organizations).set({ plan }).where(eq(organizations.id, org.id));
+  return true;
+}
+
+/** Move the org's checkout to `status`, only while it still refers to `sessionId`. */
+async function setCheckoutState(tx: Tx, orgId: string, sessionId: string, status: string, subscriptionId: string | null): Promise<void> {
+  await tx.update(checkoutReservations)
+    .set({ status, subscriptionId })
+    .where(and(eq(checkoutReservations.orgId, orgId), eq(checkoutReservations.sessionId, sessionId)));
+}
+
+/**
+ * Start the paid plan now instead of at the end of the free trial (lifts the
+ * trial limits). The subscription is re-read first: it must belong to `org`,
+ * still be trialing, and its current Stripe price must be the plan the owner
+ * confirmed. A changed or unknown price refreshes the mirror and answers 409
+ * `plan_changed` without touching the subscription, so nothing is billed
+ * before the owner confirms again. Stripe then invoices immediately. The result
+ * is read back from Stripe rather than taken from the update's answer, which a
+ * replayed idempotency key would serve stale. A payment that fails or needs
+ * authentication shows up as `past_due` / `incomplete` in the returned status.
+ */
+export async function endTrialNow(
+  org: { id: string; stripeCustomerId: string | null; stripeSubscriptionId: string },
+  confirmedPlan: Plan,
+): Promise<SyncResult | null> {
+  const subscriptionId = org.stripeSubscriptionId;
+  const current = await stripeCall('reading the subscription', () =>
+    getStripe().subscriptions.retrieve(subscriptionId, { expand: ['items.data.price'] }));
+  const customerId = idOf(current.customer as string | { id: string } | null);
+  const belongs = current.metadata?.orgId === org.id || (!!customerId && customerId === org.stripeCustomerId);
+  if (!belongs) {
+    throw new AppError(409, 'This subscription does not belong to this organization', 'subscription_mismatch');
+  }
+  const refresh = () => syncSubscription(subscriptionId).catch((err) => {
+    console.warn(`[billing] refresh of subscription ${subscriptionId} failed: ${(err as Error).message}`);
+  });
+  if (current.status !== SUBSCRIPTION_STATUS.TRIALING) {
+    await refresh();
+    throw new AppError(409, 'This organization is not on a free trial', 'not_trialing');
+  }
+  const priceId = current.items?.data?.[0]?.price?.id ?? null;
+  if (planForPrice(priceId) !== confirmedPlan) {
+    await refresh();
+    throw new AppError(409, 'The plan of this subscription changed — review it before starting the subscription', 'plan_changed');
+  }
+  await stripeCall('starting the subscription', () =>
+    getStripe().subscriptions.update(
+      subscriptionId,
+      { trial_end: 'now' },
+      { idempotencyKey: `end-trial:${subscriptionId}:${priceId}` },
+    ),
+  );
+  return syncSubscription(subscriptionId);
 }
 
 /** Retrieve a Checkout Session with its subscription expanded (the `/billing/sync` path). */
@@ -279,31 +730,151 @@ export interface SyncResult {
   becameCanceled: boolean;
 }
 
+export interface SyncOptions {
+  /**
+   * The Checkout session this sync comes from (verified Checkout return, or a
+   * signed `checkout.session.completed`), with the org it was opened for. Only
+   * the org's current authorized session (`checkout_reservations`) — and the
+   * subscription it produced — may replace a bound subscription that Stripe does
+   * not report as ended yet; any other session is superseded and ignored.
+   */
+  checkout?: { orgId: string | null; sessionId: string } | null;
+}
+
 /**
  * Mirror a Stripe subscription into `organizations` and fire the matching
  * side effects (idempotent, best effort). Resolves to `null` when no org owns
- * the subscription (logged, never thrown — a webhook must still return 200).
+ * the subscription, or when it was superseded (logged, never thrown — a webhook
+ * must still return 200).
+ *
+ * Ordering: the owner's user row and the org row are locked and the
+ * subscription re-read from Stripe under those locks, so concurrent syncs apply
+ * Stripe's state in the order they read it — an old event or a slow refresh can
+ * never overwrite a newer state. The transaction only reads Stripe, so a
+ * deadlock is retried.
+ *
+ * Binding: once an org tracks a subscription, a different one replaces it only
+ * when its current authorized Checkout session produced it, or when Stripe says
+ * the tracked one has ended (a resubscription). A canceled or expired
+ * subscription never displaces anything: a delayed deletion of a predecessor is
+ * ignored. The org's checkout row moves `open` → `completing` when its session
+ * is reported complete, and → `mirrored` once that very subscription is
+ * tracked; a sync of any other subscription leaves it alone.
  */
-export async function syncSubscription(subscriptionId: string, now: Date = new Date()): Promise<SyncResult | null> {
+export async function syncSubscription(subscriptionId: string, now: Date = new Date(), opts: SyncOptions = {}): Promise<SyncResult | null> {
   const stripe = getStripe();
-  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['items.data.price'] });
-  return applySubscription(sub, now);
-}
-
-/** Same as {@link syncSubscription} for a subscription object already in hand (webhook payload, tests). */
-export async function applySubscription(sub: Stripe.Subscription, now: Date = new Date()): Promise<SyncResult | null> {
-  const customerId = idOf(sub.customer as string | { id: string } | null);
-  const metadataOrgId = sub.metadata?.orgId || null;
-
-  // Org lookup order: by subscription id → by metadata.orgId → by customer id.
-  let org = await findOrg((o) => eq(o.stripeSubscriptionId, sub.id));
-  if (!org && metadataOrgId) org = await findOrg((o) => eq(o.id, metadataOrgId));
-  if (!org && customerId) org = await findOrg((o) => eq(o.stripeCustomerId, customerId));
-  if (!org) {
-    console.error(`[billing] subscription ${sub.id} (customer ${customerId ?? '?'}) matches no organization`);
+  let first: Stripe.Subscription;
+  try {
+    first = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['items.data.price'] });
+  } catch (err) {
+    // A checkout `completing` on a subscription Stripe no longer knows has
+    // nothing left to wait for: settle it so the org can check out again.
+    if (isMissingResource(err) && opts.checkout?.orgId) {
+      await settleCheckout(opts.checkout.orgId, opts.checkout.sessionId, subscriptionId);
+      console.warn(`[billing] subscription ${subscriptionId} of checkout ${opts.checkout.sessionId} is unknown to Stripe: checkout settled`);
+      return null;
+    }
+    throw err;
+  }
+  const target = await resolveOrg(first);
+  if (!target) {
+    console.error(`[billing] subscription ${first.id} (customer ${idOf(first.customer as string | { id: string } | null) ?? '?'}) matches no organization`);
     return null;
   }
 
+  const applied = await withDeadlockRetry(() => db.transaction(async (tx) => {
+    const org = await lockUsersThenOrg(tx, [target.ownerId], target.id);
+    if (!org) return null;
+    const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['items.data.price'] });
+
+    let [checkout]: (CheckoutRow | undefined)[] = await tx.select().from(checkoutReservations)
+      .where(eq(checkoutReservations.orgId, org.id)).limit(1);
+    const fromCurrentSession = !!checkout && opts.checkout?.orgId === org.id && opts.checkout.sessionId === checkout.sessionId;
+    if (opts.checkout && !fromCurrentSession) {
+      console.warn(`[billing] checkout session ${opts.checkout.sessionId} is not the current one of org ${org.id}: no replacement allowed`);
+    }
+    if (checkout && fromCurrentSession && checkout.status === CHECKOUT_STATUS.OPEN) {
+      // Durable as soon as Stripe reports the session complete, even if the
+      // subscription cannot be mirrored right now.
+      await setCheckoutState(tx, org.id, checkout.sessionId, CHECKOUT_STATUS.COMPLETING, sub.id);
+      checkout = { ...checkout, status: CHECKOUT_STATUS.COMPLETING, subscriptionId: sub.id };
+    }
+    const producedByCheckout = !!checkout && checkout.subscriptionId === sub.id;
+    const settle = async () => {
+      if (checkout && producedByCheckout && checkout.status === CHECKOUT_STATUS.COMPLETING) {
+        await setCheckoutState(tx, org.id, checkout.sessionId, CHECKOUT_STATUS.MIRRORED, sub.id);
+      }
+    };
+
+    if (!(await mayBind(org, sub, producedByCheckout))) {
+      // An ended subscription leaves nothing to wait for.
+      if (TERMINAL_STATUSES.includes(sub.status)) await settle();
+      console.warn(`[billing] subscription ${sub.id} (${sub.status}) ignored for org ${org.id}: it tracks ${org.stripeSubscriptionId}`);
+      return null;
+    }
+    const mirrored = await writeMirror(tx, org, sub, now);
+    await settle();
+    return mirrored;
+  }));
+  if (!applied) return null;
+
+  const { org, result, graceUntil, trialEndsAt, isLive } = applied;
+  invalidateEntitlement(org.id);
+
+  // Activation doubles as email verification: Stripe collected the address.
+  if (isLive) {
+    await db.update(users)
+      .set({ emailVerifiedAt: now })
+      .where(sql`${users.id} = ${org.ownerId} AND ${users.emailVerifiedAt} IS NULL`)
+      .catch(() => {});
+  }
+
+  await notify(org, result, graceUntil, trialEndsAt).catch((err) => {
+    console.warn(`[billing] notification for org ${org.id} failed: ${unwrapDbError(err as Error).message}`);
+  });
+
+  return result;
+}
+
+/** Move a `completing` checkout of `subscriptionId` to `mirrored` (only that very row). */
+async function settleCheckout(orgId: string, sessionId: string, subscriptionId: string): Promise<void> {
+  await db.update(checkoutReservations)
+    .set({ status: CHECKOUT_STATUS.MIRRORED })
+    .where(and(
+      eq(checkoutReservations.orgId, orgId),
+      eq(checkoutReservations.sessionId, sessionId),
+      eq(checkoutReservations.status, CHECKOUT_STATUS.COMPLETING),
+      eq(checkoutReservations.subscriptionId, subscriptionId),
+    ));
+}
+
+/** Org lookup order: by subscription id → by metadata.orgId → by customer id. */
+async function resolveOrg(sub: Stripe.Subscription): Promise<OrgRow | null> {
+  const customerId = idOf(sub.customer as string | { id: string } | null);
+  const metadataOrgId = sub.metadata?.orgId || null;
+  let org = await findOrg((o) => eq(o.stripeSubscriptionId, sub.id));
+  if (!org && metadataOrgId) org = await findOrg((o) => eq(o.id, metadataOrgId));
+  if (!org && customerId) org = await findOrg((o) => eq(o.stripeCustomerId, customerId));
+  return org;
+}
+
+/** May `sub` become (or stay) the subscription mirrored on `org`? See {@link syncSubscription}. */
+async function mayBind(org: OrgRow, sub: Stripe.Subscription, fromCurrentCheckout: boolean): Promise<boolean> {
+  if (!org.stripeSubscriptionId || org.stripeSubscriptionId === sub.id) return true;
+  if (TERMINAL_STATUSES.includes(sub.status)) return false;
+  if (fromCurrentCheckout) return true;
+  try {
+    const tracked = await getStripe().subscriptions.retrieve(org.stripeSubscriptionId);
+    return TERMINAL_STATUSES.includes(tracked.status);
+  } catch (err) {
+    if (isMissingResource(err)) return true;
+    throw err;
+  }
+}
+
+/** Write the mirror (inside the org lock). */
+async function writeMirror(tx: Tx, org: OrgRow, sub: Stripe.Subscription, now: Date) {
+  const customerId = idOf(sub.customer as string | { id: string } | null);
   const priceId = sub.items?.data?.[0]?.price?.id ?? null;
   const mappedPlan = planForPrice(priceId);
   if (priceId && !mappedPlan) {
@@ -312,16 +883,16 @@ export async function applySubscription(sub: Stripe.Subscription, now: Date = ne
   const plan = (mappedPlan ?? (org.plan as Plan | null)) ?? null;
 
   const status = sub.status;
-  const previousStatus = org.subscriptionStatus;
+  const previousStatus = org.stripeSubscriptionId === sub.id ? org.subscriptionStatus : null;
   const isLive = status === SUBSCRIPTION_STATUS.ACTIVE || status === SUBSCRIPTION_STATUS.TRIALING;
 
   const graceUntil = status === SUBSCRIPTION_STATUS.PAST_DUE
-    ? (org.graceUntil ?? new Date(now.getTime() + GRACE_DAYS * 86_400_000))
+    ? ((previousStatus === SUBSCRIPTION_STATUS.PAST_DUE ? org.graceUntil : null) ?? new Date(now.getTime() + GRACE_DAYS * 86_400_000))
     : null;
   const activatedAt = org.activatedAt ?? (isLive ? now : null);
   const activated = !org.activatedAt && !!activatedAt;
 
-  await db.update(organizations)
+  await tx.update(organizations)
     .set({
       plan,
       subscriptionStatus: status,
@@ -335,15 +906,9 @@ export async function applySubscription(sub: Stripe.Subscription, now: Date = ne
     })
     .where(eq(organizations.id, org.id));
 
-  invalidateEntitlement(org.id);
-
-  // Activation doubles as email verification: Stripe collected the address.
-  if (isLive) {
-    await db.update(users)
-      .set({ emailVerifiedAt: now })
-      .where(sql`${users.id} = ${org.ownerId} AND ${users.emailVerifiedAt} IS NULL`)
-      .catch(() => {});
-  }
+  // A subscription that trialed (or trials) consumed the owner's one trial.
+  const trialed = status === SUBSCRIPTION_STATUS.TRIALING || (sub as { trial_start?: number | null }).trial_start != null;
+  if (trialed) await consumeTrialClaim(tx, org.ownerId, org.id, now);
 
   const result: SyncResult = {
     orgId: org.id,
@@ -353,15 +918,9 @@ export async function applySubscription(sub: Stripe.Subscription, now: Date = ne
     becamePastDue: status === SUBSCRIPTION_STATUS.PAST_DUE && previousStatus !== SUBSCRIPTION_STATUS.PAST_DUE,
     becameCanceled: status === SUBSCRIPTION_STATUS.CANCELED && previousStatus !== SUBSCRIPTION_STATUS.CANCELED,
   };
-
-  await notify(org, result, graceUntil).catch((err) => {
-    console.warn(`[billing] notification for org ${org.id} failed: ${unwrapDbError(err as Error).message}`);
-  });
-
-  return result;
+  const trialEndsAt = status === SUBSCRIPTION_STATUS.TRIALING ? periodEndOf(sub) : undefined;
+  return { org, result, graceUntil, trialEndsAt, isLive };
 }
-
-type OrgRow = typeof organizations.$inferSelect;
 
 async function findOrg(where: (o: typeof organizations) => ReturnType<typeof eq>): Promise<OrgRow | null> {
   const [row] = await db.select().from(organizations).where(where(organizations)).limit(1);
@@ -377,13 +936,13 @@ async function ownerContact(org: OrgRow): Promise<{ email: string; name: string 
 }
 
 /** Welcome / payment-failed / canceled emails — one per transition, best effort. */
-async function notify(org: OrgRow, result: SyncResult, graceUntil: Date | null): Promise<void> {
+async function notify(org: OrgRow, result: SyncResult, graceUntil: Date | null, trialEndsAt: Date | null | undefined): Promise<void> {
   if (!result.activated && !result.becamePastDue && !result.becameCanceled) return;
   const owner = await ownerContact(org);
   if (!owner) return;
 
   if (result.activated) {
-    await sendEmail({ to: owner.email, ...welcomeTemplate({ name: owner.name, orgName: org.name, plan: result.plan ?? 'pro' }) });
+    await sendEmail({ to: owner.email, ...welcomeTemplate({ name: owner.name, orgName: org.name, plan: result.plan ?? 'pro', trialEndsAt }) });
   }
   if (result.becamePastDue) {
     await sendEmail({ to: owner.email, ...paymentFailedTemplate({ orgName: org.name, graceUntil }) });
@@ -442,9 +1001,17 @@ export function subscriptionIdOfEvent(event: Stripe.Event): string | null {
 export async function handleStripeEvent(event: Stripe.Event): Promise<{ handled: boolean; subscriptionId: string | null }> {
   const subscriptionId = subscriptionIdOfEvent(event);
   if (!subscriptionId) return { handled: false, subscriptionId: null };
-  await syncSubscription(subscriptionId);
+  // A completed Checkout names its session and the org it was opened for
+  // (client_reference_id, set by us); only the org's current session counts.
+  const session = event.type === 'checkout.session.completed' ? event.data.object as Stripe.Checkout.Session : null;
+  await syncSubscription(subscriptionId, new Date(), {
+    checkout: session ? { orgId: session.client_reference_id ?? null, sessionId: session.id } : null,
+  });
   return { handled: true, subscriptionId };
 }
+
+// A trial mirror seen past its end means a missed webhook: re-read it from Stripe.
+setStaleTrialRefresher((_orgId, subscriptionId) => syncSubscription(subscriptionId));
 
 /* ─── Pending customers (reconcile) ──────────────────────── */
 
@@ -454,6 +1021,19 @@ export async function orgsWithSubscription(): Promise<{ id: string; stripeSubscr
     .from(organizations)
     .where(sql`${organizations.stripeSubscriptionId} IS NOT NULL`);
   return rows.filter((r): r is { id: string; stripeSubscriptionId: string } => !!r.stripeSubscriptionId);
+}
+
+/**
+ * Checkouts Stripe reported complete whose subscription is not mirrored yet
+ * (the sync failed and no webhook came): the reconcile syncs them as their
+ * org's current session, so they are bound — or settled when Stripe no longer
+ * knows the subscription — even when the org tracks nothing yet.
+ */
+export async function completingCheckouts(): Promise<{ orgId: string; sessionId: string; subscriptionId: string }[]> {
+  const rows = await db.select({ orgId: checkoutReservations.orgId, sessionId: checkoutReservations.sessionId, subscriptionId: checkoutReservations.subscriptionId })
+    .from(checkoutReservations)
+    .where(eq(checkoutReservations.status, CHECKOUT_STATUS.COMPLETING));
+  return rows.filter((r): r is { orgId: string; sessionId: string; subscriptionId: string } => !!r.subscriptionId);
 }
 
 /** Orgs that started a checkout but never activated (kept pending; the paywall handles them). */

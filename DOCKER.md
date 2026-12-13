@@ -392,6 +392,8 @@ Keep the archive, original volumes and old checkout for rollback. To roll back b
 
 Asset deletion requires `s3:ListBucket` and `s3:DeleteObject`. To clean up unfinished uploads, grant `s3:ListBucketMultipartUploads` on the bucket and `s3:AbortMultipartUpload` on source objects. If multipart listing is denied or unsupported, deletion continues with a warning. Set a lifecycle rule to expire unfinished uploads.
 
+Hovod writes under `sources/`, `uploads/` and `playback/` in the bucket, which can be shared. Every hour the worker deletes abandoned presigned uploads (`uploads/{assetId}/…`) and aborts abandoned multipart uploads (`sources/{assetId}/…`), but only keys of the exact shape Hovod writes whose asset belongs to this installation's database; nothing else in the bucket is touched. See [Upload cleanup](docs/configuration.md#upload-cleanup).
+
 ### Required for external services / split roles
 
 | Variable | Description |

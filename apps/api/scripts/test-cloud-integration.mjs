@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 import Stripe from 'stripe';
-import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { AbortMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Redis } from 'ioredis';
 
 if (process.env.HOVOD_TEST_STACK !== '1') {
@@ -165,6 +165,34 @@ async function listKeys(prefix) {
 async function objectExists(key) {
   try { await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key })); return true; } catch { return false; }
 }
+/** Unfinished multipart uploads at exactly `key`. */
+async function uploadsAt(key) {
+  return ((await s3.send(new ListMultipartUploadsCommand({ Bucket: S3_BUCKET, Prefix: key }))).Uploads ?? []).filter((u) => u.Key === key);
+}
+/** Objects and multipart uploads that belong to no Hovod asset (another application sharing the bucket). */
+async function plantForeign(objects, uploads) {
+  for (const key of objects) await s3.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: 'foreign' }));
+  for (const key of uploads) await s3.send(new CreateMultipartUploadCommand({ Bucket: S3_BUCKET, Key: key }));
+}
+async function assertForeignKept(objects, uploads) {
+  for (const key of objects) assert.ok(await objectExists(key), `${key} kept`);
+  for (const key of uploads) assert.equal((await uploadsAt(key)).length, 1, `${key} kept`);
+}
+async function removeForeign(objects, uploads) {
+  for (const key of objects) await s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key })).catch(() => {});
+  for (const key of uploads) {
+    for (const u of await uploadsAt(key).catch(() => [])) {
+      await s3.send(new AbortMultipartUploadCommand({ Bucket: S3_BUCKET, Key: key, UploadId: u.UploadId })).catch(() => {});
+    }
+  }
+}
+/** The worker's maintenance sweep, run against one test database. */
+async function sweepWith(dbName, now) {
+  const { sweepAbandonedUploads } = await import('../../worker/dist/maintenance.js');
+  const { createDb } = await import('@hovod/db');
+  const handle = createDb(dbUrl(dbName));
+  try { return await sweepAbandonedUploads(handle.db, s3, S3_BUCKET, now); } finally { await handle.pool.end(); }
+}
 
 /** Start an upload, send `bytes`, then drop the connection after `delayMs`. */
 function abortedUpload(port, assetPath, headers, bytes, delayMs) {
@@ -203,13 +231,15 @@ console.log('\n[1] self-host boot (HOVOD_CLOUD unset)');
 await resetDb('hovod_it_selfhost');
 {
   const port = BASE_PORT;
-  const p = boot({ DB: 'hovod_it_selfhost' }, port);
+  // An unused cloud setting, even malformed, must not stop a self-hosted install from booting.
+  const p = boot({ DB: 'hovod_it_selfhost', STRIPE_TRIAL_DAYS: 'not-a-number' }, port);
   try {
     await waitReady(port, p.exited);
     ok('API ready');
     let r = await api(port, 'GET', '/v1/config');
     assert.equal(r.json.data.cloud, false); assert.deepEqual(r.json.data.plans, []); assert.equal(r.json.data.emailEnabled, false);
-    ok('/v1/config → cloud:false, plans:[], emailEnabled:false');
+    assert.equal(r.json.data.trial, null);
+    ok('/v1/config → cloud:false, plans:[], emailEnabled:false, trial:null');
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'owner@example.test', password: 'password123', name: 'Owner' });
     assert.equal(r.status, 201); assert.ok(r.json.data.token); assert.equal(r.json.data.checkoutUrl, undefined);
@@ -221,7 +251,8 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.cloud, false); assert.equal(r.json.data.limits, null);
     assert.equal(r.json.data.org.entitlement, 'selfhost'); assert.equal(r.json.data.org.role, 'owner');
     assert.equal(r.json.data.org.plan, null); assert.equal(r.json.data.org.subscriptionStatus, null);
-    assert.deepEqual(r.json.data.usage, { encodingMinutes: 0, aiMinutes: 0, storageBytes: 0 });
+    assert.deepEqual(r.json.data.usage, { period: 'month', encodingMinutes: 0, aiMinutes: 0, storageBytes: 0 });
+    assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.org.trialAvailable, false);
     assert.ok(!('tier' in r.json.data.org)); assert.ok(!('billingEnabled' in r.json.data));
     ok('/v1/auth/me → { user, org{…entitlement:selfhost}, cloud:false, limits:null, usage }');
     const orgId = r.json.data.org.id;
@@ -405,6 +436,65 @@ await resetDb('hovod_it_selfhost');
     assert.deepEqual(uploadFiles(raceAsset), [raceFile]);
     assert.ok(readFileSync(path.join(UPLOAD_DIR, raceAsset, raceFile)).equals(bodies[winners[0]]));
     ok('two concurrent direct uploads → one 200 and one 409, the winner\'s bytes in place, no staging file left');
+
+    // An install upgraded from an older version keeps the old tier in
+    // organizations.plan (migration 0004) and has no subscription: no plan limit
+    // may apply in self-host, whatever is stored.
+    await mysqlExec(dbUrl('hovod_it_selfhost'), "UPDATE organizations SET plan = 'pro' WHERE id = ?", [orgId]);
+    await mysqlExec(dbUrl('hovod_it_selfhost'), "INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itlegacyfull', ?, 'full', 'itlegacyfullpb', 'ready', ?)", [orgId, 50 * 1024 ** 3]);
+    await mysqlExec(dbUrl('hovod_it_selfhost'), 'INSERT INTO usage_monthly (org_id, month, encoding_sec, ai_sec) VALUES (?, ?, ?, ?)', [orgId, new Date().toISOString().slice(0, 7), 100_000 * 60, 100_000 * 60]);
+    const [legacyOrg] = await mysqlQuery(dbUrl('hovod_it_selfhost'), 'SELECT plan FROM organizations WHERE id = ?', [orgId]);
+    assert.equal(legacyOrg.plan, 'pro');
+    r = await api(port, 'GET', '/v1/auth/me', undefined, freshToken);
+    assert.equal(r.json.data.org.entitlement, 'selfhost'); assert.equal(r.json.data.limits, null);
+    r = await api(port, 'POST', '/v1/assets', { title: 'Legacy direct' }, freshToken);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    const legacyDirect = r.json.data.id;
+    r = await rawSend(port, 'PUT', `/v1/assets/${legacyDirect}/upload`, [source], { ...videoHeaders, 'content-length': String(source.length) });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.data.status, 'uploaded');
+    r = await api(port, 'POST', '/v1/assets', { title: 'Legacy presigned' }, freshToken);
+    const legacyPresigned = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${legacyPresigned}/upload-url`, {}, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal((await fetch(r.json.data.uploadUrl, { method: 'PUT', body: new Uint8Array(4096), headers: { 'content-type': 'video/mp4' } })).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${legacyPresigned}/upload-complete`, {}, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const [legacyRow] = await mysqlQuery(dbUrl('hovod_it_selfhost'), 'SELECT status, storage_bytes FROM assets WHERE id = ?', [legacyPresigned]);
+    assert.equal(legacyRow.status, 'uploaded'); assert.equal(Number(legacyRow.storage_bytes), 4096);
+    r = await api(port, 'POST', '/v1/assets', { title: 'Legacy multipart' }, freshToken);
+    const legacyMp = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/create`, {}, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const legacyUploadId = r.json.data.uploadId;
+    r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/part-url`, { uploadId: legacyUploadId, partNumber: 1 }, freshToken);
+    const legacyPart = await fetch(r.json.data.url, { method: 'PUT', body: new Uint8Array(2048) });
+    r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/complete`, { uploadId: legacyUploadId, parts: [{ PartNumber: 1, ETag: legacyPart.headers.get('etag') }] }, freshToken);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    ok('legacy `pro` plan value, 50 GiB stored, minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
+
+    // The worker's maintenance sweep runs in self-host too, where the bucket is
+    // often shared: only this installation's abandoned uploads may go.
+    const shForeignObjects = ['uploads/other-app/report.pdf', 'uploads/ZyXwVuTsRqPo/NmLkJiHgFeDc.mp4'];
+    const shForeignUploads = ['sources/other-app/backup.tar', 'sources/ZyXwVuTsRqPo/input.NmLkJiHgFeDc.mp4'];
+    try {
+      await plantForeign(shForeignObjects, shForeignUploads);
+      r = await api(port, 'POST', '/v1/assets', { title: 'Abandoned' }, freshToken);
+      const shAbandoned = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${shAbandoned}/upload-url`, {}, freshToken);
+      const shAbandonedKey = r.json.data.sourceKey;
+      assert.equal((await fetch(r.json.data.uploadUrl, { method: 'PUT', body: new Uint8Array(1024), headers: { 'content-type': 'video/mp4' } })).status, 200);
+      r = await api(port, 'POST', '/v1/assets', { title: 'Abandoned multipart' }, freshToken);
+      const shAbandonedMp = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${shAbandonedMp}/multipart/create`, {}, freshToken);
+      const shAbandonedMpKey = r.json.data.key;
+      await sweepWith('hovod_it_selfhost', new Date(Date.now() + 8 * 86_400_000));
+      assert.equal(await objectExists(shAbandonedKey), false);
+      assert.equal((await uploadsAt(shAbandonedMpKey)).length, 0);
+      await assertForeignKept(shForeignObjects, shForeignUploads);
+      ok('self-host maintenance sweep: this installation\'s abandoned uploads go, foreign objects and multipart uploads in the same bucket stay');
+    } finally {
+      await removeForeign(shForeignObjects, shForeignUploads);
+    }
 
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, freshToken);
     assert.equal(r.status, 404); ok('/v1/billing/* not registered in self-host (404)');
@@ -748,6 +838,10 @@ await resetDb('hovod_it_cloud');
   const c2 = await Promise.race([q.exited, new Promise((r) => setTimeout(() => r('timeout'), 15_000))]);
   assert.notEqual(c2, 0); assert.match(q.log(), /EMAIL_FROM is required when RESEND_API_KEY is set/);
   ok('self-host with RESEND_API_KEY but no EMAIL_FROM refuses to boot');
+  const t = boot({ DB: 'hovod_it_cloud', ...CLOUD_ENV, STRIPE_TRIAL_DAYS: '-1' }, BASE_PORT + 1);
+  const c3 = await Promise.race([t.exited, new Promise((r) => setTimeout(() => r('timeout'), 15_000))]);
+  assert.notEqual(c3, 0); assert.notEqual(c3, 'timeout'); assert.match(t.log(), /STRIPE_TRIAL_DAYS/);
+  ok('STRIPE_TRIAL_DAYS=-1 refuses to boot');
 }
 
 /* ═══ 3. Cloud: full boot with placeholders ══════════════════ */
@@ -762,6 +856,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.emailEnabled, true);
     assert.deepEqual(r.json.data.plans.map((x) => x.id), ['pro', 'business']); assert.equal(r.json.data.plans[0].limits.encodingMinutes, 500);
     ok('/v1/config → cloud:true, plans:[pro, business], emailEnabled:true');
+    assert.equal(r.json.data.trial.days, 14); assert.equal(r.json.data.trial.limits.encodingMinutes, 120); assert.equal(r.json.data.trial.limits.storageGb, 10);
+    ok('/v1/config → trial { days: 14, limits } (STRIPE_TRIAL_DAYS default)');
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'cloud@example.test', password: 'password123', name: 'Cloud' });
     assert.equal(r.status, 400); ok('signup without plan → 400');
@@ -775,6 +871,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     r = await api(port, 'GET', '/v1/auth/me', undefined, token);
     assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.org.entitlement, 'pending'); assert.equal(r.json.data.org.plan, 'pro'); assert.equal(r.json.data.limits.storageGb, 50);
     ok('/v1/auth/me → entitlement:pending, plan:pro, limits of pro');
+    assert.equal(r.json.data.org.trialAvailable, true); assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.usage.period, 'month');
+    ok('/v1/auth/me (pending, never subscribed) → trialAvailable:true, trial:null');
     const orgId = r.json.data.org.id;
     r = await api(port, 'GET', '/v1/assets', undefined, token);
     assert.equal(r.status, 200); ok('GET /v1/assets allowed while pending');
@@ -801,6 +899,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.status, 400); assert.equal(r.json.code, 'no_billing_account'); ok('portal without a customer → 400 no_billing_account');
     r = await api(port, 'PATCH', '/v1/auth/me', { locale: 'de' }, token);
     assert.equal(r.status, 200); assert.equal(r.json.data.user.locale, 'de'); ok('PATCH /v1/auth/me (language) allowed while pending');
+    r = await api(port, 'POST', `/v1/billing/orgs/${orgId}/end-trial`, { plan: 'pro' }, token);
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'not_trialing'); ok('end-trial without a trial → 409 not_trialing');
     r = await api(port, 'POST', '/v1/auth/logout-all', {}, token);
     assert.equal(r.status, 200); ok('auth routes stay exempt from the guard while pending');
     const token2 = r.json.data.token;
@@ -844,6 +944,155 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     ok(`encoding quota reached → 402 { code: encoding_limit } ("${r.json.error}")`);
     await c.query("DELETE FROM usage_monthly WHERE org_id = ?", [o2.id]);
 
+    // Upload accounting against the real bucket: presigned single PUT and multipart.
+    const s3 = new S3Client({ region: 'us-east-1', endpoint: S3_ENDPOINT, forcePathStyle: true, credentials: { accessKeyId: BASE_ENV.S3_ACCESS_KEY_ID, secretAccessKey: BASE_ENV.S3_SECRET_ACCESS_KEY } });
+    const objectSize = async (key) => {
+      try { return (await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key }))).ContentLength; } catch { return null; }
+    };
+    const objectCount = async (prefix) => ((await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix: prefix }))).Contents ?? []).length;
+    const assetRow = async (id) => (await c.query('SELECT status, storage_bytes, source_key FROM assets WHERE id = ?', [id]))[0][0];
+    const putBytes = (url, length) => fetch(url, { method: 'PUT', body: new Uint8Array(length), headers: { 'content-type': 'video/mp4' } });
+
+    r = await api(port, 'POST', '/v1/assets', { title: 'presigned' }, tokenA);
+    const pre = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-url`, {}, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const uploadUrl = r.json.data.uploadUrl;
+    assert.match(r.json.data.sourceKey, new RegExp(`^uploads/${pre}/`));
+    assert.equal((await putBytes(uploadUrl, 86_111)).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    let row = await assetRow(pre);
+    assert.equal(row.status, 'uploaded'); assert.equal(Number(row.storage_bytes), 86_111);
+    assert.match(row.source_key, new RegExp(`^sources/${pre}/input\\.[\\w-]+\\.mp4$`));
+    assert.equal(await objectSize(row.source_key), 86_111);
+    assert.equal(await objectCount(`uploads/${pre}/`), 0);
+    ok('presigned upload → copied to a fresh source key, counted at its real size (86111 B), staging object removed');
+
+    // The URL stays usable for an hour: replaying it must not change the committed source.
+    assert.equal((await putBytes(uploadUrl, 1_000_000)).status, 200);
+    assert.equal(await objectSize(row.source_key), 86_111);
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 409);
+    assert.equal(Number((await assetRow(pre)).storage_bytes), 86_111);
+    ok('reusing the URL after confirmation cannot replace the source; confirming again → 409, bytes unchanged');
+
+    // A processed asset: a late confirmation never lowers what its outputs account for.
+    await c.query("UPDATE assets SET status = 'ready', storage_bytes = 392030 WHERE id = ?", [pre]);
+    r = await api(port, 'POST', `/v1/assets/${pre}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 409);
+    row = await assetRow(pre);
+    assert.equal(row.status, 'ready'); assert.equal(Number(row.storage_bytes), 392_030);
+    for (const step of ['upload-url', 'multipart/create']) {
+      r = await api(port, 'POST', `/v1/assets/${pre}/${step}`, {}, tokenA);
+      assert.equal(r.status, 409, step);
+    }
+    r = await api(port, 'POST', `/v1/assets/${pre}/multipart/complete`, { uploadId: 'x', parts: [{ PartNumber: 1, ETag: 'x' }] }, tokenA);
+    assert.equal(r.status, 409);
+    assert.equal(Number((await assetRow(pre)).storage_bytes), 392_030);
+    ok('ready asset: upload-complete, upload-url, multipart create / complete → 409, its 392030 B kept');
+
+    // Multipart: one part (the last one may be smaller than 5 MiB).
+    r = await api(port, 'POST', '/v1/assets', { title: 'multipart' }, tokenA);
+    const mp = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/create`, {}, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const { uploadId, key: mpKey } = r.json.data;
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/part-url`, { uploadId, partNumber: 1 }, tokenA);
+    const part = await putBytes(r.json.data.url, 120_000);
+    assert.equal(part.status, 200);
+    const parts = [{ PartNumber: 1, ETag: part.headers.get('etag') }];
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/complete`, { uploadId, parts }, tokenA);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    row = await assetRow(mp);
+    assert.equal(row.status, 'uploaded'); assert.equal(Number(row.storage_bytes), 120_000); assert.equal(row.source_key, mpKey);
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/complete`, { uploadId, parts }, tokenA);
+    assert.equal(r.status, 409);
+    r = await api(port, 'POST', `/v1/assets/${mp}/multipart/part-url`, { uploadId, partNumber: 2 }, tokenA);
+    assert.equal(r.status, 409);
+    assert.equal(Number((await assetRow(mp)).storage_bytes), 120_000); assert.equal(await objectSize(mpKey), 120_000);
+    ok('multipart: committed once at its real size (120000 B); a replayed completion or a new part URL → 409');
+
+    // Over the storage ceiling: refused, nothing kept.
+    const [[stored]] = await c.query('SELECT COALESCE(SUM(storage_bytes), 0) AS s FROM assets WHERE org_id = ?', [o2.id]);
+    await c.query("INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itfill', ?, 'fill', 'itfillpb', 'ready', ?)", [o2.id, 250_000_000_000 - Number(stored.s) - 500]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'over' }, tokenA);
+    const over = r.json.data.id;
+    r = await api(port, 'POST', `/v1/assets/${over}/upload-url`, {}, tokenA);
+    assert.equal((await putBytes(r.json.data.uploadUrl, 1_000)).status, 200);
+    r = await api(port, 'POST', `/v1/assets/${over}/upload-complete`, {}, tokenA);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'storage_limit');
+    row = await assetRow(over);
+    assert.equal(row.status, 'created'); assert.equal(Number(row.storage_bytes), 0); assert.equal(row.source_key, null);
+    assert.equal(await objectCount(`uploads/${over}/`), 0); assert.equal(await objectCount(`sources/${over}/`), 0);
+    ok('an upload that does not fit → 402 storage_limit, the staging object and its copy deleted');
+    await c.query("DELETE FROM assets WHERE id = 'itfill'");
+
+    // One upload attempt per asset: every URL writes the same staging object, and a
+    // new attempt replaces the previous one (its staging object or multipart upload goes).
+    const openUploads = async (key) => (await uploadsAt(key)).length;
+    r = await api(port, 'POST', '/v1/assets', { title: 'attempts' }, tokenA);
+    const att = r.json.data.id;
+    const urls = [];
+    for (let i = 0; i < 4; i++) {
+      r = await api(port, 'POST', `/v1/assets/${att}/upload-url`, {}, tokenA);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      urls.push(r.json.data);
+    }
+    assert.equal(new Set(urls.map((u) => u.sourceKey)).size, 1);
+    for (const u of urls) assert.equal((await putBytes(u.uploadUrl, 1_000_000)).status, 200);
+    assert.equal(await objectCount(`uploads/${att}/`), 1);
+    ok('four upload URLs of one asset write one staging object (1 MB held, not 4)');
+    r = await api(port, 'POST', `/v1/assets/${att}/multipart/create`, {}, tokenA);
+    const firstMp = r.json.data.key;
+    assert.equal(await objectCount(`uploads/${att}/`), 0, 'the staging object of the replaced attempt is deleted');
+    r = await api(port, 'POST', `/v1/assets/${att}/multipart/create`, {}, tokenA);
+    const secondMp = r.json.data;
+    assert.equal(await openUploads(firstMp), 0, 'the replaced multipart upload is aborted');
+    assert.equal(await openUploads(secondMp.key), 1);
+    assert.equal((await assetRow(att)).source_key, secondMp.key);
+    r = await api(port, 'POST', `/v1/assets/${att}/upload-url`, {}, tokenA);
+    assert.equal(await openUploads(secondMp.key), 0);
+    assert.equal((await assetRow(att)).source_key, r.json.data.sourceKey);
+    ok('a new upload attempt replaces the previous one: staging object deleted, multipart upload aborted, the asset records the new one');
+
+    // The worker's maintenance sweep: only this installation's abandoned uploads,
+    // never anything else in the bucket, never before their TTL.
+    const foreignObjects = ['uploads/other-app/report.pdf', 'uploads/AbCdEfGhIjKl/MnOpQrStUvWx.mp4', `uploads/${att}/notes.txt`];
+    const foreignUploads = ['sources/other-app/backup.tar', 'sources/AbCdEfGhIjKl/input.MnOpQrStUvWx.mp4', `sources/${att}/input.mp4.tmp`];
+    try {
+      await plantForeign(foreignObjects, foreignUploads);
+      r = await api(port, 'POST', '/v1/assets', { title: 'abandoned' }, tokenA);
+      const ab = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${ab}/upload-url`, {}, tokenA);
+      const abKey = r.json.data.sourceKey;
+      assert.equal((await putBytes(r.json.data.uploadUrl, 5_000)).status, 200);
+      r = await api(port, 'POST', '/v1/assets', { title: 'abandoned multipart' }, tokenA);
+      const abm = r.json.data.id;
+      r = await api(port, 'POST', `/v1/assets/${abm}/multipart/create`, {}, tokenA);
+      const abmKey = r.json.data.key;
+      // `pre` is ready and its URL was replayed after confirmation (above): that staging object is not needed.
+      const replayed = await listKeys(`uploads/${pre}/`);
+      assert.equal(replayed.length, 1);
+      const at = (ms) => new Date(Date.now() + ms);
+
+      await sweepWith('hovod_it_cloud', at(0));
+      assert.ok(await objectExists(replayed[0]), 'nothing younger than an upload URL is touched');
+      await sweepWith('hovod_it_cloud', at(2 * 3_600_000));
+      assert.equal(await objectExists(replayed[0]), false, 'the replayed staging object of a ready asset goes after an hour');
+      assert.equal(await objectSize(abKey), 5_000); assert.equal(await openUploads(abmKey), 1);
+      await assertForeignKept(foreignObjects, foreignUploads);
+      await sweepWith('hovod_it_cloud', at(7 * 3_600_000));
+      assert.equal(await objectSize(abKey), null); assert.equal(await openUploads(abmKey), 1);
+      const swept = await sweepWith('hovod_it_cloud', at(8 * 86_400_000));
+      assert.equal(await openUploads(abmKey), 0);
+      assert.ok(swept.multipartUploads >= 1, JSON.stringify(swept));
+      await assertForeignKept(foreignObjects, foreignUploads);
+      ok('the maintenance sweep removes this installation\'s abandoned uploads (unneeded after 1 h, the awaited one after its TTL) and never a foreign object or multipart upload');
+    } finally {
+      await removeForeign(foreignObjects, foreignUploads);
+    }
+
     // members limit (business: 10) — fill with pending invitations
     for (let i = 0; i < 9; i++) {
       r = await api(port, 'POST', `/v1/orgs/${o2.id}/members/invite`, { email: `m${i}@example.test` }, tokenA);
@@ -861,6 +1110,50 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     }
     r = await api(port, 'POST', `/v1/orgs/${o2.id}/api-keys`, { name: 'k20' }, tokenA);
     assert.equal(r.status, 402); assert.equal(r.json.code, 'api_keys_limit'); ok('21st API key on business → 402 api_keys_limit');
+
+    // Free trial: a third org flipped to trialing in the DB (business plan, 14 days left).
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'trial@example.test', password: 'password123', name: 'Trial', plan: 'business' });
+    assert.equal(r.status, 502);
+    const [[o3]] = await c.query("SELECT o.id FROM organizations o JOIN users u ON u.id = o.owner_id WHERE u.email = 'trial@example.test'");
+    const trialEnd = new Date(Math.floor(Date.now() / 1000) * 1000 + 14 * 86_400_000);
+    await c.query(
+      "UPDATE organizations SET subscription_status = 'trialing', stripe_customer_id = 'cus_trial', stripe_subscription_id = 'sub_trial', current_period_end = ?, activated_at = NOW() WHERE id = ?",
+      // UTC literal: this connection is not pinned to UTC like the API's pool.
+      [trialEnd.toISOString().slice(0, 19).replace('T', ' '), o3.id],
+    );
+    r = await api(port, 'POST', '/v1/auth/login', { email: 'trial@example.test', password: 'password123' });
+    const tokenT = r.json.data.token;
+    r = await api(port, 'GET', '/v1/auth/me', undefined, tokenT);
+    assert.equal(r.json.data.org.entitlement, 'active'); assert.equal(r.json.data.org.plan, 'business');
+    assert.equal(r.json.data.org.trial.endsAt, trialEnd.toISOString());
+    assert.equal(r.json.data.org.trialAvailable, false);
+    assert.deepEqual(r.json.data.limits, { encodingMinutes: 120, aiMinutes: 60, storageGb: 10, apiKeys: 2, members: 2, rateLimitPerMin: 300 });
+    assert.equal(r.json.data.usage.period, 'trial');
+    ok('trialing org: /me → active, trial.endsAt, trial limits, usage over the trial');
+    r = await api(port, 'GET', `/v1/orgs/${o3.id}/usage`, undefined, tokenT);
+    assert.equal(r.json.data.trial.endsAt, trialEnd.toISOString()); assert.equal(r.json.data.limits.storageGb, 10);
+    ok('GET /v1/orgs/:id/usage → trial + trial limits');
+    for (let i = 0; i < 2; i++) {
+      r = await api(port, 'POST', `/v1/orgs/${o3.id}/api-keys`, { name: `t${i}` }, tokenT);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+    }
+    r = await api(port, 'POST', `/v1/orgs/${o3.id}/api-keys`, { name: 't2' }, tokenT);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'api_keys_limit');
+    assert.equal(r.json.error, 'Free-trial API key limit reached (2 keys). This is a free-trial limit: start your paid subscription now to lift it.');
+    ok('3rd API key during the trial → 402 api_keys_limit worded for the trial');
+    const prevMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 15)).toISOString().slice(0, 7);
+    await c.query('INSERT INTO usage_monthly (org_id, month, encoding_sec) VALUES (?, ?, ?), (?, ?, ?)',
+      [o3.id, prevMonth, 100 * 60, o3.id, new Date().toISOString().slice(0, 7), 20 * 60]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'trial minutes' }, tokenT);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'encoding_limit');
+    assert.match(r.json.error, /^Free-trial encoding quota reached \(120 min\)\. This is a free-trial limit/);
+    ok('trial minutes summed across months (100 + 20) → 402 encoding_limit worded for the trial');
+    r = await api(port, 'POST', `/v1/billing/orgs/${o3.id}/end-trial`, { plan: 'pro' }, tokenT);
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'plan_changed'); ok('end-trial for a plan other than the org\'s → 409 plan_changed, Stripe untouched');
+    r = await api(port, 'POST', `/v1/billing/orgs/${orgId}/end-trial`, { plan: 'business' }, tokenT);
+    assert.equal(r.status, 404); ok('end-trial on an org the caller is not a member of → 404');
+    r = await api(port, 'POST', `/v1/billing/orgs/${o3.id}/end-trial`, { plan: 'business' }, tokenT);
+    assert.equal(r.status, 502); ok('end-trial on a trialing org reaches Stripe → 502 with the fake key');
     await c.end();
 
     // Webhook: signed with the test secret via generateTestHeaderString
