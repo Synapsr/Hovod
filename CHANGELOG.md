@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Highlights
 
-Hovod 2.0 is a new dashboard and a safer server. Every page has been rebuilt on the new Ultramarine theme, with a light mode, and the whole interface is now available in 25 languages. You can connect Claude, ChatGPT and other AI assistants to your videos through MCP, with OAuth sign-in and an "AI assistants" page to control what they may do. Hovod Cloud gains a 14-day free trial, any organization can export its library, and the documentation is split into topic guides. Many security and reliability fixes come with it. Read the upgrade notes below before upgrading: thirteen database migrations run at first boot and a few defaults changed.
+Hovod 2.0 is a new dashboard and a safer server. Every page has been rebuilt on the new Ultramarine theme, with a light mode, and the whole interface is now available in 25 languages. You can connect Claude, ChatGPT and other AI assistants to your videos through MCP, with OAuth sign-in and an "AI assistants" page to control what they may do. Hovod Cloud gains a 14-day free trial, any organization can export its library, and the documentation is split into topic guides. Many security and reliability fixes come with it. Read the upgrade notes below before upgrading: eight database migrations run at first boot and a few defaults changed.
 
 ### Added
 
@@ -86,7 +86,7 @@ Hovod 2.0 is a new dashboard and a safer server. Every page has been rebuilt on 
 
 Back up first, and read [Upgrading from 1.x to 2.0](docs/upgrading.md#upgrading-from-1x-to-20).
 
-- **Migrations 0005 to 0013 run at first boot**, before the API answers: asset list indexes (0005, 0010), a repair of legacy asset JSON (0006), the `admin@localhost` password reset (0007), `users.locale` (0008), billing guards (0009), unique reactions with duplicates folded (0011), OAuth tables (0012) and MCP confirmations (0013). A migration that fails stops the boot and is not recorded, so the next start tries it again. There is no down migration: to roll back, restore the backup.
+- **Migrations 0006 to 0013 run at first boot** (every 1.x release already has 0005), before the API answers: a repair of legacy asset JSON (0006), the `admin@localhost` password reset (0007), `users.locale` (0008), billing guards (0009), an asset list index (0010), unique reactions with duplicates folded (0011), OAuth tables (0012) and MCP confirmations (0013). A migration that fails stops the boot and is not recorded, so the next start tries it again. There is no down migration: to roll back, restore the backup.
 - **Node.js 22.23.4 or later** is required to build or run outside the image (was 20).
 - **`JWT_SECRET`**: the API refuses to start with the old example value `change-me-generate-with-openssl-rand-hex-32`. Generate one with `openssl rand -hex 32`; users sign in again, and API keys that used it as their pepper (no `API_KEY_SECRET`) must be reissued.
 - **`admin@localhost`**: installs upgraded from versions without accounts must set its password again with `hovod-cli reset-password admin@localhost`.

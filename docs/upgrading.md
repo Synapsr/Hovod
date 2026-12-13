@@ -42,7 +42,7 @@ Hovod 2.0 adds a new dashboard, 25 languages and AI assistants (MCP). Read the u
 
 **3. Pull and restart.** All-in-one: `docker pull synapsr/hovod:2`, then stop, remove and recreate the container as in [All-in-one](#all-in-one), with the same `/data` volume. Split deployment: set `HOVOD_VERSION=2` in `.env`, then pull and `up -d` as in [Split deployment](#split-deployment).
 
-**4. First boot.** The API applies migrations 0005 to 0013 before it answers: asset list indexes, a repair of legacy asset JSON, the `admin@localhost` password reset, the saved interface language, billing guards, unique reactions (duplicates are folded), and the OAuth and MCP tables. Large asset tables make the index migrations take longer. Watch `docker logs -f hovod` (or the API container) until `Hovod is ready`. A migration that fails stops the boot and is not recorded: fix the cause and restart.
+**4. First boot.** The API applies migrations 0006 to 0013 before it answers: a repair of legacy asset JSON, the `admin@localhost` password reset, the saved interface language, billing guards, an asset list index, unique reactions (duplicates are folded), and the OAuth and MCP tables. Large asset tables make the index migration take longer. Watch `docker logs -f hovod` (or the API container) until `Hovod is ready`. A migration that fails stops the boot and is not recorded: fix the cause and restart.
 
 **5. Check.** Sign in and play a video. Installs upgraded from versions without accounts set the `admin@localhost` password again (see [Recover the default organization](#recover-the-default-organization)). To check MCP, open `https://<your-domain>/.well-known/oauth-protected-resource/mcp`: it must show `"resource": "https://<your-domain>/mcp"`.
 
