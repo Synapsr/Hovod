@@ -39,6 +39,10 @@ export interface Translations {
     signOut: string;
     closeMenu: string;
     openMenu: string;
+    appearance: string;
+    themeSystem: string;
+    themeLight: string;
+    themeDark: string;
   };
   auth: {
     signIn: string;
@@ -211,6 +215,7 @@ export interface Translations {
     subtitle: string;
     appearance: string;
     primaryColor: string;
+    defaultColor: string;
     publicTheme: string;
     themeDesc: string;
     dark: string;

@@ -40,7 +40,9 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
     },
     editorProps: {
       attributes: {
-        class: 'outline-none min-h-[80px] max-h-[200px] overflow-y-auto px-3 py-2 text-sm text-fg-body prose prose-sm prose-invert prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5',
+        // The bordered box around the toolbar and the text shows the focus.
+        'data-focus-ring': 'parent',
+        class: 'outline-none min-h-[80px] max-h-[200px] overflow-y-auto px-3 py-2 text-sm text-fg prose prose-sm prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5',
       },
       handleKeyDown: maxLength ? (_view, event) => {
         // Allow backspace, delete, arrows, etc.
@@ -81,7 +83,7 @@ export function RichTextEditor({ value, onChange, placeholder, maxLength }: Rich
   const charCount = editor.state.doc.textContent.length;
 
   return (
-    <div className="bg-surface-raised/60 border border-border-strong/60 rounded-lg focus-within:border-border-emphasis transition-colors">
+    <div className="bg-surface-raised/60 border border-border-strong rounded-lg focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring transition-colors">
       {/* Toolbar */}
       <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-border-strong/40">
         <ToolbarButton
@@ -165,8 +167,8 @@ function ToolbarButton({
       title={title}
       className={`w-7 h-7 flex items-center justify-center rounded transition-colors cursor-pointer ${
         active
-          ? 'bg-surface-hover text-fg-soft'
-          : 'text-fg-subtle hover:text-fg-body hover:bg-surface-hover/50'
+          ? 'bg-surface-hover text-fg'
+          : 'text-fg-subtle hover:text-fg hover:bg-surface-hover/50'
       }`}
     >
       {children}

@@ -1,13 +1,12 @@
-import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 
 const ORDER = ['desktop', 'mobile', 'tablet', 'unknown'] as const;
 
 /** Views per device type (desktop / mobile / tablet), as horizontal bars. */
 export function DevicesChart({ data }: { data: Record<string, number> }) {
-  const { settings } = useSettings();
   const { t } = useT();
-  const color = settings.primaryColor;
+  // Follows the theme and the organization accent (src/theme.css).
+  const color = 'var(--hv-accent-text)';
 
   const labels: Record<string, string> = {
     desktop: t.analytics.deviceDesktop,

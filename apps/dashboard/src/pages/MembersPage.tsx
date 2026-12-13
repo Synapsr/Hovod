@@ -14,7 +14,7 @@ import type { InviteResult, OrgInvitation, OrgMember } from '../lib/types.js';
 
 const ROLE_STYLE: Record<string, string> = {
   owner:  'text-warning bg-warning-subtle border-warning-border',
-  admin:  'text-accent-text bg-accent/10 border-accent-emphasis/20',
+  admin:  'text-accent-text bg-accent/10 border-accent/20',
   member: 'text-fg-muted bg-surface-raised border-border-strong/60',
 };
 
@@ -36,7 +36,7 @@ function RoleBadge({ role, t }: { role: string; t: Translations }) {
 function MemberAvatar({ name, email }: { name: string | null; email: string }) {
   const initial = (name ?? email).charAt(0).toUpperCase();
   return (
-    <div className="w-8 h-8 rounded-full bg-accent/20 border border-accent-emphasis/30 flex items-center justify-center shrink-0">
+    <div className="w-8 h-8 rounded-full bg-accent/20 border border-accent/30 flex items-center justify-center shrink-0">
       <span className="text-xs font-semibold text-accent-text">{initial}</span>
     </div>
   );
@@ -201,7 +201,7 @@ export function MembersPage() {
         <button
           onClick={() => refetch()}
           disabled={isFetching}
-          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
+          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
         >
           {isFetching ? t.common.loading : t.common.retry}
         </button>
@@ -216,7 +216,7 @@ export function MembersPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-lg font-semibold text-fg">{t.members.title}</h1>
+          <h1 className="text-page-title text-fg">{t.members.title}</h1>
           <p className="text-sm text-fg-subtle mt-1">
             {t.members.subtitle.replace('{count}', String(members.length))}
           </p>
@@ -300,7 +300,7 @@ export function MembersPage() {
               <div className="flex items-center gap-3 min-w-0">
                 <MemberAvatar name={member.name} email={member.email} />
                 <div className="min-w-0">
-                  <p className="text-sm text-fg-body truncate">
+                  <p className="text-sm text-fg truncate">
                     {member.name ?? member.email.split('@')[0]}
                     {isMe && <span className="text-fg-faint ml-1.5">{t.common.you}</span>}
                   </p>
@@ -379,7 +379,7 @@ export function MembersPage() {
                 <MemberAvatar name={member.name} email={member.email} />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium text-fg-body truncate">
+                    <p className="text-sm font-medium text-fg truncate">
                       {member.name ?? member.email.split('@')[0]}
                       {isMe && <span className="text-fg-faint ml-1">{t.common.you}</span>}
                     </p>
@@ -420,7 +420,7 @@ export function MembersPage() {
                   className="flex items-center gap-3 px-5 py-3 border-b border-border/20 last:border-b-0"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm text-fg-body truncate">{invite.email}</p>
+                    <p className="text-sm text-fg truncate">{invite.email}</p>
                     <p className="text-[11px] text-fg-faint">
                       {t.members.invitationExpires.replace('{when}', timeAgo(invite.expiresAt, t.time))}
                     </p>
@@ -450,7 +450,7 @@ export function MembersPage() {
           showHeader={false}
         >
           <div className="p-6">
-            <h2 className="text-base font-semibold text-fg-soft text-center mb-1">{t.members.revokeInvitation}</h2>
+            <h2 className="text-base font-semibold text-fg text-center mb-1">{t.members.revokeInvitation}</h2>
             <p className="text-xs text-fg-subtle text-center mb-5">
               {t.members.revokeInvitationConfirm.replace('{email}', revokeInvite.email)}
             </p>
@@ -458,7 +458,7 @@ export function MembersPage() {
               <button
                 onClick={() => setRevokeInvite(null)}
                 disabled={revokeInviteMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>
@@ -484,7 +484,7 @@ export function MembersPage() {
           showHeader={false}
         >
           <div className="p-6">
-            <h2 className="text-base font-semibold text-fg-soft mb-1">{t.members.inviteMember}</h2>
+            <h2 className="text-base font-semibold text-fg mb-1">{t.members.inviteMember}</h2>
             <p className="text-xs text-fg-subtle mb-5">{t.members.inviteMemberDesc}</p>
             {cloud && me?.limits && (
               <p className="text-[11px] text-fg-faint -mt-4 mb-5">
@@ -501,7 +501,7 @@ export function MembersPage() {
               onKeyDown={(e) => { if (e.key === 'Enter' && addEmail.trim()) addMutation.mutate({ email: addEmail.trim(), role: addRole }); }}
               placeholder={t.members.emailPlaceholder}
               autoFocus
-              className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+              className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
               disabled={addMutation.isPending}
             />
 
@@ -515,7 +515,7 @@ export function MembersPage() {
                   aria-pressed={addRole === role}
                   className={`flex-1 h-10 text-sm font-medium rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                     addRole === role
-                      ? 'bg-accent/20 border-accent-emphasis/40 text-accent-text'
+                      ? 'bg-accent/20 border-accent/40 text-accent-text'
                       : 'bg-surface-raised/40 border-border-strong/60 text-fg-muted hover:text-fg-secondary hover:border-border-hover'
                   }`}
                 >
@@ -531,7 +531,7 @@ export function MembersPage() {
               <button
                 onClick={closeAdd}
                 disabled={addMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>
@@ -566,7 +566,7 @@ export function MembersPage() {
                 <line x1="23" y1="8" x2="18" y2="13" />
               </svg>
             </div>
-            <h2 className="text-base font-semibold text-fg-soft text-center mb-1">{t.members.removeMember}</h2>
+            <h2 className="text-base font-semibold text-fg text-center mb-1">{t.members.removeMember}</h2>
             <p className="text-xs text-fg-subtle text-center mb-5">
               {t.members.removeConfirm.replace('{name}', removeTarget.name ?? removeTarget.email)}{' '}
               {t.members.removeWarning}
@@ -575,7 +575,7 @@ export function MembersPage() {
               <button
                 onClick={() => setRemoveTarget(null)}
                 disabled={removeMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>

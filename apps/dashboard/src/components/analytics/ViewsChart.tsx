@@ -8,7 +8,6 @@ import {
   CartesianGrid,
 } from 'recharts';
 import type { AnalyticsTimeSeries } from '../../lib/types.js';
-import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 
 /**
@@ -35,9 +34,9 @@ export function ViewsChart({
   data: AnalyticsTimeSeries[];
   granularity?: 'hour' | 'day';
 }) {
-  const { settings } = useSettings();
   const { t } = useT();
-  const color = settings.primaryColor;
+  // Follows the theme and the organization accent (src/theme.css).
+  const color = 'var(--hv-accent-text)';
 
   if (data.length === 0 || data.every((d) => d.views === 0)) {
     return (

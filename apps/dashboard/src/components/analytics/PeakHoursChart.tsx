@@ -8,7 +8,6 @@ import {
   CartesianGrid,
 } from 'recharts';
 import type { AnalyticsHourly } from '../../lib/types.js';
-import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 
 // Fill missing hours with 0
@@ -22,9 +21,9 @@ function fillHours(data: AnalyticsHourly[]): AnalyticsHourly[] {
 
 /** Views per UTC hour of the day (the API always returns the 24 buckets). */
 export function PeakHoursChart({ data }: { data: AnalyticsHourly[] }) {
-  const { settings } = useSettings();
   const { t } = useT();
-  const color = settings.primaryColor;
+  // Follows the theme and the organization accent (src/theme.css).
+  const color = 'var(--hv-accent-text)';
   const filled = fillHours(data);
 
   if (data.length === 0 || data.every((d) => d.views === 0)) {

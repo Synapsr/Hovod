@@ -163,14 +163,14 @@ export function NewVideoPage() {
       <div className="mb-8 flex items-center gap-4">
         <button
           onClick={() => navigate('/videos')}
-          className="flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg-body transition-colors"
+          className="flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg transition-colors"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M19 12H5M12 19l-7-7 7-7" />
           </svg>
           {t.nav.videos}
         </button>
-        <h1 className="text-lg font-semibold text-fg">{t.videos.newVideo}</h1>
+        <h1 className="text-page-title text-fg">{t.videos.newVideo}</h1>
       </div>
 
       <div className="max-w-2xl">
@@ -182,7 +182,7 @@ export function NewVideoPage() {
               onClick={() => !isWorking && setSourceTab('upload')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
                 sourceTab === 'upload'
-                  ? 'bg-surface-raised text-fg-soft'
+                  ? 'bg-surface-raised text-fg'
                   : 'text-fg-subtle hover:text-fg-secondary'
               }`}
             >
@@ -192,7 +192,7 @@ export function NewVideoPage() {
               onClick={() => !isWorking && setSourceTab('import')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
                 sourceTab === 'import'
-                  ? 'bg-surface-raised text-fg-soft'
+                  ? 'bg-surface-raised text-fg'
                   : 'text-fg-subtle hover:text-fg-secondary'
               }`}
             >
@@ -209,7 +209,7 @@ export function NewVideoPage() {
                 isWorking ? 'pointer-events-none opacity-50' : ''
               } ${
                 dragOver
-                  ? 'border-accent-emphasis bg-accent-emphasis/5'
+                  ? 'border-accent bg-accent/5'
                   : file
                     ? 'border-border-strong bg-surface/60'
                     : 'border-border hover:border-border-strong hover:bg-surface/40'
@@ -228,7 +228,7 @@ export function NewVideoPage() {
                       <path d="M20 6L9 17l-5-5" />
                     </svg>
                   </div>
-                  <p className="text-sm text-fg-body font-medium">{file.name}</p>
+                  <p className="text-sm text-fg font-medium">{file.name}</p>
                   <p className="text-xs text-fg-subtle mt-1">{(file.size / (1024 * 1024)).toFixed(1)} MB</p>
                 </div>
               ) : (
@@ -251,7 +251,7 @@ export function NewVideoPage() {
               value={importUrl}
               onChange={(e) => setImportUrl(e.target.value)}
               disabled={isWorking}
-              className="w-full h-10 px-3 text-sm bg-surface border border-border rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
+              className="w-full h-10 px-3 text-sm bg-surface border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors disabled:opacity-50"
             />
           )}
         </div>
@@ -266,7 +266,7 @@ export function NewVideoPage() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={isWorking}
-              className="w-full h-10 px-3 text-sm bg-surface border border-border rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
+              className="w-full h-10 px-3 text-sm bg-surface border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors disabled:opacity-50"
             />
           </div>
         )}
@@ -319,7 +319,7 @@ export function NewVideoPage() {
               aria-valuemax={100}
             >
               <div
-                className="h-full bg-accent-emphasis rounded-full transition-[width] duration-300"
+                className="h-full bg-accent rounded-full transition-[width] duration-300"
                 style={{ width: `${progress?.percent ?? 0}%` }}
               />
             </div>
@@ -388,7 +388,7 @@ function Toggle({
           : 'border-border/50 hover:border-border-strong'
     }`}>
       <div className="min-w-0">
-        <p className="text-sm text-fg-body">{label}</p>
+        <p className="text-sm text-fg">{label}</p>
         <p className="text-xs text-fg-subtle mt-0.5">{description}</p>
       </div>
       <button
@@ -398,11 +398,11 @@ function Toggle({
         disabled={disabled}
         onClick={(e) => { e.preventDefault(); if (!disabled) onChange(!checked); }}
         className={`relative shrink-0 w-9 h-5 rounded-full transition-colors ${
-          checked ? 'bg-accent' : 'bg-surface-hover'
+          checked ? 'bg-accent' : 'bg-border-strong'
         }`}
       >
-        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-4' : ''
+        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform ${
+          checked ? 'translate-x-4 bg-accent-foreground' : 'bg-control-knob'
         }`} />
       </button>
     </label>

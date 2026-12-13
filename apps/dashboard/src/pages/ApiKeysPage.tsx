@@ -110,7 +110,7 @@ export function ApiKeysPage() {
         <button
           onClick={() => refetch()}
           disabled={isFetching}
-          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg-body hover:bg-surface-hover transition-colors disabled:opacity-50"
+          className="mt-4 h-9 px-4 text-sm font-medium rounded-lg bg-surface-raised text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
         >
           {isFetching ? t.common.loading : t.common.retry}
         </button>
@@ -128,7 +128,7 @@ export function ApiKeysPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-lg font-semibold text-fg">{t.apiKeys.title}</h1>
+          <h1 className="text-page-title text-fg">{t.apiKeys.title}</h1>
           <p className="text-sm text-fg-subtle mt-1">{t.apiKeys.subtitle}</p>
         </div>
         <button
@@ -156,7 +156,7 @@ export function ApiKeysPage() {
           </div>
           <div className="flex-1 h-1 bg-surface-raised rounded-full max-w-32">
             <div
-              className={`h-1 rounded-full transition-all ${atLimit ? 'bg-warning-solid' : 'bg-accent-emphasis'}`}
+              className={`h-1 rounded-full transition-all ${atLimit ? 'bg-warning-solid' : 'bg-accent'}`}
               style={{ width: `${Math.min((keys.length / limit) * 100, 100)}%` }}
             />
           </div>
@@ -231,7 +231,7 @@ export function ApiKeysPage() {
                 key={key.id}
                 className="grid grid-cols-[1fr_140px_100px_100px_64px] items-center px-5 py-3 border-b border-border/20 last:border-b-0 hover:bg-surface-raised/20 transition-colors"
               >
-                <span className="text-sm text-fg-body truncate pr-2">{key.name}</span>
+                <span className="text-sm text-fg truncate pr-2">{key.name}</span>
                 <code className="text-xs text-fg-subtle font-mono">{key.keyPrefix}...</code>
                 <span className="text-xs text-fg-subtle">{timeAgo(key.createdAt, t.time)}</span>
                 <span className="text-xs text-fg-subtle">
@@ -254,7 +254,7 @@ export function ApiKeysPage() {
             {keys.map((key) => (
               <div key={key.id} className="p-4 bg-surface/60 border border-border/60 rounded-xl">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-fg-body truncate">{key.name}</span>
+                  <span className="text-sm font-medium text-fg truncate">{key.name}</span>
                   <button
                     onClick={() => setRevokeTarget(key.id)}
                     className="text-xs text-danger-solid/70 hover:text-danger transition-colors shrink-0 ml-3"
@@ -304,7 +304,7 @@ export function ApiKeysPage() {
           showHeader={false}
         >
           <div className="p-6">
-            <h2 className="text-base font-semibold text-fg-soft mb-1">{t.apiKeys.createApiKey}</h2>
+            <h2 className="text-base font-semibold text-fg mb-1">{t.apiKeys.createApiKey}</h2>
             <p className="text-xs text-fg-subtle mb-5">{t.apiKeys.createKeyDesc}</p>
 
             <label className="text-xs font-medium text-fg-muted block mb-1.5" htmlFor="api-key-name">{t.apiKeys.name}</label>
@@ -316,7 +316,7 @@ export function ApiKeysPage() {
               onKeyDown={(e) => { if (e.key === 'Enter' && newKeyName.trim()) createMutation.mutate(newKeyName.trim()); }}
               placeholder={t.apiKeys.keyNamePlaceholder}
               autoFocus
-              className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+              className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
               disabled={createMutation.isPending}
             />
 
@@ -324,7 +324,7 @@ export function ApiKeysPage() {
               <button
                 onClick={() => { setShowCreate(false); setNewKeyName(''); }}
                 disabled={createMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>
@@ -358,7 +358,7 @@ export function ApiKeysPage() {
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
             </div>
-            <h2 className="text-base font-semibold text-fg-soft text-center mb-1">{t.apiKeys.revokeApiKey}</h2>
+            <h2 className="text-base font-semibold text-fg text-center mb-1">{t.apiKeys.revokeApiKey}</h2>
             <p className="text-xs text-fg-subtle text-center mb-5">
               {t.apiKeys.revokeConfirm.replace('{name}', targetKey?.name ?? '')}{' '}
               {t.apiKeys.revokeWarning}
@@ -367,7 +367,7 @@ export function ApiKeysPage() {
               <button
                 onClick={() => setRevokeTarget(null)}
                 disabled={revokeMutation.isPending}
-                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg-body hover:bg-surface-raised transition-colors"
+                className="h-9 px-4 text-sm font-medium rounded-lg text-fg-muted hover:text-fg hover:bg-surface-raised transition-colors"
               >
                 {t.common.cancel}
               </button>

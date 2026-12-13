@@ -1,17 +1,11 @@
 import type { ReactNode } from 'react';
+import { HovodLogo } from './HovodLogo.js';
 
 /** The Hovod mark used on every logged-out page. */
 export function AuthLogo() {
   return (
-    <div className="flex justify-center mb-8">
-      <div className="flex items-center gap-2.5">
-        <div className="w-9 h-9 rounded-lg bg-accent text-accent-foreground flex items-center justify-center" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
-            <path d="M3 1v12l9.5-6z" />
-          </svg>
-        </div>
-        <span className="text-lg font-semibold tracking-tight text-fg">Hovod</span>
-      </div>
+    <div className="flex justify-center mb-8 text-fg">
+      <HovodLogo className="h-9 w-auto" />
     </div>
   );
 }
@@ -38,7 +32,7 @@ export function AuthShell({
       <div className={width === 'lg' ? 'w-full max-w-3xl' : 'w-full max-w-sm'}>
         <AuthLogo />
         <div className="bg-surface/60 border border-border/60 rounded-2xl p-6">
-          <h1 className="text-lg font-semibold text-fg text-center mb-1">{title}</h1>
+          <h1 className="text-section font-bold text-fg text-center mb-1">{title}</h1>
           {subtitle && <p className="text-sm text-fg-subtle text-center mb-6">{subtitle}</p>}
           {children}
         </div>
@@ -60,7 +54,7 @@ export function AuthField({
       <input
         id={id}
         {...input}
-        className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+        className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
       />
     </div>
   );

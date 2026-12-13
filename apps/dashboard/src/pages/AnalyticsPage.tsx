@@ -86,12 +86,12 @@ export function AnalyticsPage() {
       {/* Page header */}
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-lg font-semibold text-fg flex items-center gap-2">
-            {t.analytics.title}
-            <span className="text-[10px] font-medium text-accent-text bg-accent-subtle border border-accent-emphasis/20 px-2 py-0.5 rounded-full">
+          <div className="flex items-center gap-2">
+            <h1 className="text-page-title text-fg">{t.analytics.title}</h1>
+            <span className="text-[10px] leading-4 tracking-normal font-medium text-accent-text bg-accent-subtle border border-accent/20 px-2 py-0.5 rounded-full">
               {t.analytics.live}
             </span>
-          </h1>
+          </div>
           <p className="text-sm text-fg-subtle mt-1">{t.analytics.subtitle}</p>
         </div>
         <PeriodSelector value={period} onChange={setPeriod} size="md" />
@@ -106,7 +106,7 @@ export function AnalyticsPage() {
       ) : isError || !data ? (
         <div className="py-20 text-center">
           <p className="text-sm text-fg-muted">{t.analytics.loadError}</p>
-          <button onClick={() => refetch()} className="mt-3 text-xs text-fg-secondary hover:text-fg-soft underline">
+          <button onClick={() => refetch()} className="mt-3 text-xs text-fg-secondary hover:text-fg underline">
             {t.analytics.retry}
           </button>
         </div>
@@ -161,7 +161,7 @@ export function AnalyticsPage() {
                       <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-fg-subtle bg-surface-raised rounded">
                         {i + 1}
                       </span>
-                      <span className="flex-1 text-fg-body truncate text-xs text-left">
+                      <span className="flex-1 text-fg truncate text-xs text-left">
                         {asset.title}
                       </span>
                       <span className="text-fg-subtle text-xs tabular-nums">

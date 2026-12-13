@@ -4,6 +4,7 @@ import type { ThumbnailCue } from '../lib/types.js';
 import { formatTime, parseThumbnailVtt } from '../lib/helpers.js';
 import { PlayerAnalytics } from '../lib/analytics.js';
 import { useT } from '../lib/i18n/index.js';
+import { playerAccent } from '../lib/accent.js';
 
 export interface CommentMarker {
   timestampSec: number;
@@ -122,7 +123,7 @@ export function Player({
   loop, startTime, defaultCaptions, forceCaptions,
 }: PlayerProps) {
   const { t } = useT();
-  const accent = accentColor || '#6366f1';
+  const accent = playerAccent(accentColor);
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);

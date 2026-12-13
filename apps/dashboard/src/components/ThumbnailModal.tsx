@@ -80,7 +80,7 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
   const badge = previewUrl
     ? { label: t.thumbnailModal.newBadge, cls: 'bg-success-solid/15 text-success' }
     : asset.hasCustomThumbnail
-      ? { label: t.thumbnailModal.custom, cls: 'bg-accent-emphasis/15 text-accent-text' }
+      ? { label: t.thumbnailModal.custom, cls: 'bg-accent/15 text-accent-text' }
       : asset.thumbnailUrl
         ? { label: t.thumbnailModal.auto, cls: 'bg-surface-hover/60 text-fg-secondary' }
         : null;
@@ -123,7 +123,7 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
           }}
           className={`w-full flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-xl border border-dashed transition-colors cursor-pointer ${
             dragOver
-              ? 'border-accent-emphasis bg-accent-emphasis/5'
+              ? 'border-accent bg-accent/5'
               : 'border-border-strong hover:border-border-hover bg-surface-raised/30 hover:bg-surface-raised/50'
           }`}
         >
@@ -155,7 +155,7 @@ function ThumbnailForm({ onClose, asset, onSaved }: Omit<ThumbnailModalProps, 'o
             <button
               onClick={handleReset}
               disabled={!!busy}
-              className="h-9 px-3 text-sm font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg-soft transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-9 px-3 text-sm font-medium rounded-lg bg-surface-raised text-fg-secondary hover:bg-surface-hover hover:text-fg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {busy === 'reset' ? t.thumbnailModal.resetting : t.thumbnailModal.resetToAuto}
             </button>

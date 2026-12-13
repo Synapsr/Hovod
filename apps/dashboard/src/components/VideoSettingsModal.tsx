@@ -91,7 +91,7 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-body placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
+            className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-subtle outline-none focus:border-focus-ring transition-colors"
           />
         </div>
 
@@ -183,17 +183,17 @@ function SettingsToggle({
       className="w-full flex items-center justify-between gap-4 p-3 rounded-lg hover:bg-surface-raised/40 transition-colors text-left"
     >
       <div className="min-w-0">
-        <p className="text-sm text-fg-body">{label}</p>
+        <p className="text-sm text-fg">{label}</p>
         <p className="text-xs text-fg-subtle mt-0.5">{description}</p>
       </div>
       <div
         aria-hidden="true"
         className={`relative shrink-0 w-9 h-5 rounded-full transition-colors ${
-          checked ? 'bg-accent' : 'bg-surface-hover'
+          checked ? 'bg-accent' : 'bg-border-strong'
         }`}
       >
-        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-4' : ''
+        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform ${
+          checked ? 'translate-x-4 bg-accent-foreground' : 'bg-control-knob'
         }`} />
       </div>
     </button>

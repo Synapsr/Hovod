@@ -4,6 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import './index.css';
 import { App } from './App';
 import { ApiError } from './lib/api.js';
+import { initTheme } from './lib/theme.js';
+
+// The saved appearance is already on <html> (src/theme-init.js); follow later changes.
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {
