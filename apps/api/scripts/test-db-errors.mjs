@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import Fastify from 'fastify';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { createDb, users } from '@hovod/db';
 
@@ -9,7 +8,7 @@ Object.assign(process.env, {
   S3_ENDPOINT: 'http://localhost', S3_REGION: 'test', S3_BUCKET: 'test',
   S3_ACCESS_KEY_ID: 'x', S3_SECRET_ACCESS_KEY: 'y', S3_PUBLIC_BASE_URL: 'http://localhost',
 });
-const { registerErrorHandler, loggerOptions } = await import('../dist/middleware/error-handler.js');
+const { createServer } = await import('../dist/server.js');
 
 const email = 'duplicate@example.test';
 const passwordHash = '$2b$12$secret-hash';
@@ -17,8 +16,7 @@ const diagnostics = { code: 'ER_DUP_ENTRY', errno: 1062, sqlState: '23000' };
 
 async function checkLogs(fail) {
   let output = '';
-  const app = Fastify({ logger: { ...loggerOptions, stream: { write(line) { output += line; } } } });
-  registerErrorHandler(app);
+  const app = createServer({ write(line) { output += line; } });
   app.get('/', async (request) => {
     try {
       await fail();

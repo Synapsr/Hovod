@@ -1,4 +1,4 @@
-import Fastify, { type FastifyLoggerOptions, type FastifyRequest } from 'fastify';
+import Fastify, { LogController, type FastifyLoggerOptions, type FastifyRequest } from 'fastify';
 import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 
 function redactDiagnostic(text: string): string {
@@ -17,11 +17,16 @@ function redactDiagnostic(text: string): string {
 
 function serializeRequestError(error: unknown) {
   if (!(error instanceof Error)) return { type: 'Error' };
-  const { code, statusCode } = error as Error & { code?: unknown; statusCode?: unknown };
+  // Database errors arrive here already reduced by unwrapDbError (logger hook).
+  const { code, statusCode, errno, sqlState } = error as Error & {
+    code?: unknown; statusCode?: unknown; errno?: unknown; sqlState?: unknown;
+  };
   return {
     type: error.constructor.name,
     code: typeof code === 'string' ? redactDiagnostic(code) : typeof code === 'number' ? code : undefined,
     statusCode: typeof statusCode === 'number' ? statusCode : undefined,
+    errno: typeof errno === 'number' ? errno : undefined,
+    sqlState: typeof sqlState === 'string' ? redactDiagnostic(sqlState) : undefined,
     message: typeof error.message === 'string' ? redactDiagnostic(error.message) : undefined,
     stack: typeof error.stack === 'string' ? redactDiagnostic(error.stack) : undefined,
   };
@@ -31,7 +36,7 @@ export function createServer(stream?: FastifyLoggerOptions['stream']) {
   const app = Fastify({
     logger: { ...loggerOptions, stream },
     // The default request and not-found messages can include the entire URL.
-    disableRequestLogging: true,
+    logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 1_048_576, // 1 MB max JSON body
   });
 
