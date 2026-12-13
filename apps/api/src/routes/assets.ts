@@ -755,9 +755,10 @@ export async function assetRoutes(app: FastifyInstance) {
       const written = await writeTrack(transcriptKey, JSON.stringify(transcript, null, 2), 'application/json');
       // Regenerate the subtitles the player reads (cue text sanitised).
       await writeTrack(subtitlesKey, generateVttFromSegments(transcript.segments), 'text/vtt');
+      // Under the same lock, so two first saves cannot both record a run.
+      await recordTextTrackPaths(db, asset.id, { transcriptPath: transcriptKey, subtitlesPath: subtitlesKey });
       return written;
     });
-    await recordTextTrackPaths(db, asset.id, { transcriptPath: transcriptKey, subtitlesPath: subtitlesKey });
 
     return { data: { id: asset.id, updated: ['transcript', 'subtitles'], version: nextVersion } };
   });
@@ -794,11 +795,14 @@ export async function assetRoutes(app: FastifyInstance) {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     const chaptersKey = trackKey(asset.id, S3_PATHS.AI_CHAPTERS);
 
-    const nextVersion = await guardedWrite(asset.id, chaptersKey, version, () =>
-      writeTrack(chaptersKey, JSON.stringify({ chapters }, null, 2), 'application/json'));
-    // Recorded like an AI run's chapters, so the playback endpoint serves them
-    // (also for a video that never went through AI).
-    await recordTextTrackPaths(db, asset.id, { chaptersPath: chaptersKey });
+    const nextVersion = await guardedWrite(asset.id, chaptersKey, version, async () => {
+      const written = await writeTrack(chaptersKey, JSON.stringify({ chapters }, null, 2), 'application/json');
+      // Recorded like an AI run's chapters, so the playback endpoint serves them
+      // (also for a video that never went through AI). Under the same lock, so
+      // two first saves cannot both record a run.
+      await recordTextTrackPaths(db, asset.id, { chaptersPath: chaptersKey });
+      return written;
+    });
 
     return { data: { id: asset.id, updated: ['chapters'], version: nextVersion } };
   });
