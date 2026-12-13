@@ -305,6 +305,10 @@ await resetDb('hovod_it_selfhost');
     const token = r.json.data.token;
     ok('signup → 201 { token } and no checkoutUrl');
 
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'owner@example.test', password: 'password123', name: 'Again' });
+    assert.equal(r.status, 409); assert.equal(r.json.code, 'email_taken');
+    ok('signing up again with the same email → 409 { code: email_taken }');
+
     r = await api(port, 'GET', '/v1/auth/me', undefined, token);
     assert.equal(r.status, 200);
     assert.equal(r.json.data.cloud, false); assert.equal(r.json.data.limits, null);

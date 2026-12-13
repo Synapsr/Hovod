@@ -68,12 +68,12 @@ const transient = () => Object.assign(new Error('An error occurred with our conn
 const checkoutCreates: { params: Record<string, any>; idempotencyKey?: string }[] = [];
 const subscriptionUpdates: { id: string; params: Record<string, any>; idempotencyKey?: string }[] = [];
 /** Checkout sessions as Stripe holds them: open → complete | expired. */
-type FakeSession = { id: string; url: string; status: 'open' | 'complete' | 'expired'; expires_at: number; subscription: string | null; client_reference_id: string; customer: string; params: Record<string, any> };
+type FakeSession = { id: string; url: string; status: 'open' | 'complete' | 'expired'; expires_at: number; subscription: string | null; client_reference_id: string; customer: string; currency: string; params: Record<string, any> };
 const sessions = new Map<string, FakeSession>();
 const sessionExpires: string[] = [];
 /** Customers Stripe knows about, plus every create() call, so the tests can assert both. */
 const customers = new Map<string, { id: string; deleted?: boolean }>();
-const customerCreates: { email: string; idempotencyKey?: string }[] = [];
+const customerCreates: { email: string; idempotencyKey?: string; metadata?: Record<string, string> }[] = [];
 /** Stripe replays an idempotency key for 24 h: the same customer comes back for the same key. */
 const customerByKey = new Map<string, { id: string }>();
 /** The next customers.retrieve() of `id` waits for `release` (a slow Stripe answer), then answers as Stripe does then. */
@@ -107,6 +107,12 @@ const fakeStripe = {
       return next;
     },
   },
+  // Pro can also be charged in euros (a currency option); Business only in its own currency.
+  prices: {
+    retrieve: async (id: string) => id === 'price_pro_test'
+      ? { id, unit_amount: 2900, currency: 'usd', currency_options: { usd: { unit_amount: 2900 }, eur: { unit_amount: 2700 } } }
+      : { id, unit_amount: 9900, currency: 'usd', currency_options: { usd: { unit_amount: 9900 } } },
+  },
   checkout: {
     sessions: {
       create: async (params: Record<string, any>, opts?: { idempotencyKey?: string }) => {
@@ -115,7 +121,7 @@ const fakeStripe = {
         const session: FakeSession = {
           id: `cs_${n}`, url: `https://checkout.example.test/${n}`, status: 'open',
           expires_at: Math.floor(Date.now() / 1000) + sessionTtlSec, subscription: null,
-          client_reference_id: params.client_reference_id, customer: params.customer, params,
+          client_reference_id: params.client_reference_id, customer: params.customer, currency: params.currency ?? 'usd', params,
         };
         sessions.set(session.id, session);
         return { ...session };
@@ -154,8 +160,8 @@ const fakeStripe = {
       }
       return found;
     },
-    create: async (params: { email: string }, opts?: { idempotencyKey?: string }) => {
-      customerCreates.push({ email: params.email, idempotencyKey: opts?.idempotencyKey });
+    create: async (params: { email: string; metadata?: Record<string, string> }, opts?: { idempotencyKey?: string }) => {
+      customerCreates.push({ email: params.email, idempotencyKey: opts?.idempotencyKey, metadata: params.metadata });
       const replayed = opts?.idempotencyKey ? customerByKey.get(opts.idempotencyKey) : undefined;
       if (replayed) return { ...replayed };
       const created = { id: `cus_new${customerCreates.length}` };
@@ -1178,6 +1184,36 @@ o = await org('bt_o96');
 assert.equal(o.stripeSubscriptionId, 'sub_96'); assert.equal(o.subscriptionStatus, 'trialing');
 assert.equal((await checkoutOf('bt_o96')).status, 'mirrored');
 ok('the nightly reconcile mirrors a completing checkout whose org tracks nothing yet');
+
+/* 12. The site's signup link: currency and attribution */
+const pricing = await billing.planPricing();
+assert.deepEqual(pricing.pro?.currencies, { usd: 29, eur: 27 });
+assert.deepEqual(pricing.business?.currencies, { usd: 99 });
+assert.equal(billing.supportedCurrency(pricing.pro, 'EUR'), 'eur');
+assert.equal(billing.supportedCurrency(pricing.business, 'eur'), null);
+assert.equal(billing.supportedCurrency(pricing.pro, 'gbp'), null);
+assert.equal(billing.supportedCurrency(pricing.pro, null), null);
+ok('plan prices list the currencies Stripe can charge them in; anything else is not supported');
+
+await db.insert(users).values({ id: 'bt_u120', email: 'cur120@example.test', passwordHash: 'h' });
+await db.insert(organizations).values({ id: 'bt_o120', name: 'Cur', slug: 'bt-o120', ownerId: 'bt_u120' });
+const contact120 = { email: 'cur120@example.test', userId: 'bt_u120', attribution: { src: 'pricing', placement: 'card' } };
+const eur120 = await billing.startCheckout({ id: 'bt_o120', name: 'Cur', stripeCustomerId: null, ownerId: 'bt_u120' }, 'pro', contact120, { trialDays: 0, currency: 'EUR' });
+assert.equal(sessionByUrl(eur120.url).params.currency, 'eur');
+assert.deepEqual(customerCreates.at(-1)?.metadata, { orgId: 'bt_o120', userId: 'bt_u120', signup_src: 'pricing', signup_placement: 'card' });
+ok('a supported currency is passed to Checkout; src / placement are kept on the new billing account');
+
+const org120 = { id: 'bt_o120', name: 'Cur', stripeCustomerId: (await org('bt_o120')).stripeCustomerId, ownerId: 'bt_u120' };
+assert.equal((await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0, currency: 'eur' })).url, eur120.url);
+assert.equal((await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0 })).url, eur120.url);
+const usd120 = await billing.startCheckout(org120, 'pro', contact120, { trialDays: 0, currency: 'usd' });
+assert.notEqual(usd120.url, eur120.url);
+assert.equal(sessionByUrl(usd120.url).params.currency, 'usd');
+ok('the open session is reused in the same currency (or when none is asked), replaced for another one');
+
+const biz120 = await billing.startCheckout(org120, 'business', contact120, { trialDays: 0, currency: 'eur' });
+assert.equal(sessionByUrl(biz120.url).params.currency, undefined);
+ok('a currency the plan price does not support is not passed: Checkout uses the price currency');
 
 await app.close();
 

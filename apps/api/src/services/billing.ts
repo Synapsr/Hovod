@@ -70,6 +70,11 @@ export interface PlanPrice {
   amount: number;
   /** ISO 4217, lowercase, as Stripe reports it. */
   currency: string;
+  /**
+   * Every currency Stripe can charge this price in (its own plus the price's
+   * `currency_options`), lowercase, with the monthly amount in each.
+   */
+  currencies: Record<string, number>;
 }
 
 const PRICING_TTL_MS = 60 * 60 * 1000;
@@ -90,11 +95,14 @@ export async function planPricing(): Promise<Partial<Record<Plan, PlanPrice>>> {
   try {
     const entries = await Promise.all(
       ([PLAN.PRO, PLAN.BUSINESS] as const).map(async (plan) => {
-        const price = await getStripe().prices.retrieve(priceIdFor(plan));
+        const price = await getStripe().prices.retrieve(priceIdFor(plan), { expand: ['currency_options'] });
         // Tiered prices carry no unit_amount; there is nothing sensible to show.
-        return price.unit_amount === null
-          ? null
-          : ([plan, { amount: price.unit_amount / 100, currency: price.currency }] as const);
+        if (price.unit_amount === null) return null;
+        const currencies: Record<string, number> = { [price.currency]: price.unit_amount / 100 };
+        for (const [code, option] of Object.entries(price.currency_options ?? {})) {
+          if (typeof option?.unit_amount === 'number') currencies[code.toLowerCase()] = option.unit_amount / 100;
+        }
+        return [plan, { amount: price.unit_amount / 100, currency: price.currency, currencies }] as const;
       }),
     );
     const value = Object.fromEntries(entries.filter((e): e is NonNullable<typeof e> => e !== null));
@@ -104,6 +112,23 @@ export async function planPricing(): Promise<Partial<Record<Plan, PlanPrice>>> {
     console.warn('[billing] could not read the plan prices from Stripe:', err instanceof Error ? err.message : err);
     return pricingCache?.value ?? {};
   }
+}
+
+/**
+ * The currency Checkout should charge `plan` in for a visitor who asked for
+ * `requested` (the site's `cur`): that code, lowercase, when the plan's Stripe
+ * price can be charged in it, otherwise `null` and Checkout uses the price's
+ * own currency. Never a conversion: only what the price itself carries.
+ */
+export function supportedCurrency(price: PlanPrice | undefined, requested: string | null | undefined): string | null {
+  if (!price || !requested) return null;
+  const code = requested.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(price.currencies ?? {}, code) ? code : null;
+}
+
+export async function checkoutCurrency(plan: Plan, requested: string | null | undefined): Promise<string | null> {
+  if (!requested) return null;
+  return supportedCurrency((await planPricing())[plan], requested);
 }
 
 /* ─── Error mapping ──────────────────────────────────────── */
@@ -159,6 +184,26 @@ async function customerExists(customerId: string): Promise<boolean> {
   }
 }
 
+/** Where a signup came from (the site's signup link), kept on the Stripe customer. */
+export interface SignupAttribution {
+  src?: string;
+  placement?: string;
+}
+
+export interface CheckoutContact {
+  email: string;
+  name?: string | null;
+  userId?: string;
+  attribution?: SignupAttribution;
+}
+
+function attributionMetadata(attribution: SignupAttribution | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (attribution?.src) out.signup_src = attribution.src;
+  if (attribution?.placement) out.signup_placement = attribution.placement;
+  return out;
+}
+
 /**
  * Give the org a new Stripe customer, under the org lock held by
  * {@link startCheckout}: `stale` is the id the locked row holds (`null` for a
@@ -172,13 +217,13 @@ async function customerExists(customerId: string): Promise<boolean> {
  * being replaced, while a crash between the create and the commit gets the same
  * customer back on retry.
  */
-async function replaceCustomer(tx: Tx, org: OrgRow, contact: { email: string; name?: string | null; userId?: string }): Promise<string> {
+async function replaceCustomer(tx: Tx, org: OrgRow, contact: CheckoutContact): Promise<string> {
   const stale = org.stripeCustomerId;
   const customer = await stripeCall('creating the billing account', () =>
     getStripe().customers.create({
       email: contact.email,
       name: contact.name || org.name,
-      metadata: { orgId: org.id, ...(contact.userId ? { userId: contact.userId } : {}) },
+      metadata: { orgId: org.id, ...(contact.userId ? { userId: contact.userId } : {}), ...attributionMetadata(contact.attribution) },
     }, { idempotencyKey: stale ? `customer:${org.id}:${stale}` : `customer:${org.id}` }),
   );
   const [updated] = await tx.update(organizations)
@@ -409,13 +454,15 @@ export interface CreatedCheckout {
  * idempotency key: the key is unique per session so a session expired on
  * purpose is never replayed.
  */
-export async function createCheckoutSession(orgId: string, customerId: string, plan: Plan, trialDays = 0): Promise<CreatedCheckout> {
+export async function createCheckoutSession(orgId: string, customerId: string, plan: Plan, trialDays = 0, currency: string | null = null): Promise<CreatedCheckout> {
   const trial = trialDays > 0;
   const session = await stripeCall('starting the checkout', () =>
     getStripe().checkout.sessions.create({
       mode: 'subscription',
       customer: customerId,
       line_items: [{ price: priceIdFor(plan), quantity: 1 }],
+      // One of the price's own currency options (see checkoutCurrency); absent, the price's currency.
+      ...(currency ? { currency } : {}),
       client_reference_id: orgId,
       subscription_data: {
         metadata: { orgId },
@@ -489,10 +536,14 @@ type CheckoutOutcome =
 export async function startCheckout(
   org: OrgForBilling,
   plan: Plan,
-  contact: { email: string; name?: string | null; userId?: string },
-  opts: { trialDays?: number; expectTrial?: boolean } = {},
+  contact: CheckoutContact,
+  opts: { trialDays?: number; expectTrial?: boolean; currency?: string | null } = {},
 ): Promise<CheckoutStart> {
   const trialDays = opts.trialDays ?? configuredTrialDays;
+  // Only a currency the plan's price supports; otherwise the price's own.
+  const currency = await checkoutCurrency(plan, opts.currency);
+  // An open session is handed out again only in the currency asked for now.
+  const sameCurrency = (session: { currency?: string | null }) => !currency || session.currency === currency;
   const owners = [...new Set([org.ownerId, contact.userId ?? ''].filter(Boolean))];
   // Read before taking any lock (the common case then needs no Stripe call under
   // them), and trusted under the locks only if the org still stores that very id.
@@ -537,13 +588,13 @@ export async function startCheckout(
         if (!live && storedAlive) {
           if (current.trial) {
             // The trial is held by this very session.
-            if (current.plan === plan && session.url) return { kind: 'open', url: session.url, trial: true, planChanged: await writePlan(tx, locked, plan) };
+            if (current.plan === plan && sameCurrency(session) && session.url) return { kind: 'open', url: session.url, trial: true, planChanged: await writePlan(tx, locked, plan) };
           } else {
             // A paid offer is reused only while the owner's trial is still unavailable
             // (another org's trial session may have expired since).
             const trialNow = await decideTrial();
             if (opts.expectTrial && !trialNow) throw trialUnavailable();
-            if (current.plan === plan && !trialNow && session.url) return { kind: 'open', url: session.url, trial: false, planChanged: await writePlan(tx, locked, plan) };
+            if (current.plan === plan && !trialNow && sameCurrency(session) && session.url) return { kind: 'open', url: session.url, trial: false, planChanged: await writePlan(tx, locked, plan) };
           }
         }
         session = await expireSessionConfirmed(current.sessionId);
@@ -571,7 +622,7 @@ export async function startCheckout(
     const withTrial = await decideTrial();
     if (opts.expectTrial && !withTrial) throw trialUnavailable();
 
-    const created = await createCheckoutSession(org.id, await customer(), plan, withTrial ? trialDays : 0);
+    const created = await createCheckoutSession(org.id, await customer(), plan, withTrial ? trialDays : 0, currency);
     const next = {
       sessionId: created.id, plan, trial: withTrial ? 1 : 0, status: CHECKOUT_STATUS.OPEN,
       subscriptionId: null, expiresAt: created.expiresAt, createdAt: new Date(),

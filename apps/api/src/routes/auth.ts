@@ -15,6 +15,10 @@ import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
 import { appLocaleSchema, publicLocale, updateMeBody, updateUserProfile } from '../services/user-locale.js';
 
+/** A malformed currency or attribution tag is dropped, never a reason to refuse a signup. */
+export const checkoutCurrencyField = z.string().regex(/^[A-Za-z]{3}$/).optional().catch(undefined);
+const attributionTag = z.string().regex(/^[\w.-]{1,64}$/).optional().catch(undefined);
+
 const signupBody = z.object({
   email: z.string().email().max(255),
   password: z.string().min(8).max(128),
@@ -24,6 +28,10 @@ const signupBody = z.object({
   plan: z.enum([PLAN.PRO, PLAN.BUSINESS]).optional(),
   /** Interface language the visitor signed up in; saved on the account. */
   locale: appLocaleSchema.optional(),
+  /** Cloud only — currency asked for by the site's signup link; used only when the plan's price supports it. */
+  currency: checkoutCurrencyField,
+  /** Cloud only — where the signup came from (the site's `src` / `placement`), kept on the billing account. */
+  attribution: z.object({ src: attributionTag, placement: attributionTag }).optional().catch(undefined),
 });
 
 const loginBody = z.object({
@@ -157,7 +165,8 @@ export async function authRoutes(app: FastifyInstance) {
 
     // Check if email already exists
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
-    if (existing) throw new AppError(409, 'An account with this email already exists');
+    // The code lets the signup page offer to sign in instead (and finish a pending checkout there).
+    if (existing) throw new AppError(409, 'An account with this email already exists', 'email_taken');
 
     const userId = nanoid(ID_LENGTH.USER);
     const orgId = nanoid(ID_LENGTH.ORG);
@@ -202,7 +211,8 @@ export async function authRoutes(app: FastifyInstance) {
     const checkout = await startCheckout(
       { id: orgId, name: orgName, stripeCustomerId: null, ownerId: userId },
       plan!,
-      { email: body.email, name: body.name, userId },
+      { email: body.email, name: body.name, userId, attribution: body.attribution },
+      { currency: body.currency },
     );
 
     reply.code(201);
