@@ -26,6 +26,8 @@ import ui from './ui.js';
 import languages from './languages.js';
 import language from './language.js';
 import routeError from './routeError.js';
+import library from './library.js';
+import upload from './upload.js';
 
 /** English is the source of truth: its shape types every other locale. */
 export const en = {
@@ -57,4 +59,6 @@ export const en = {
   languages,
   language,
   routeError,
+  library,
+  upload,
 };

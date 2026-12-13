@@ -5,6 +5,10 @@ export interface Asset {
   status: string;
   playbackId: string;
   sourceType: string;
+  /** Storage key of the uploaded original, once the upload completed. */
+  sourceKey?: string | null;
+  /** Original address of an imported video. */
+  sourceUrl?: string | null;
   createdAt: string;
   durationSec: number | null;
   errorMessage: string | null;

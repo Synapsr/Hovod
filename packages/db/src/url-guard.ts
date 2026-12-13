@@ -174,18 +174,10 @@ function bareHostname(url: URL): string {
 }
 
 /**
- * Validate that `input` points at a public http(s) endpoint.
- *
- * Throws {@link BlockedUrlError} for anything else: non-http(s) schemes, embedded
- * credentials, unusual ports, unresolvable hosts, and hosts that resolve to a
- * private/loopback/link-local/multicast address (IPv4, IPv6 and v4-mapped IPv6).
- *
- * Returns the parsed URL together with the addresses it resolved to.
+ * Check URL syntax, policy and IP literals. Hostnames still require a DNS
+ * check: use publicLookup on the socket or assertPublicHttpUrl for preflight.
  */
-export async function assertPublicHttpUrl(
-  input: string | URL,
-  options: AssertPublicHttpUrlOptions = {},
-): Promise<{ url: URL; addresses: string[] }> {
+export function parsePublicHttpUrl(input: string | URL, options: Pick<AssertPublicHttpUrlOptions, 'requireHttps'> = {}): URL {
   let url: URL;
   try {
     url = input instanceof URL ? input : new URL(input);
@@ -211,18 +203,38 @@ export async function assertPublicHttpUrl(
   const hostname = bareHostname(url);
   if (!hostname) throw new BlockedUrlError('URL has no host');
 
-  let addresses: string[];
-  if (isIP(hostname)) {
-    addresses = [hostname];
-  } else {
-    const resolver = options.resolve ?? defaultResolve;
-    try {
-      addresses = await resolver(hostname);
-    } catch {
-      throw new BlockedUrlError(`Could not resolve host "${hostname}"`);
-    }
-    if (addresses.length === 0) throw new BlockedUrlError(`Could not resolve host "${hostname}"`);
+  // Node skips the lookup callback entirely for literal addresses.
+  if (isIP(hostname) && isPrivateAddress(hostname)) {
+    throw new BlockedUrlError(`Host "${hostname}" is a non-public address`);
   }
+  return url;
+}
+
+/**
+ * Validate that `input` points at a public http(s) endpoint.
+ *
+ * Throws {@link BlockedUrlError} for anything else: non-http(s) schemes, embedded
+ * credentials, unusual ports, unresolvable hosts, and hosts that resolve to a
+ * private/loopback/link-local/multicast address (IPv4, IPv6 and v4-mapped IPv6).
+ *
+ * Returns the parsed URL together with the addresses it resolved to.
+ */
+export async function assertPublicHttpUrl(
+  input: string | URL,
+  options: AssertPublicHttpUrlOptions = {},
+): Promise<{ url: URL; addresses: string[] }> {
+  const url = parsePublicHttpUrl(input, options);
+  const hostname = bareHostname(url);
+  if (isIP(hostname)) return { url, addresses: [hostname] };
+
+  let addresses: string[];
+  const resolver = options.resolve ?? defaultResolve;
+  try {
+    addresses = await resolver(hostname);
+  } catch {
+    throw new BlockedUrlError(`Could not resolve host "${hostname}"`);
+  }
+  if (addresses.length === 0) throw new BlockedUrlError(`Could not resolve host "${hostname}"`);
 
   for (const address of addresses) {
     if (isPrivateAddress(address)) {

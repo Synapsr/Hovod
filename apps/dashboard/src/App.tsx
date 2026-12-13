@@ -29,6 +29,7 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
 import { InvitePage } from './pages/InvitePage.js';
 import { ToastProvider } from './components/ui/index.js';
 import { NOT_FOUND_HANDLE, NotFoundPage, RouteErrorPage, useIsNotFoundRoute } from './components/RouteFallbacks.js';
+import { UploadShell } from './components/upload/UploadShell.js';
 
 // Public player pages are code-split so the dashboard bundle does not carry hls.js
 // (the /embed route is normally served by the standalone embed entry, this is the SPA fallback)
@@ -110,17 +111,20 @@ export const appRoutes = createRoutesFromElements(
     {/* Dashboard routes — with sidebar */}
     <Route element={<AuthGuard />}>
       <Route element={<SubscriptionGate />}>
-        <Route element={<DashboardLayout />}>
-          <Route errorElement={<RouteErrorPage inLayout />}>
-            <Route index element={<Navigate to="/videos" replace />} />
-            <Route path="/videos" element={<VideosPage />} />
-            <Route path="/videos/new" element={<NewVideoPage />} />
-            <Route path="/videos/:id" element={<VideoDetailPage />} />
-            <Route path="/analytics" element={<AnalyticsPage />} />
-            <Route path="/api-keys" element={<ApiKeysPage />} />
-            <Route path="/members" element={<MembersPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="*" handle={NOT_FOUND_HANDLE} element={<NotFoundPage />} />
+        {/* One upload queue for every dashboard page, so moving around never stops an upload */}
+        <Route element={<UploadShell />}>
+          <Route element={<DashboardLayout />}>
+            <Route errorElement={<RouteErrorPage inLayout />}>
+              <Route index element={<Navigate to="/videos" replace />} />
+              <Route path="/videos" element={<VideosPage />} />
+              <Route path="/videos/new" element={<NewVideoPage />} />
+              <Route path="/videos/:id" element={<VideoDetailPage />} />
+              <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/api-keys" element={<ApiKeysPage />} />
+              <Route path="/members" element={<MembersPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="*" handle={NOT_FOUND_HANDLE} element={<NotFoundPage />} />
+            </Route>
           </Route>
         </Route>
       </Route>

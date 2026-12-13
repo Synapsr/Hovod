@@ -26,6 +26,8 @@ import ui from './ui.js';
 import languages from './languages.js';
 import language from './language.js';
 import routeError from './routeError.js';
+import library from './library.js';
+import upload from './upload.js';
 import type { LocaleMessages } from '../../types.js';
 
 const messages: LocaleMessages = {
@@ -57,6 +59,8 @@ const messages: LocaleMessages = {
   languages,
   language,
   routeError,
+  library,
+  upload,
 };
 
 export default messages;

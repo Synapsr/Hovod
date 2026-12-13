@@ -1,10 +1,6 @@
 # Configuration
 
-All configuration is done through environment variables. Copy `.env.example` to `.env` and adjust as needed.
-
-```bash
-cp .env.example .env
-```
+Hovod reads environment variables. For local development, create `.env` with `node scripts/dev-env.mjs`. For an external deployment, use [the template](../.env.example) as a reference and supply your own URLs and secrets.
 
 ## Environment Variables
 
@@ -16,6 +12,7 @@ cp .env.example .env
 | `PORT` | `3000` | API server port |
 | `CORS_ORIGIN` | `*` | Allowed origins. `*` for all, or comma-separated list |
 | `EMBED_FRAME_ANCESTORS` | `*` | CSP `frame-ancestors` for `/embed` and `/watch`. `*` lets any site iframe the player; set `EMBED_FRAME_ANCESTORS="'self' https://members.example.com"` in `.env` to restrict embedding to your own pages. The outer double quotes preserve the CSP keyword's single quotes |
+| `PUBLIC_PAGES_INDEXABLE` | `false` | By default every response carries `X-Robots-Tag: noindex, nofollow` and `/robots.txt` disallows everything, so "unlisted" watch pages stay out of search engines. Set `true` to let search engines index `/watch/*` only; the dashboard and the API stay excluded. Embedding in iframes is unaffected either way |
 | `APP_URL` | `http://localhost:3000` | Public base URL of the deployment — embed player URLs, invitation / password-reset links, Stripe return URLs. Falls back to `DASHBOARD_URL` (deprecated alias) when unset |
 | `JWT_SECRET` | — | **Required.** Signs access tokens (`openssl rand -hex 32`) |
 | `API_KEY_SECRET` | `JWT_SECRET` | Pepper for API-key hashes; set it so `JWT_SECRET` can rotate without invalidating API keys |
@@ -40,15 +37,17 @@ cp .env.example .env
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `S3_ENDPOINT` | — | S3 API endpoint (e.g., `http://minio:9000`) |
+| `S3_ENDPOINT` | — | S3 API endpoint (e.g., `http://rustfs:9000`) |
 | `S3_REGION` | `us-east-1` | S3 region |
 | `S3_BUCKET` | `hovod-vod` | Bucket name |
 | `S3_ACCESS_KEY_ID` | — | S3 access key |
 | `S3_SECRET_ACCESS_KEY` | — | S3 secret key |
-| `S3_FORCE_PATH_STYLE` | `true` | Use path-style URLs. Set to `true` for MinIO, `false` for AWS S3 |
+| `S3_FORCE_PATH_STYLE` | `true` | Use path-style URLs. Set to `true` for RustFS or MinIO, `false` for AWS S3 |
 | `S3_PUBLIC_ENDPOINT` | — | Public-facing S3 endpoint (for signed upload URLs) |
 | `S3_PUBLIC_BASE_URL` | — | Public base URL for playback manifests (e.g., `http://localhost:9000/hovod-vod`) |
 | `S3_PUBLIC_ACL` | `true` | Worker sets `ACL: public-read` on every playback object. Set to `false` for Cloudflare R2 or S3 buckets with ACLs disabled (Object Ownership = bucket owner enforced) — then grant public read on the `playback/` prefix at the bucket level (bucket policy, R2 public bucket / custom domain) |
+
+Asset deletion requires `s3:ListBucket` and `s3:DeleteObject`. To clean up unfinished uploads, grant `s3:ListBucketMultipartUploads` on the bucket and `s3:AbortMultipartUpload` on source objects. If multipart listing is denied or unsupported, deletion continues with a warning. Set a lifecycle rule to expire unfinished uploads.
 
 ### Worker
 
@@ -116,28 +115,9 @@ The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI qu
 
 ## Example Configurations
 
-### Docker (default)
+### Docker Compose (development)
 
-Uses the bundled MySQL, Redis, and MinIO. No changes needed:
-
-```env
-DATABASE_URL=mysql://root:root@mysql:3306/hovod
-REDIS_URL=redis://redis:6379
-PORT=3000
-
-S3_ENDPOINT=http://minio:9000
-S3_REGION=us-east-1
-S3_BUCKET=hovod-vod
-S3_ACCESS_KEY_ID=minioadmin
-S3_SECRET_ACCESS_KEY=minioadmin
-S3_FORCE_PATH_STYLE=true
-S3_PUBLIC_ENDPOINT=http://localhost:9000
-S3_PUBLIC_BASE_URL=http://localhost:9000/hovod-vod
-
-APP_URL=http://localhost:3002
-CORS_ORIGIN=*
-VITE_API_BASE_URL=http://localhost:3000
-```
+Run `node scripts/dev-env.mjs` once before `docker compose up -d --build`. The generated file points host processes at loopback. Compose uses internal service names for MySQL, Redis and RustFS, and publishes only on loopback. See [local setup and port overrides](../DOCKER.md#mode-4-docker-compose-development-only).
 
 ### AWS S3 + RDS
 

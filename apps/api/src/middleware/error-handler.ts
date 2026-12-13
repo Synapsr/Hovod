@@ -1,6 +1,22 @@
-import type { FastifyInstance } from 'fastify';
+import { unwrapDbError } from '@hovod/db';
+import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
 import { env } from '../env.js';
+
+// Pino builds msg from err.message before running its error serializer.
+export const loggerOptions: FastifyServerOptions['logger'] = {
+  hooks: {
+    logMethod(args, method) {
+      const [first] = args;
+      if (first instanceof Error) {
+        args[0] = unwrapDbError(first);
+      } else if (first && typeof first === 'object' && 'err' in first) {
+        args[0] = { ...first, err: unwrapDbError(first.err) };
+      }
+      method.apply(this, args);
+    },
+  },
+};
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -23,6 +39,11 @@ export class NotFoundError extends AppError {
 
 export function registerErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((error, request, reply) => {
+    const status = (error as { statusCode?: unknown }).statusCode;
+    // The rest of an oversized body is never read: close the connection instead
+    // of keeping it alive behind bytes the client is still sending.
+    if (status === 413) reply.header('connection', 'close');
+
     if (error instanceof AppError) {
       return reply.code(error.statusCode).send(
         error.code ? { error: error.message, code: error.code } : { error: error.message },
@@ -41,12 +62,12 @@ export function registerErrorHandler(app: FastifyInstance) {
 
     // Framework/plugin errors carry their own status (429 rate limit, 413 body too large,
     // 400 malformed JSON, 415 unsupported media type) — surface them instead of a 500.
-    const statusCode = (error as { statusCode?: unknown }).statusCode;
-    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
-      return reply.code(statusCode).send({ error: (error as Error).message || 'Request failed' });
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      const message = (error as Error).message || 'Request failed';
+      return reply.code(status).send(status === 413 ? { error: message, code: 'payload_too_large' } : { error: message });
     }
 
-    request.log.error(error);
+    request.log.error(unwrapDbError(error));
     return reply.code(500).send({ error: 'Internal server error' });
   });
 }

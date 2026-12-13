@@ -5,12 +5,12 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import fastifyStatic from '@fastify/static';
-import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors } from './env.js';
+import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
-import { registerErrorHandler } from './middleware/error-handler.js';
+import { loggerOptions, registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
-import { configureBucket } from './s3.js';
+import { configureBucketCors } from './bucket-cors.js';
+import { s3Client } from './s3.js';
 import { healthRoutes } from './routes/health.js';
 import { assetRoutes } from './routes/assets.js';
 import { playbackRoutes } from './routes/playback.js';
@@ -22,12 +22,15 @@ import { orgRoutes } from './routes/orgs.js';
 import { commentRoutes } from './routes/comments.js';
 import { invitationRoutes } from './routes/invitations.js';
 import { billingRoutes } from './routes/billing.js';
+import { registerRobotsPolicy } from './robots.js';
+import { registerDashboard } from './dashboard.js';
 import { scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
+import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
 
 const app = Fastify({
-  logger: true,
+  logger: loggerOptions,
   bodyLimit: 1_048_576, // 1 MB max JSON body
 });
 
@@ -79,6 +82,8 @@ app.addHook('onSend', async (request, reply) => {
     reply.header('Content-Security-Policy', CSP_SAME_ORIGIN);
   }
 });
+
+registerRobotsPolicy(app, { indexable: publicPagesIndexable });
 
 /* ─── Rate limiting ──────────────────────────────────────── */
 
@@ -183,45 +188,17 @@ if (isCloud) {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardDir = path.resolve(__dirname, '../../dashboard/dist');
 
-if (existsSync(dashboardDir)) {
-  app.register(fastifyStatic, {
-    root: dashboardDir,
-    wildcard: false,
-    // Hashed assets (js/css) are immutable — cache forever
-    // index.html must always be revalidated to pick up new deploys
-    setHeaders(res, filePath) {
-      if (filePath.endsWith('.html')) {
-        res.setHeader('Cache-Control', 'no-cache');
-      } else {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-    },
-  });
-
-  // The embed player ships as its own lightweight entry (embed.html) so third-party pages
-  // do not download the dashboard bundle. Fall back to the SPA when it is missing.
-  const hasEmbedEntry = existsSync(path.join(dashboardDir, 'embed.html'));
-
-  app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith('/v1/') || request.url.startsWith('/health/')) {
-      reply.code(404);
-      return { error: 'Not found' };
-    }
-    reply.header('Cache-Control', 'no-cache');
-    if (hasEmbedEntry && request.url.startsWith('/embed/')) {
-      return reply.sendFile('embed.html');
-    }
-    return reply.sendFile('index.html');
-  });
-}
+registerDashboard(app, dashboardDir, { indexable: publicPagesIndexable });
 
 /* ─── Graceful shutdown ──────────────────────────────────── */
 
 let reconcile: ReconcileScheduler | null = null;
+let logoReconcile: LogoReconcileScheduler | null = null;
 
 async function shutdown(signal: string) {
   app.log.info(`Received ${signal}, shutting down...`);
   await reconcile?.stop();
+  await logoReconcile?.stop();
   await app.close();
   process.exit(0);
 }
@@ -241,14 +218,15 @@ const start = async () => {
   await runMigrations(app.log);
   await bootstrapDefaultOrg();
   try {
-    await configureBucket();
-    app.log.info('S3 bucket CORS and public policy configured');
+    await configureBucketCors(s3Client, env.S3_BUCKET);
+    app.log.info('S3 bucket CORS configured');
   } catch (err) {
     app.log.warn('Failed to configure S3 bucket (non-fatal — may need manual setup): ' + (err as Error).message);
   }
   await scheduleAnalyticsJobs();
   await app.listen({ port: env.PORT, host: '0.0.0.0' });
   reconcile = startReconcileScheduler(app.log);
+  logoReconcile = startLogoReconcile(app.log);
 
   const dashboardMode = existsSync(dashboardDir) ? `built-in (:${env.PORT})` : appUrl;
   const lines: [string, string][] = [

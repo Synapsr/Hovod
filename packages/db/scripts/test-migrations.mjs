@@ -80,16 +80,11 @@ eq(files[0], BASELINE_MIGRATION, 'first migration is the baseline');
 const sorted = [...files].sort();
 eq(files, sorted, 'files are in lexical order');
 
-// A number may be reserved by a branch that has not merged yet (the runner
-// applies every file not yet recorded, in lexical order, so it can land after a
-// higher one). Only the numbers listed here may be missing: any other gap is a
-// deleted or renamed migration. Remove a number once its file is merged.
-const RESERVED_SEQS = new Set([7]);
+// Numbers are reserved by branches that may merge in any order, so a gap is
+// allowed; the runner applies every file not yet recorded, in lexical order.
 const seqs = files.map((f) => Number(f.slice(0, 4)));
-const present = new Set(seqs);
-const expectedSeqs = [];
-for (let n = 1; n <= Math.max(...seqs); n += 1) if (!RESERVED_SEQS.has(n) || present.has(n)) expectedSeqs.push(n);
-eq(seqs, expectedSeqs, `sequence numbers are contiguous from 0001 (reserved: ${[...RESERVED_SEQS].join(', ') || 'none'})`);
+eq(seqs[0], 1, 'sequence numbers start at 0001');
+ok(seqs.every((n, i) => i === 0 || n > seqs[i - 1]), 'sequence numbers strictly increase');
 
 const allEntries = (await readdir(MIGRATIONS_DIR)).filter((n) => !n.startsWith('.'));
 eq(allEntries.length, files.length, 'no stray files in migrations dir');

@@ -1,9 +1,11 @@
 import { desc, eq } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import type { Pool } from 'mysql2/promise';
-import { aiJobs, AI_JOB_STATUS, AI_STEP_STATUS, ID_LENGTH, type createDb } from '@hovod/db';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
+import { aiJobs, AI_JOB_STATUS, AI_STEP_STATUS, ID_LENGTH } from '@hovod/db';
 
-type Database = ReturnType<typeof createDb>['db'];
+/** The pool, or the connection an asset write holds. */
+type Database = Pick<MySql2Database, 'select' | 'update' | 'insert'>;
 
 export interface TextTrackPaths {
   transcriptPath?: string;

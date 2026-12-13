@@ -8,7 +8,7 @@ Hovod is a monorepo with four packages that work together to provide a complete 
 ┌──────────────┐         ┌─────────────────────────────────────────────┐
 │              │         │              Docker Compose                 │
 │   Browser /  │  HTTP   │  ┌─────────┐    ┌───────┐    ┌──────────┐  │
-│   Client     ├────────►│  │   API   ├───►│ MySQL │    │  MinIO   │  │
+│   Client     ├────────►│  │   API   ├───►│ MySQL │    │  RustFS  │  │
 │              │         │  │ :3000   │    │ :3306 │    │  (S3)    │  │
 └──────────────┘         │  └────┬────┘    └───────┘    │  :9000   │  │
                          │       │                      └────▲─────┘  │
@@ -230,7 +230,7 @@ source's short side so nothing is ever upscaled:
 hovod-vod/
 ├── sources/
 │   └── {assetId}/
-│       └── input.mp4              ← original upload
+│       └── input.<attempt>.mp4    ← original upload (input.mp4 for presigned/multipart uploads); a direct upload is archived here from UPLOAD_DIR/{assetId}/ once the asset is ready, then the local directory is removed
 └── playback/
     └── {assetId}/
         ├── master.m3u8            ← HLS master playlist
