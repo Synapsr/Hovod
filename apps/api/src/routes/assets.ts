@@ -655,11 +655,10 @@ export async function assetRoutes(app: FastifyInstance) {
     scope.put<{ Params: { id: string }; Body: Buffer }>('/v1/assets/:id/thumbnail', {
       bodyLimit: BODY_LIMITS.THUMBNAIL,
     }, async (request) => {
-      // Type and dimensions come from the file itself, never from the Content-Type header.
       // The body is buffered, so the access recheck after its arrival already ran.
-      const image = inspectImage(request.body);
-
       return withAssetWrite(request, async (asset, db) => {
+        // Type and dimensions come from the file itself, never from the Content-Type header
+        const image = inspectImage(request.body);
         // Unique key per upload so the public URL changes on every replacement (cache-bust by design)
         const thumbnailKey = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}/custom-thumbnail-${nanoid(8)}.${image.ext}`;
 
