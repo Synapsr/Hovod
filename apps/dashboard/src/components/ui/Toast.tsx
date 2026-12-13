@@ -9,7 +9,8 @@ export interface ToastOptions {
   title: ReactNode;
   description?: ReactNode;
   tone?: ToastTone;
-  /** Milliseconds before it hides; 0 keeps it until dismissed. Errors default to 8 s. */
+  /** Milliseconds before it hides; 0 keeps it until dismissed. Errors default to 8 s;
+   *  a toast with an action stays until dismissed, so it can be reached from the keyboard. */
   duration?: number;
   action?: { label: string; onClick: () => void };
 }
@@ -83,7 +84,7 @@ function ToastViewport({ toasts, onDismiss }: { toasts: ToastEntry[]; onDismiss:
 function ToastItem({ toast, onDismiss }: { toast: ToastEntry; onDismiss: (id: number) => void }) {
   const { t } = useT();
   const tone = toast.tone ?? 'neutral';
-  const duration = toast.duration ?? (tone === 'danger' ? 8000 : 5000);
+  const duration = toast.duration ?? (toast.action ? 0 : tone === 'danger' ? 8000 : 5000);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {

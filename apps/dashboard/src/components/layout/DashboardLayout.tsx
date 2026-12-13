@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 import { scheduleExpiryLogout } from '../../lib/auth.js';
@@ -114,6 +114,28 @@ export function DashboardLayout() {
 
   // The mobile drawer must not stay open on top of the page you just opened.
   useEffect(() => { setMobileOpen(false); }, [pathname]);
+
+  // The window scrolls, so a new page would open at the previous page's offset.
+  // Start new pages at the top and move focus to the content, so screen readers
+  // follow; Back and Forward (POP) keep the position the browser restores.
+  const navigationType = useNavigationType();
+  const firstPath = useRef(true);
+  useEffect(() => {
+    if (firstPath.current) {
+      firstPath.current = false;
+      return;
+    }
+    if (navigationType === 'POP') return;
+    window.scrollTo(0, 0);
+    // After the drawer (if any) has closed and given focus back.
+    const frame = requestAnimationFrame(() => {
+      const main = document.getElementById('main');
+      if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only a path change is a new page; navigationType is read for that change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((prev) => {

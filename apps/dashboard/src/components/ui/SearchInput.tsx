@@ -3,6 +3,7 @@ import { cn } from './cn.js';
 import { fieldClasses } from './Field.js';
 import { IconSearch, IconX } from './icons.js';
 import { Kbd } from './Kbd.js';
+import { hasOpenLayer } from './layers.js';
 import { useT } from '../../lib/i18n/index.js';
 
 export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'> {
@@ -43,7 +44,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
       if (isEditableTarget(e.target)) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (hasOpenLayer() || document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       inputRef.current?.focus();
       inputRef.current?.select();

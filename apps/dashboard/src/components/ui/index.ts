@@ -32,4 +32,4 @@ export { Kbd } from './Kbd.js';
 export { Avatar, initials, type AvatarProps } from './Avatar.js';
 export { CopyField, copyText, type CopyFieldProps } from './CopyField.js';
 export { Portal, ThemeScope } from './portal.js';
-export { useLayer, isTopLayer, trapTab, lockBodyScroll, FOCUSABLE } from './layers.js';
+export { useLayer, isTopLayer, hasOpenLayer, trapTab, lockBodyScroll, firstFocusable, FOCUSABLE } from './layers.js';

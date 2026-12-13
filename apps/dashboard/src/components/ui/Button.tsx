@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { cn } from './cn.js';
 import { Spinner } from './Spinner.js';
 import { Tooltip } from './Tooltip.js';
@@ -33,6 +33,25 @@ export function buttonClasses({ variant = 'secondary', size = 'md', className }:
   );
 }
 
+/**
+ * While loading, the button stays focusable (aria-disabled instead of disabled),
+ * so pressing Enter on it does not drop keyboard focus to the page.
+ */
+function busyProps(loading: boolean, disabled: boolean | undefined, onClick: ((e: MouseEvent<HTMLButtonElement>) => void) | undefined) {
+  return {
+    disabled: disabled && !loading ? true : undefined,
+    'aria-disabled': loading || undefined,
+    'aria-busy': loading || undefined,
+    onClick: (e: MouseEvent<HTMLButtonElement>) => {
+      if (loading) {
+        e.preventDefault();
+        return;
+      }
+      onClick?.(e);
+    },
+  };
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
@@ -45,17 +64,16 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'secondary', size = 'md', loading = false, icon, trailingIcon, className, children, disabled, type = 'button', ...rest },
+  { variant = 'secondary', size = 'md', loading = false, icon, trailingIcon, className, children, disabled, type = 'button', onClick, ...rest },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type={type}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
       className={buttonClasses({ variant, size, className })}
       {...rest}
+      {...busyProps(loading, disabled, onClick)}
     >
       {loading ? <Spinner size={size === 'sm' ? 14 : 16} /> : icon}
       {children}
@@ -78,7 +96,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, icon, variant = 'ghost', size = 'md', tooltipSide = 'top', tooltip = true, loading = false, className, type = 'button', disabled, ...rest },
+  { label, icon, variant = 'ghost', size = 'md', tooltipSide = 'top', tooltip = true, loading = false, className, type = 'button', disabled, onClick, ...rest },
   ref,
 ) {
   const button = (
@@ -86,14 +104,13 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       aria-label={label}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
       className={buttonClasses({
         variant,
         size,
         className: cn(size === 'sm' ? 'w-8 px-0' : 'w-[38px] px-0', className),
       })}
       {...rest}
+      {...busyProps(loading, disabled, onClick)}
     >
       {loading ? <Spinner size={16} /> : icon}
     </button>

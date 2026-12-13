@@ -21,6 +21,11 @@ export function isTopLayer(id: string): boolean {
   return stack[stack.length - 1] === id;
 }
 
+/** True while any dialog, menu or drawer is open. */
+export function hasOpenLayer(): boolean {
+  return stack.length > 0;
+}
+
 /** Registers an open layer while `active`; returns its id for `isTopLayer`. */
 export function useLayer(active: boolean, onEscape: () => void): string {
   const id = useId();
@@ -53,10 +58,17 @@ export const FOCUSABLE = [
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
-  'iframe',
+  'iframe:not([tabindex="-1"])',
   '[tabindex]:not([tabindex="-1"])',
   '[contenteditable="true"]',
 ].join(',');
+
+/** First element to focus when a layer opens. Never an iframe: keyboard events
+ *  inside it go to the embedded document, so Escape could not close the layer. */
+export function firstFocusable(container: HTMLElement): HTMLElement | undefined {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE))
+    .find((el) => el.tagName !== 'IFRAME' && !el.hasAttribute('data-modal-close') && el.offsetParent !== null);
+}
 
 /** Keeps Tab and Shift+Tab inside `container` while the layer is on top. */
 export function trapTab(e: KeyboardEvent, container: HTMLElement) {
@@ -70,7 +82,8 @@ export function trapTab(e: KeyboardEvent, container: HTMLElement) {
   const first = items[0]!;
   const last = items[items.length - 1]!;
   const active = document.activeElement;
-  if (e.shiftKey && (active === first || !container.contains(active))) {
+  // The container itself holds focus after a click on non-focusable content.
+  if (e.shiftKey && (active === first || active === container || !container.contains(active))) {
     e.preventDefault();
     last.focus();
   } else if (!e.shiftKey && (active === last || !container.contains(active))) {

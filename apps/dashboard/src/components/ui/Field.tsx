@@ -7,9 +7,10 @@ export const fieldClasses = cn(
   'w-full rounded-md border border-border-strong bg-surface text-sm text-fg placeholder:text-fg-faint',
   'transition-[border-color,box-shadow] duration-150 ease-[var(--ease-cue)]',
   'hover:border-border-emphasis',
-  'focus:outline-none focus-visible:border-focus-ring focus-visible:ring-2 focus-visible:ring-focus-ring/30',
+  // The focus ring itself comes from the global text-field rule in index.css.
+  'focus:border-focus-ring',
   'disabled:cursor-not-allowed disabled:opacity-60 read-only:bg-surface-raised/50',
-  'aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:ring-danger/30',
+  'aria-[invalid=true]:border-danger',
 );
 
 interface FieldOwnProps {

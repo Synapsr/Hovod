@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type SyntheticEvent } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { useSettings } from '../lib/settings-context.js';
 import { playerAccent } from '../lib/accent.js';
@@ -24,6 +24,22 @@ interface ShareModalProps {
   onClose: () => void;
   asset: AssetDetail;
   manifest: string;
+}
+
+/**
+ * Keys pressed after a click inside the preview go to the embedded document,
+ * which the dialog's Escape handler cannot see. The preview is same-origin, so
+ * pass an Escape the player did not use back to the page.
+ */
+function forwardEscape(e: SyntheticEvent<HTMLIFrameElement>) {
+  try {
+    e.currentTarget.contentWindow?.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+  } catch {
+    /* not reachable: Escape works again once focus leaves the preview */
+  }
 }
 
 function gcd(a: number, b: number): number {
@@ -95,6 +111,9 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
             key={previewQs}
             src={`/embed/${asset.playbackId}${previewQs}`}
             title={t.share.embedPreview}
+            // A preview only: out of the Tab order, and never the dialog's first focus.
+            tabIndex={-1}
+            onLoad={forwardEscape}
             className="absolute inset-0 h-full w-full border-0"
             allow="autoplay; fullscreen; picture-in-picture"
             allowFullScreen

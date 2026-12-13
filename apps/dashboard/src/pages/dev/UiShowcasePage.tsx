@@ -53,7 +53,7 @@ const STATUSES = ['created', 'uploaded', 'queued', 'processing', 'ready', 'error
 
 function Section({ title, children, wide = false }: { title: string; children: ReactNode; wide?: boolean }) {
   return (
-    <Card className={wide ? 'md:col-span-2' : undefined}>
+    <Card className={wide ? 'min-w-0 md:col-span-2' : 'min-w-0'}>
       <h2 className="mb-4 font-mono text-[11px] font-semibold uppercase tracking-[0.085em] text-fg-subtle">{title}</h2>
       {children}
     </Card>

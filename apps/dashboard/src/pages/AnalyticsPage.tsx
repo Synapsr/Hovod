@@ -84,7 +84,7 @@ export function AnalyticsPage() {
   return (
     <>
       {/* Page header */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-page-title text-fg">{t.analytics.title}</h1>

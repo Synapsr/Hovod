@@ -12,7 +12,7 @@ export interface SwitchProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
 }
 
 /** On/off control with a real label (role="switch"). Clicking the label toggles it too. */
-export function Switch({ checked, onCheckedChange, label, description, hideLabel = false, size = 'md', disabled, className, id: idProp, ...rest }: SwitchProps) {
+export function Switch({ checked, onCheckedChange, label, description, hideLabel = false, size = 'md', disabled, className, id: idProp, onClick, ...rest }: SwitchProps) {
   const autoId = useId();
   const id = idProp ?? autoId;
   const track = size === 'sm' ? 'h-4 w-7' : 'h-5 w-9';
@@ -28,20 +28,23 @@ export function Switch({ checked, onCheckedChange, label, description, hideLabel
         aria-labelledby={`${id}-label`}
         aria-describedby={description ? `${id}-desc` : undefined}
         disabled={disabled}
-        onClick={() => onCheckedChange(!checked)}
         className={cn(
           'relative mt-px inline-flex shrink-0 items-center rounded-full border border-transparent transition-colors duration-150 ease-[var(--ease-cue)] disabled:cursor-not-allowed',
           track,
-          checked ? 'bg-accent' : 'bg-surface-hover border-border-strong/60',
+          checked ? 'bg-accent' : 'bg-border-strong',
         )}
         {...rest}
+        onClick={(e) => {
+          onClick?.(e);
+          if (!e.defaultPrevented) onCheckedChange(!checked);
+        }}
       >
         <span
           aria-hidden="true"
           className={cn(
             'block rounded-full shadow-sm transition-transform duration-150 ease-[var(--ease-cue)] motion-reduce:transition-none',
             knob,
-            checked ? cn(shift, 'bg-accent-foreground') : 'translate-x-[3px] bg-fg-muted',
+            checked ? cn(shift, 'bg-accent-foreground') : 'translate-x-[3px] bg-control-knob',
           )}
         />
       </button>

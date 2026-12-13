@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { cn } from './cn.js';
-import { IconCircleAlert, IconCircleCheck, IconClock, IconCloudCheck, IconFile, IconLoader, IconTrash, type IconComponent } from './icons.js';
+import { IconCircleAlert, IconCircleCheck, IconClock, IconCloudCheck, IconFile, IconLoader, type IconComponent } from './icons.js';
 import { useT } from '../../lib/i18n/index.js';
 
-type Status = 'created' | 'uploaded' | 'queued' | 'processing' | 'ready' | 'error' | 'deleted';
+type Status = 'created' | 'uploaded' | 'queued' | 'processing' | 'ready' | 'error';
 
 /** Asset lifecycle: each state has a colour, a symbol and a word. Never colour alone. */
 const STATUS: Record<Status, { Icon: IconComponent; text: string; pill: string }> = {
@@ -13,7 +13,6 @@ const STATUS: Record<Status, { Icon: IconComponent; text: string; pill: string }
   processing: { Icon: IconLoader, text: 'text-accent-text', pill: 'bg-accent-subtle border-accent/25' },
   ready: { Icon: IconCircleCheck, text: 'text-success', pill: 'bg-success-subtle border-success-border' },
   error: { Icon: IconCircleAlert, text: 'text-danger', pill: 'bg-danger-subtle border-danger-border' },
-  deleted: { Icon: IconTrash, text: 'text-fg-subtle', pill: 'bg-surface-raised border-border' },
 };
 
 export interface StatusBadgeProps {

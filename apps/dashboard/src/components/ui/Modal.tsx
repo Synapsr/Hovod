@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { cn } from './cn.js';
 import { IconX } from './icons.js';
-import { isTopLayer, lockBodyScroll, trapTab, useLayer, FOCUSABLE } from './layers.js';
+import { firstFocusable, isTopLayer, lockBodyScroll, trapTab, useLayer } from './layers.js';
 import { Portal } from './portal.js';
 import { useT } from '../../lib/i18n/index.js';
 
@@ -65,17 +65,22 @@ export function Modal({
 
   useEffect(lockBodyScroll, []);
 
+  // Read during the first render, before a child's autoFocus moves focus inside.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+
   /* Initial focus, and focus restore on close. */
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    const target = initialFocusRef?.current
-      ?? panel?.querySelector<HTMLElement>('[data-autofocus]')
-      ?? Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).find((el) => !el.hasAttribute('data-modal-close'))
-      ?? panel;
-    target?.focus();
+    const alreadyInside = panel && document.activeElement && panel.contains(document.activeElement) && document.activeElement !== panel;
+    if (!alreadyInside) {
+      const target = initialFocusRef?.current
+        ?? panel?.querySelector<HTMLElement>('[data-autofocus]')
+        ?? (panel ? firstFocusable(panel) : undefined)
+        ?? panel;
+      target?.focus();
+    }
     return () => {
-      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
+      if (opener && opener !== document.body && document.contains(opener)) opener.focus();
     };
     // Run once per opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,7 +98,7 @@ export function Modal({
 
   return (
     <Portal>
-      <div className={cn('fixed inset-0 z-50 flex justify-center', align === 'center' ? 'items-center p-4' : 'items-start pt-[8vh]')}>
+      <div className={cn('fixed inset-0 z-50 flex justify-center', align === 'center' ? 'items-center p-4' : 'items-start pt-[8dvh]')}>
         <div
           className="fixed inset-0 bg-overlay/60 backdrop-blur-sm motion-safe:animate-fadeIn"
           onClick={requestClose}
@@ -107,7 +112,7 @@ export function Modal({
           aria-describedby={description ? descId : undefined}
           tabIndex={-1}
           className={cn(
-            'relative z-10 max-h-[84vh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl border border-border bg-surface text-fg shadow-lg outline-none animate-slideUp',
+            'relative z-10 max-h-[84dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl border border-border bg-surface text-fg shadow-lg outline-none animate-slideUp',
             WIDTH[size],
             className,
           )}

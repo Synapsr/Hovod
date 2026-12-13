@@ -38,7 +38,9 @@ const UiShowcase = import.meta.env.DEV
  * these (it needs a token and would answer 401 in the console — including on the
  * signup page, the first page a cloud customer ever sees).
  */
-const PUBLIC_ROUTE_RE = /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing|dev)(\/|$)/;
+const PUBLIC_ROUTE_RE = import.meta.env.DEV
+  ? /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing|dev)(\/|$)/
+  : /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing)(\/|$)/;
 
 function AuthGuard() {
   if (!isLoggedIn()) {
