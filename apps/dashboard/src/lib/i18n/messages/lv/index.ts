@@ -1,3 +1,5 @@
+import assistants from './assistants.js';
+import oauth from './oauth.js';
 import common from './common.js';
 import nav from './nav.js';
 import auth from './auth.js';
@@ -9,6 +11,7 @@ import apiKeys from './apiKeys.js';
 import members from './members.js';
 import player from './player.js';
 import watch from './watch.js';
+import comments from './comments.js';
 import share from './share.js';
 import thumbnailModal from './thumbnailModal.js';
 import videoSettings from './videoSettings.js';
@@ -32,6 +35,8 @@ import type { LocaleMessages } from '../../types.js';
 
 const messages: LocaleMessages = {
   common,
+  assistants,
+  oauth,
   nav,
   auth,
   videos,
@@ -42,6 +47,7 @@ const messages: LocaleMessages = {
   members,
   player,
   watch,
+  comments,
   share,
   thumbnailModal,
   videoSettings,
