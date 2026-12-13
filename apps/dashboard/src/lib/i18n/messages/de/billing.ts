@@ -48,6 +48,18 @@ const billing: Messages<'billing'> = {
   notAvailable: 'Abrechnung ist in dieser Installation nicht verfügbar.',
   backToDashboard: 'Zurück zum Dashboard',
   selfHostDocs: 'Self-Hosting-Dokumentation',
+  trialEndsOn: 'Die kostenlose Testphase endet am {date}, danach beginnt Ihr Tarif',
+  trialUsage: 'Die Kontingente der Testphase gelten für die gesamte Testphase. Die Kontingente Ihres Tarifs gelten ab dessen Beginn.',
+  trialLeft: 'Testphase · noch {n} Tage',
+  trialLeftOne: 'Testphase · noch 1 Tag',
+  trialLeftToday: 'Testphase · endet heute',
+  trialLeftTitle: 'Ihre kostenlose Testphase endet am {date}. Bis dahin gelten reduzierte Kontingente.',
+  endTrialNow: 'Abonnement jetzt starten',
+  failedEndTrial: 'Das Abonnement konnte nicht gestartet werden. Bitte versuchen Sie es erneut.',
+  endTrialConfirm: 'Der Tarif {plan} von {org} startet jetzt: Die hinterlegte Karte wird heute belastet und die Testlimits entfallen.',
+  endTrialConfirmButton: 'Belasten und jetzt starten',
+  endTrialPaymentPending: 'Die erste Zahlung ist nicht durchgegangen. Öffnen Sie die Abrechnung, um die Karte zu aktualisieren oder die Zahlung zu bestätigen.',
+  trialUnavailable: 'Die kostenlose Testphase ist für dieses Konto nicht mehr verfügbar. Wählen Sie erneut einen Tarif, um mit einem kostenpflichtigen Abonnement fortzufahren.',
 };
 
 export default billing;

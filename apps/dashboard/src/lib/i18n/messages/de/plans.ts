@@ -17,6 +17,8 @@ const plans: Messages<'plans'> = {
   selectPlan: 'Auswählen',
   choosePlan: 'Tarif wählen',
   selected: 'Ausgewählt',
+  trialLine: '{days} Tage kostenlos testen · Karte erforderlich · jederzeit kündbar',
+  startTrial: 'Kostenlos testen',
 };
 
 export default plans;

@@ -7,6 +7,8 @@ import { confirmLeave } from '../../lib/leave-guard.js';
 import { ME_QUERY_KEY, useSubscription } from '../SubscriptionGate.js';
 import { useT, LOCALE_INFO } from '../../lib/i18n/index.js';
 import { useLanguageChoice } from '../../lib/account-locale.js';
+import { formatDate } from '../../lib/billing.js';
+import { trialDaysLeft, trialLeftLabel } from '../../lib/trial.js';
 import type { MeData } from '../../lib/types.js';
 import { LanguageDialog } from '../LanguagePicker.js';
 import { HovodLogo } from '../HovodLogo.js';
@@ -18,6 +20,7 @@ import {
   IconBookOpen,
   IconButton,
   IconChart,
+  IconClock,
   IconEllipsis,
   IconKey,
   IconLogOut,
@@ -89,6 +92,44 @@ function NavItem({ to, label, icon, collapsed }: { to: string; label: string; ic
         </NavLink>
       </RailTip>
     </li>
+  );
+}
+
+/**
+ * "Free trial · 9 days left" under the organization while it is on its free
+ * trial (Hovod Cloud only), linking to Settings › Billing. The end date is
+ * spelled out for assistive technology, never conveyed by colour alone; on the
+ * collapsed rail it is a clock with the same text as a tooltip.
+ */
+function TrialIndicator({ collapsed }: { collapsed: boolean }) {
+  const { t, locale } = useT();
+  const { me } = useSubscription();
+  const trial = me?.org.trial;
+  const daysLeft = trialDaysLeft(trial?.endsAt);
+  if (!trial || daysLeft === null) return null;
+  const label = trialLeftLabel(daysLeft, t);
+  const detail = t.billing.trialLeftTitle.replace('{date}', formatDate(trial.endsAt, locale));
+  return (
+    <RailTip collapsed={collapsed} label={`${label}. ${detail}`}>
+      <Link
+        to="/settings?tab=billing"
+        data-testid="trial-indicator"
+        title={collapsed ? undefined : detail}
+        aria-label={collapsed ? `${label}. ${detail}` : undefined}
+        className={cn(
+          'flex items-center rounded-md border border-accent/25 bg-accent-subtle text-xs font-semibold text-accent-text transition-colors hover:border-accent/50',
+          collapsed ? 'h-9 w-9 justify-center' : 'mt-2 gap-2 px-3 py-1.5',
+        )}
+      >
+        <IconClock size={14} className="shrink-0" />
+        {!collapsed && (
+          <>
+            <span className="truncate">{label}</span>
+            <span className="sr-only">. {detail}</span>
+          </>
+        )}
+      </Link>
+    </RailTip>
   );
 }
 
@@ -248,8 +289,9 @@ export function Sidebar({ variant, collapsed: collapsedProp = false, onToggleCol
         )}
       </div>
 
-      <div className={cn('shrink-0', collapsed ? 'mb-5 flex justify-center' : 'mb-6')}>
+      <div className={cn('shrink-0', collapsed ? 'mb-5 flex flex-col items-center gap-2' : 'mb-6')}>
         <OrgSwitcher collapsed={collapsed} />
+        <TrialIndicator collapsed={collapsed} />
       </div>
 
       <nav aria-label={t.nav.mainNavigation} className={cn('min-h-0 flex-1 overflow-y-auto', collapsed && 'flex flex-col items-center')}>

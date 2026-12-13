@@ -15,4 +15,6 @@ export default {
   selectPlan: 'Select',
   choosePlan: 'Choose a plan',
   selected: 'Selected',
+  trialLine: '{days}-day free trial · card required · cancel anytime',
+  startTrial: 'Start free trial',
 };

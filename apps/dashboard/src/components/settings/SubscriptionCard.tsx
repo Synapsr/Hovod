@@ -32,9 +32,11 @@ export function SubscriptionCard({
     ? t.billing.endedOn.replace('{date}', formatDate(org.currentPeriodEnd, locale))
     : org.cancelAtPeriodEnd
       ? t.billing.cancelsOn.replace('{date}', formatDate(org.currentPeriodEnd, locale))
-      : org.currentPeriodEnd
-        ? t.billing.renewsOn.replace('{date}', formatDate(org.currentPeriodEnd, locale))
-        : null;
+      : org.trial
+        ? t.billing.trialEndsOn.replace('{date}', formatDate(org.trial.endsAt, locale))
+        : org.currentPeriodEnd
+          ? t.billing.renewsOn.replace('{date}', formatDate(org.currentPeriodEnd, locale))
+          : null;
 
   return (
     <section className="p-5 bg-surface/60 border border-border/60 rounded-xl" data-testid="subscription-card">
@@ -71,7 +73,7 @@ export function SubscriptionCard({
             limit={limits.storageGb}
             unit="GB"
           />
-          <p className="text-[11px] text-fg-faint">{t.billing.usageResets}</p>
+          <p className="text-[11px] text-fg-faint">{org.trial ? t.billing.trialUsage : t.billing.usageResets}</p>
         </div>
       )}
 
