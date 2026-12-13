@@ -104,7 +104,11 @@ const envSchema = z.object({
   LLM_PROVIDER: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
 
-  /* ─── AI assistants (MCP OAuth) ───────────────────────── */
+  /* ─── AI assistants (MCP) ────────────────────────────── */
+  /** Serve the MCP endpoint (`/mcp`) for AI assistants. */
+  MCP_ENABLED: bool('true'),
+  /** Extra browser origins allowed to call `/mcp` (comma-separated); `*` turns the Origin check off. */
+  MCP_ALLOWED_ORIGINS: z.string().default(''),
   /** Allow dynamic client registration (`POST /oauth/register`). Clients with a metadata document keep working when off. */
   MCP_OAUTH_DCR: bool('true'),
 }).superRefine((values, ctx) => {
@@ -173,3 +177,15 @@ export const publicPagesIndexable = env.PUBLIC_PAGES_INDEXABLE;
 export const corsOrigins = corsReflectsAnyOrigin
   ? []
   : env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
+
+/** The MCP endpoint for AI assistants is served (`MCP_ENABLED`, on by default). */
+export const mcpEnabled = env.MCP_ENABLED;
+
+/**
+ * Browser origins allowed to call `/mcp` besides `APP_URL`'s own origin, or
+ * `'*'` when the Origin check is off. Clients that send no `Origin` header
+ * (hosted assistants, code editors, CLIs) are never affected.
+ */
+export const mcpAllowedOrigins: string[] | '*' = env.MCP_ALLOWED_ORIGINS.trim() === '*'
+  ? '*'
+  : env.MCP_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);

@@ -5,7 +5,7 @@ import { createServer } from './server.js';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable } from './env.js';
+import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors, publicPagesIndexable, mcpEnabled } from './env.js';
 import { runMigrations, bootstrapDefaultOrg } from './db.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
 import { configureBucketCors } from './bucket-cors.js';
@@ -28,10 +28,16 @@ import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RAT
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 import { startLogoReconcile, type LogoReconcileScheduler } from './services/logo-cleanup.js';
 import { oauthRoutes, oauthCorsOptions } from './oauth/index.js';
+import { mcpRoutes, mcpCorsOptions, isInternalRequest, stripInternalMarker, MCP_URL } from './mcp/index.js';
 
 const app = createServer();
 
 /* ─── Security Middleware ────────────────────────────────── */
+
+// First hook of every request: the in-process marker of the MCP tools can never come from outside.
+app.addHook('onRequest', async (request) => {
+  stripInternalMarker(request);
+});
 
 const EMBEDDABLE_PREFIXES = ['/embed/', '/watch/'];
 
@@ -111,8 +117,9 @@ const defaultCorsOptions = {
 
 app.register(cors, {
   // OAuth discovery and token endpoints answer any origin without credentials
-  // (browser-based MCP clients); everything else keeps CORS_ORIGIN.
-  delegator: (request, callback) => callback(null, oauthCorsOptions(request.url) ?? defaultCorsOptions),
+  // (browser-based MCP clients); the MCP endpoint follows its own origin
+  // allow-list (MCP_ALLOWED_ORIGINS); everything else keeps CORS_ORIGIN.
+  delegator: (request, callback) => callback(null, oauthCorsOptions(request.url) ?? mcpCorsOptions(request.url) ?? defaultCorsOptions),
 });
 
 // Runs once helmet/rate-limit/cors are loaded and before the route plugins are,
@@ -153,6 +160,8 @@ app.after(() => {
   app.addHook('onRequest', async (request, reply) => {
     // Static dashboard assets are not part of the API budget.
     if (!request.url.startsWith('/v1/')) return;
+    // In-process calls of the MCP tools: assistants share a few vendor IPs; the per-org limiter still counts them.
+    if (isInternalRequest(request)) return;
     const result = await ipLimiter(request).catch((): { isAllowed: boolean; ttl?: number } => ({ isAllowed: true }));
     if (result.isAllowed) return;
     reply.header('retry-after', String(Math.max(1, Math.ceil((result.ttl ?? 60_000) / 1000))));
@@ -178,6 +187,7 @@ app.register(orgRoutes);
 app.register(invitationRoutes);
 app.register(commentRoutes);
 app.register(oauthRoutes);
+app.register(mcpRoutes);
 
 /* ─── Billing routes (cloud mode only — no Stripe client is ever created otherwise) ── */
 
@@ -238,6 +248,7 @@ const start = async () => {
     ['S3',        env.S3_ENDPOINT],
     ['Mode',      isCloud ? 'cloud (Stripe, plan limits)' : 'self-host (unlimited)'],
     ['Email',     emailEnabled ? 'Resend' : 'disabled'],
+    ['MCP',       mcpEnabled ? MCP_URL : 'disabled'],
   ];
   const maxVal = Math.max(...lines.map(([, v]) => v.length));
   const w = maxVal + 14; // label(10) + padding

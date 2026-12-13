@@ -157,12 +157,13 @@ Public. What this deployment can do — used by the dashboard to decide which UI
     "plans": [],
     "emailEnabled": false,
     "registrationEnabled": true,
-    "trial": null
+    "trial": null,
+    "mcp": { "enabled": true, "url": "https://app.hovod.dev/mcp" }
   }
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`.
 
 ---
 

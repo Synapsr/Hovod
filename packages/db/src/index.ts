@@ -5,6 +5,7 @@ export * from './migrations.js';
 export * from './url-guard.js';
 export * from './webhook-transport.js';
 export * from './usage.js';
+export * from './mcp-confirmations.js';
 export * from './errors.js';
 export * from './json-columns.js';
 export * from './quota.js';

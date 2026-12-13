@@ -121,10 +121,12 @@ The worker reads `HOVOD_CLOUD` as well: it enforces the monthly encoding / AI qu
 
 ### AI assistants (MCP)
 
-Assistants sign in through Hovod's OAuth server ([API reference](api-reference.md#ai-assistants-oauth)). Its issuer and resource come from `APP_URL`, which must be the public address of the deployment, at the root of its host.
+AI assistants (hosted chat assistants, code editors, CLIs) connect to `APP_URL` followed by `/mcp`, and sign in through Hovod's OAuth server ([API reference](api-reference.md#ai-assistants-oauth)), whose issuer and resource also come from `APP_URL`. `APP_URL` must therefore be the public address of the deployment, at the root of its host. Read by the API only.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp`. `false` removes it: `/mcp` answers a JSON 404 to every method, without CORS headers, and `GET /v1/config` reports `mcp.enabled: false` |
+| `MCP_ALLOWED_ORIGINS` | *(empty)* | Browser origins allowed to call `/mcp` besides `APP_URL`'s own origin, comma-separated (for example a browser-based MCP client). `*` turns the Origin check off. Clients that send no `Origin` header (hosted assistants, code editors, CLIs) are not affected |
 | `MCP_OAUTH_DCR` | `true` | Allow dynamic client registration (`POST /oauth/register`), which Grok Build, Gemini CLI, Devin and Le Chat need. Registrations are rate-limited, shown as unverified on the consent screen and purged after 24 h without a connection. With `false`, clients that publish a metadata document (Claude, ChatGPT, VS Code, Codex) keep working |
 
 ### Dashboard (Build-time)

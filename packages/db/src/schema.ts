@@ -286,6 +286,19 @@ export const stripeEvents = mysqlTable('stripe_events', {
 });
 
 /**
+ * Confirmations of high-impact assistant actions already redeemed (MCP), kept
+ * until they expire: inserting the nonce is what makes each one work once.
+ * `id` is ASCII with a binary collation (case-sensitive base64url).
+ */
+export const mcpConfirmations = mysqlTable('mcp_confirmations', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at').notNull().defaultNow(),
+}, (table) => ({
+  expiresAtIdx: index('idx_mcp_confirmations_expires_at').on(table.expiresAt),
+}));
+
+/**
  * Per-organization monthly counters (UTC `YYYY-MM`), written by the worker with
  * `INSERT ... ON DUPLICATE KEY UPDATE`. Storage is not here: it is the live
  * `SUM(assets.storage_bytes)` of the org.
