@@ -1,8 +1,11 @@
 // Applies the saved appearance before the first paint. Loaded as a classic,
 // render-blocking script in <head> (the CSP forbids inline scripts), so it must
 // stay tiny and dependency-free. Keep the key and the logic in sync with
-// src/lib/theme.ts.
+// src/lib/theme.ts. __HOVOD_THEME_COLORS__ is replaced by vite.config.ts with the
+// page background of each theme from src/palette.css.
+/* global __HOVOD_THEME_COLORS__ */
 (function () {
+  var colors = __HOVOD_THEME_COLORS__;
   var pref = 'dark';
   try {
     var saved = localStorage.getItem('hovod_theme');
@@ -17,5 +20,5 @@
   var root = document.documentElement;
   root.setAttribute('data-theme', theme);
   var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'light' ? '#f7fbfa' : '#071b20');
+  if (meta) meta.setAttribute('content', colors[theme]);
 })();

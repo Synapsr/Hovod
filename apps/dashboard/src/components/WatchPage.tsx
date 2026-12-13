@@ -336,7 +336,7 @@ export function WatchPage() {
                 className="w-full mt-4 rounded-xl p-3 text-left transition-colors bg-surface hover:bg-surface-raised/80"
               >
                 <div
-                  className={`text-sm prose prose-sm max-w-none dark:prose-invert prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-text prose-a:no-underline hover:prose-a:underline ${
+                  className={`text-sm prose prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-a:text-accent-text prose-a:no-underline hover:prose-a:underline ${
                     !descExpanded ? 'line-clamp-3' : ''
                   }`}
                   dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(data.description) }}
@@ -426,8 +426,8 @@ export function WatchPage() {
 
       {/* Footer */}
       <footer className="py-5 px-6 border-t border-border/60">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-subtle">
             <span className="whitespace-nowrap">{t.watch.poweredBy}</span>
             <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className="rounded-sm text-fg-muted transition-colors hover:text-fg" aria-label="Hovod">
               <HovodLogo className="h-[18px] w-auto" title="" />
@@ -445,7 +445,7 @@ export function WatchPage() {
               <select
                 value={locale}
                 onChange={(e) => setLocale(e.target.value as typeof locale)}
-                className="appearance-none h-8 pl-3 pr-7 text-xs font-medium rounded-lg outline-none cursor-pointer transition-colors border bg-surface border-border text-fg-secondary hover:border-border-strong"
+                className="appearance-none h-8 pl-3 pr-7 text-xs font-medium rounded-lg outline-none cursor-pointer transition-colors border bg-surface border-border-strong text-fg-secondary hover:border-border-emphasis"
               >
                 {LOCALES.map((l) => (
                   <option key={l} value={l}>{t.locales[l as keyof typeof t.locales]}</option>

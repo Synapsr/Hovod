@@ -95,7 +95,7 @@ export function VideosPage() {
           onChange={(e) => setSearch(e.target.value)}
           aria-label={t.videos.searchAssets}
           disabled={isError}
-          className="h-9 w-56 px-3 text-sm bg-surface border border-border rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
+          className="h-9 w-56 px-3 text-sm bg-surface border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors disabled:opacity-50"
         />
       </div>
 

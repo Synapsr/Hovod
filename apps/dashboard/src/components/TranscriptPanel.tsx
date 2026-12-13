@@ -80,7 +80,7 @@ export function TranscriptPanel({ transcript, onSeek, videoRef, label = 'Transcr
               placeholder={searchPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-8 w-48 pl-8 pr-3 text-xs rounded-lg outline-none transition-colors border bg-surface border-border text-fg placeholder-fg-faint focus:border-focus-ring/50"
+              className="h-8 w-48 pl-8 pr-3 text-xs rounded-lg outline-none transition-colors border bg-surface border-border-strong text-fg placeholder-fg-faint focus:border-focus-ring"
             />
           </div>
         </div>
@@ -95,7 +95,7 @@ export function TranscriptPanel({ transcript, onSeek, videoRef, label = 'Transcr
               placeholder={searchPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-8 w-48 pl-8 pr-3 text-xs rounded-lg outline-none transition-colors border bg-surface border-border text-fg placeholder-fg-faint focus:border-focus-ring/50"
+              className="h-8 w-48 pl-8 pr-3 text-xs rounded-lg outline-none transition-colors border bg-surface border-border-strong text-fg placeholder-fg-faint focus:border-focus-ring"
             />
           </div>
         </div>

@@ -251,7 +251,7 @@ export function NewVideoPage() {
               value={importUrl}
               onChange={(e) => setImportUrl(e.target.value)}
               disabled={isWorking}
-              className="w-full h-10 px-3 text-sm bg-surface border border-border rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
+              className="w-full h-10 px-3 text-sm bg-surface border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors disabled:opacity-50"
             />
           )}
         </div>
@@ -266,7 +266,7 @@ export function NewVideoPage() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={isWorking}
-              className="w-full h-10 px-3 text-sm bg-surface border border-border rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors disabled:opacity-50"
+              className="w-full h-10 px-3 text-sm bg-surface border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors disabled:opacity-50"
             />
           </div>
         )}
@@ -398,11 +398,11 @@ function Toggle({
         disabled={disabled}
         onClick={(e) => { e.preventDefault(); if (!disabled) onChange(!checked); }}
         className={`relative shrink-0 w-9 h-5 rounded-full transition-colors ${
-          checked ? 'bg-accent' : 'bg-surface-hover'
+          checked ? 'bg-accent' : 'bg-border-strong'
         }`}
       >
-        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-4' : ''
+        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform ${
+          checked ? 'translate-x-4 bg-accent-foreground' : 'bg-control-knob'
         }`} />
       </button>
     </label>

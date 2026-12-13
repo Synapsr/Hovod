@@ -1,13 +1,15 @@
 @import "tailwindcss";
 @import "./player.css";
+@import "./palette.css";
 @import "./theme.css";
 @plugin "@tailwindcss/typography";
 
 /* ─── Keyboard focus ─────────────────────────────────────────
    Several controls drop the browser outline (outline-none) without a
    replacement. Show a ring on every clickable control reached from the
-   keyboard; mouse focus is unchanged. Text fields are left out (they already
-   restyle their border on focus) and so is the player, which has its own. */
+   keyboard; mouse focus is unchanged. The player is left out: it has its
+   own. So is an element marked data-focus-ring="parent", whose bordered
+   container shows the focus instead (focus-within). */
 
 :where(
   a[href],
@@ -21,9 +23,22 @@
   [role="option"],
   input:is([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
   [tabindex]:not([tabindex="-1"])
-):focus-visible:not(.hovod-player, .hovod-player *) {
+):focus-visible:not([data-focus-ring="parent"], .hovod-player, .hovod-player *) {
   outline: 2px solid var(--hv-focus-ring);
   outline-offset: 2px;
+}
+
+/* Text fields: a 2 px ring over the field's border on focus (browsers also
+   show it on a click, where it helps too). A field drawn inside a bordered
+   box that shows the focus itself (focus-within) opts out with
+   data-focus-ring="parent". */
+
+:where(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]),
+  textarea
+):focus-visible:not([data-focus-ring="parent"], .hovod-player *) {
+  outline: 2px solid var(--hv-focus-ring);
+  outline-offset: -1px;
 }
 
 @utility animate-fadeIn {

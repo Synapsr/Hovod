@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { useSettings } from '../lib/settings-context.js';
-import { playerAccent } from '../lib/accent.js';
+import { playerAccent, readableOn } from '../lib/accent.js';
 import { CopyField } from './CopyField.js';
 import { useT } from '../lib/i18n/index.js';
 
@@ -149,11 +149,12 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                   type="color"
                   value={color}
                   onChange={(e) => setColor(e.target.value)}
-                  className="sr-only"
+                  className="peer sr-only"
                   aria-label="Custom color"
                 />
+                {/* The input is visually hidden: its keyboard focus shows on the swatch. */}
                 <span
-                  className="block w-7 h-7 rounded-full border-2 border-dashed border-border-hover hover:border-fg-muted transition-colors"
+                  className="block w-7 h-7 rounded-full border-2 border-dashed border-border-hover hover:border-fg-muted transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus-ring"
                   style={{ background: 'conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #3b82f6, #a855f7, #f43f5e)' }}
                 />
               </label>
@@ -167,14 +168,17 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
               <button
                 onClick={() => setShowTitle(!showTitle)}
                 className="relative inline-flex items-center w-9 h-5 rounded-full transition-colors shrink-0"
-                style={{ backgroundColor: showTitle ? color : 'var(--hv-surface-hover)' }}
+                style={{ backgroundColor: showTitle ? color : 'var(--hv-border-strong)' }}
                 role="switch"
                 aria-checked={showTitle}
                 aria-label={t.share.showTitleOverlay}
               >
                 <span
-                  className="block w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform duration-200"
-                  style={{ transform: showTitle ? 'translateX(18px)' : 'translateX(3px)' }}
+                  className="block w-3.5 h-3.5 rounded-full shadow-sm transition-transform duration-200"
+                  style={{
+                    transform: showTitle ? 'translateX(18px)' : 'translateX(3px)',
+                    backgroundColor: showTitle ? readableOn(color) : 'var(--hv-control-knob)',
+                  }}
                 />
               </button>
             </div>
@@ -184,7 +188,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder={asset.title}
-                className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-subtle outline-none focus:border-border-emphasis transition-colors"
+                className="w-full h-9 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-subtle outline-none focus:border-focus-ring transition-colors"
                 aria-label="Custom title"
               />
             )}

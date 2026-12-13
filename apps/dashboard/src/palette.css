@@ -1,0 +1,155 @@
+/* ═══ HOVOD PALETTE ═══════════════════════════════════════════
+   Every colour of the Hovod theme lives in this file, one block per theme.
+   Nothing else in the dashboard hard-codes a palette colour:
+     - src/theme.css maps these values onto the Tailwind tokens and derives
+       the rest (organization accent, focus ring, tinted backgrounds);
+     - vite.config.ts reads this file at startup to fill in the browser
+       theme colour (index.html, src/theme-init.js, src/lib/theme.ts), the
+       favicon and the player's default accent (src/lib/accent.ts, also used
+       by the embed entry);
+     - scripts/test-accent.mts checks the derived accents against it.
+   To change the palette, edit the two blocks below and restart Vite. Keep
+   literal colour values (#rrggbb) for --hv-background, --hv-surface,
+   --hv-surface-raised, --hv-accent-default, --hv-logo-tile and --hv-logo-mark:
+   the build reads them. The dark --hv-accent-default is also the player's
+   accent over footage, in both themes.
+
+   Current palette: Lagoon. */
+
+/* Lagoon, dark: deep petroleum surfaces, turquoise playhead. */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --hv-background: #071b20;
+  --hv-surface: #0f272c;
+  --hv-surface-raised: #18343a;
+  --hv-surface-hover: #204046;
+  --hv-surface-active: #2a4b51;
+
+  --hv-border: #284347;
+  --hv-border-strong: #618388;
+  --hv-border-hover: #4d6f74;
+  --hv-border-emphasis: #91b0b3;
+
+  --hv-fg: #f1fbfa;
+  --hv-fg-secondary: #d3e5e5;
+  --hv-fg-muted: #b6ced0;
+  --hv-fg-subtle: #91b0b3;
+  --hv-fg-faint: #7495a8;
+  --hv-fg-disabled: #4a6a6f;
+
+  --hv-accent-default: #45efda;
+  --hv-accent-hover-default: #70f9e3;
+  --hv-accent-foreground-default: #04292d;
+  --hv-accent-text-default: #45efda;
+  --hv-accent-subtle-mix: 13%;
+
+  --hv-success: #8ae9a1;
+  --hv-success-emphasis: #b5f2c4;
+  --hv-success-solid: #8ae9a1;
+  --hv-success-subtle: color-mix(in srgb, var(--hv-success) 12%, var(--hv-surface));
+  --hv-success-border: color-mix(in srgb, var(--hv-success) 32%, var(--hv-surface));
+  --hv-success-muted: color-mix(in srgb, var(--hv-success) 16%, var(--hv-background));
+
+  --hv-warning: #ffcb7c;
+  --hv-warning-strong: #ffe3b8;
+  --hv-warning-emphasis: #ffd89c;
+  --hv-warning-solid: #ffcb7c;
+  --hv-warning-subtle: color-mix(in srgb, var(--hv-warning) 12%, var(--hv-surface));
+  --hv-warning-border: color-mix(in srgb, var(--hv-warning) 32%, var(--hv-surface));
+  --hv-warning-muted: color-mix(in srgb, var(--hv-warning) 16%, var(--hv-background));
+
+  --hv-danger: #ff9685;
+  --hv-danger-emphasis: #ffb8ad;
+  --hv-danger-solid: #ff9685;
+  --hv-danger-hover: #ffad9f;
+  --hv-danger-subtle: color-mix(in srgb, var(--hv-danger) 7%, var(--hv-surface));
+  --hv-danger-border: color-mix(in srgb, var(--hv-danger) 32%, var(--hv-surface));
+  --hv-danger-muted: color-mix(in srgb, var(--hv-danger) 16%, var(--hv-background));
+  --hv-danger-foreground: #3a0b05;
+
+  --hv-info: #85c5ff;
+  --hv-info-emphasis: #b0daff;
+  --hv-info-solid: #85c5ff;
+  --hv-info-subtle: color-mix(in srgb, var(--hv-info) 12%, var(--hv-surface));
+  --hv-info-border: color-mix(in srgb, var(--hv-info) 32%, var(--hv-surface));
+  --hv-info-muted: color-mix(in srgb, var(--hv-info) 16%, var(--hv-background));
+
+  --hv-logo-tile: #45efda;
+  --hv-logo-mark: #04292d;
+
+  --hv-overlay: #02181b;
+  --hv-control-knob: var(--hv-fg);
+
+  --hv-shadow-sm: 0 1px 2px #02181b55;
+  --hv-shadow-lg: 0 20px 36px -14px #002d365c, 0 3px 0 #03181c;
+}
+
+/* Lagoon, light: mint paper, deep teal action carrying white type. */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --hv-background: #f7fbfa;
+  --hv-surface: #eaf3f2;
+  --hv-surface-raised: #ffffff;
+  --hv-surface-hover: #dfecea;
+  --hv-surface-active: #d2e3e1;
+
+  --hv-border: #cedfde;
+  --hv-border-strong: #708c8c;
+  --hv-border-hover: #9fb7b6;
+  --hv-border-emphasis: #516e71;
+
+  --hv-fg: #072a31;
+  --hv-fg-secondary: #1f4349;
+  --hv-fg-muted: #385b60;
+  --hv-fg-subtle: #516e71;
+  --hv-fg-faint: #5f7b7e;
+  --hv-fg-disabled: #9bb1b2;
+
+  --hv-accent-default: #006e69;
+  --hv-accent-hover-default: #005e59;
+  --hv-accent-foreground-default: #f3fffb;
+  --hv-accent-text-default: #006661;
+  --hv-accent-subtle-mix: 10%;
+
+  --hv-success: #136f40;
+  --hv-success-emphasis: #0b5630;
+  --hv-success-solid: #1a8a51;
+  --hv-success-subtle: color-mix(in srgb, var(--hv-success) 8%, var(--hv-surface));
+  --hv-success-border: color-mix(in srgb, var(--hv-success) 28%, var(--hv-surface));
+  --hv-success-muted: color-mix(in srgb, var(--hv-success) 14%, var(--hv-surface-raised));
+
+  --hv-warning: #8d5300;
+  --hv-warning-strong: #5c3600;
+  --hv-warning-emphasis: #704200;
+  --hv-warning-solid: #c27a0e;
+  --hv-warning-subtle: color-mix(in srgb, var(--hv-warning) 8%, var(--hv-surface));
+  --hv-warning-border: color-mix(in srgb, var(--hv-warning) 28%, var(--hv-surface));
+  --hv-warning-muted: color-mix(in srgb, var(--hv-warning) 14%, var(--hv-surface-raised));
+
+  --hv-danger: #ae3024;
+  --hv-danger-emphasis: #8c251b;
+  --hv-danger-solid: #ae3024;
+  --hv-danger-hover: #93271d;
+  --hv-danger-subtle: color-mix(in srgb, var(--hv-danger) 7%, var(--hv-surface));
+  --hv-danger-border: color-mix(in srgb, var(--hv-danger) 28%, var(--hv-surface));
+  --hv-danger-muted: color-mix(in srgb, var(--hv-danger) 14%, var(--hv-surface-raised));
+  --hv-danger-foreground: #ffffff;
+
+  --hv-info: #1a5da4;
+  --hv-info-emphasis: #144a84;
+  --hv-info-solid: #2370c2;
+  --hv-info-subtle: color-mix(in srgb, var(--hv-info) 8%, var(--hv-surface));
+  --hv-info-border: color-mix(in srgb, var(--hv-info) 28%, var(--hv-surface));
+  --hv-info-muted: color-mix(in srgb, var(--hv-info) 14%, var(--hv-surface-raised));
+
+  --hv-logo-tile: #05272e;
+  --hv-logo-mark: #45efda;
+
+  --hv-overlay: #072a31;
+  --hv-control-knob: var(--hv-surface-raised);
+
+  --hv-shadow-sm: 0 1px 2px #072a3110;
+  --hv-shadow-lg: 0 16px 42px -10px #072a3126;
+}

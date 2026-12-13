@@ -16,7 +16,11 @@ export const THEME_PREFERENCES: readonly ThemePreference[] = ['system', 'light',
 
 const STORAGE_KEY = 'hovod_theme';
 const DEFAULT_PREFERENCE: ThemePreference = 'dark';
-const THEME_COLOR: Record<Theme, string> = { dark: '#071b20', light: '#f7fbfa' };
+/** Browser UI colour per theme: the palette's page background (src/palette.css). */
+const THEME_COLOR: Record<Theme, string> = {
+  dark: __HOVOD_PALETTE__.dark.background,
+  light: __HOVOD_PALETTE__.light.background,
+};
 
 const listeners = new Set<() => void>();
 let preference: ThemePreference = readPreference();

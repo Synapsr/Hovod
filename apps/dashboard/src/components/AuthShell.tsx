@@ -54,7 +54,7 @@ export function AuthField({
       <input
         id={id}
         {...input}
-        className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+        className="w-full h-10 px-3 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
       />
     </div>
   );

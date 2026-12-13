@@ -579,7 +579,7 @@ export function VideoDetailPage() {
                           onChange={(e) => setMetaKey(e.target.value)}
                           placeholder={t.videoDetail.metadataKey}
                           maxLength={255}
-                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-surface-raised/60 border border-border-strong/50 text-fg-secondary placeholder-fg-faint outline-none focus:border-border-hover"
+                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-surface-raised/60 border border-border-strong text-fg-secondary placeholder-fg-faint outline-none focus:border-focus-ring"
                         />
                         <input
                           type="text"
@@ -587,7 +587,7 @@ export function VideoDetailPage() {
                           onChange={(e) => setMetaValue(e.target.value)}
                           placeholder={t.videoDetail.metadataValue}
                           maxLength={255}
-                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-surface-raised/60 border border-border-strong/50 text-fg-secondary placeholder-fg-faint outline-none focus:border-border-hover"
+                          className="w-20 flex-1 text-[11px] px-1.5 py-1 rounded bg-surface-raised/60 border border-border-strong text-fg-secondary placeholder-fg-faint outline-none focus:border-focus-ring"
                         />
                         <button
                           type="submit"

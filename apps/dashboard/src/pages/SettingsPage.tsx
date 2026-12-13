@@ -57,12 +57,12 @@ function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (
       aria-checked={checked}
       onClick={() => !disabled && onChange(!checked)}
       className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-        checked ? 'bg-accent' : 'bg-surface-hover'
+        checked ? 'bg-accent' : 'bg-border-strong'
       } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
     >
       <span
-        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transform transition-transform duration-200 ${
-          checked ? 'translate-x-5' : 'translate-x-0'
+        className={`pointer-events-none inline-block h-5 w-5 rounded-full shadow-lg transform transition-transform duration-200 ${
+          checked ? 'translate-x-5 bg-accent-foreground' : 'translate-x-0 bg-control-knob'
         }`}
       />
     </button>
@@ -221,7 +221,7 @@ function PlatformSettingsSection() {
                     if (/^#[0-9a-fA-F]{6}$/.test(v)) applyAccentColor(v);
                   }
                 }}
-                className="w-20 h-8 px-2 text-xs font-mono bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg-secondary outline-none focus:border-focus-ring/60 transition-colors"
+                className="w-20 h-8 px-2 text-xs font-mono bg-surface-raised/60 border border-border-strong rounded-lg text-fg-secondary outline-none focus:border-focus-ring transition-colors"
               />
             </div>
           </div>
@@ -481,7 +481,7 @@ function CloudSettings() {
                   value={orgName}
                   onChange={(e) => setOrgName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') saveOrgName(); if (e.key === 'Escape') { setEditingName(false); setOrgName(org?.name ?? ''); } }}
-                  className="flex-1 h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+                  className="flex-1 h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
                   autoFocus
                   disabled={savingName}
                 />

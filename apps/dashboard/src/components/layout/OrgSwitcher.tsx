@@ -239,7 +239,7 @@ export function OrgSwitcher() {
                   value={newOrgName}
                   onChange={(e) => setNewOrgName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleCreateOrg(); if (e.key === 'Escape') { setCreating(false); setNewOrgName(''); setCreateError(''); } }}
-                  className="w-full h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong/60 rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring/60 transition-colors"
+                  className="w-full h-8 px-2.5 text-sm bg-surface-raised/60 border border-border-strong rounded-lg text-fg placeholder-fg-faint outline-none focus:border-focus-ring transition-colors"
                   disabled={switching}
                 />
                 {cloud && (

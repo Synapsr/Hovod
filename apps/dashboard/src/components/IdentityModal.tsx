@@ -74,8 +74,8 @@ function IdentityForm({ onConfirm, onClose, labels }: Omit<IdentityModalProps, '
 
   const inputClass = (invalid: boolean) => `w-full h-11 px-4 text-sm rounded-xl outline-none transition-all border ${
     invalid
-      ? 'border-danger-solid/60 focus:border-danger-solid'
-      : 'bg-surface-raised/80 border-border-strong/60 text-fg placeholder-fg-subtle focus:border-border-emphasis'
+      ? 'border-danger-solid focus:border-danger-solid'
+      : 'bg-surface-raised/80 border-border-strong text-fg placeholder-fg-subtle focus:border-focus-ring'
   }`;
 
   return (

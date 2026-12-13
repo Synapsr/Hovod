@@ -66,7 +66,7 @@ export function CommentForm({ onSubmit, videoRef, isSubmitting, identity, onRequ
   }, [identity, onRequestIdentity]);
 
   return (
-    <div className="rounded-lg overflow-hidden transition-all bg-background border border-border-strong">
+    <div className="rounded-lg overflow-hidden transition-all bg-background border border-border-strong focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring">
       {/* Input area */}
       <div className="flex items-start gap-3 p-3">
         {/* Avatar */}
@@ -97,6 +97,7 @@ export function CommentForm({ onSubmit, videoRef, isSubmitting, identity, onRequ
           rows={2}
           maxLength={2000}
           disabled={isSubmitting}
+          data-focus-ring="parent"
           className="flex-1 min-h-[40px] pt-1.5 text-sm resize-none outline-none bg-transparent text-fg placeholder-fg-faint"
         />
       </div>
