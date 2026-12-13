@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AssetDetail } from '../lib/types.js';
 import type { Translations } from '../lib/i18n/types.js';
 import { api } from '../lib/api.js';
-import { formatDuration, formatFileSize, estimateRenditionSize } from '../lib/helpers.js';
+import { formatDuration, estimateRenditionSize } from '../lib/helpers.js';
 import { normalizeCustomMetadata } from '../lib/metadata.js';
 import { StatusBadge } from '../components/ui/index.js';
 import { AssetAnalytics } from '../components/AssetAnalytics.js';
@@ -63,7 +63,7 @@ function hasFailedAiStep(aiJob: { transcriptionStatus: string; subtitlesStatus: 
 export function VideoDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { t } = useT();
+  const { t, fmt } = useT();
 
   const queryClient = useQueryClient();
 
@@ -301,7 +301,7 @@ export function VideoDetailPage() {
                         <div className="text-[10px] text-fg-subtle">{t.videoDetail.sourceFile}</div>
                       </div>
                       <span className="text-[11px] text-fg-muted tabular-nums">
-                        {dlInfo ? (dlInfo.fileSizeBytes ? formatFileSize(dlInfo.fileSizeBytes) : '--') : '...'}
+                        {dlInfo ? (dlInfo.fileSizeBytes ? fmt.fileSize(dlInfo.fileSizeBytes) : '--') : '...'}
                       </span>
                     </button>
                     {/* Renditions */}
@@ -331,7 +331,7 @@ export function VideoDetailPage() {
                                   <div className="text-[10px] text-fg-subtle">{r.width}x{r.height}</div>
                                 </div>
                                 <span className="text-[11px] text-fg-subtle tabular-nums">
-                                  {size ? `${r.fileSizeBytes ? '' : '~'}${formatFileSize(size)}` : '--'}
+                                  {size ? `${r.fileSizeBytes ? '' : '~'}${fmt.fileSize(size)}` : '--'}
                                 </span>
                               </button>
                             );
@@ -493,7 +493,7 @@ export function VideoDetailPage() {
                   </svg>
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-fg">{new Date(asset.createdAt).toLocaleDateString()}</div>
+                  <div className="text-sm font-semibold text-fg">{fmt.date(asset.createdAt)}</div>
                   <div className="text-[10px] text-fg-subtle">{t.videoDetail.created}</div>
                 </div>
               </div>
@@ -634,7 +634,7 @@ export function VideoDetailPage() {
                         <span className="text-xs text-fg-subtle">
                           {r.width}x{r.height} &middot;{' '}
                           {r.bitrateKbps >= 1000 ? `${(r.bitrateKbps / 1000).toFixed(0)}M` : `${r.bitrateKbps}k`}
-                          {size ? ` \u00b7 ${r.fileSizeBytes ? '' : '~'}${formatFileSize(size)}` : ''}
+                          {size ? ` \u00b7 ${r.fileSizeBytes ? '' : '~'}${fmt.fileSize(size)}` : ''}
                         </span>
                       </div>
                     );

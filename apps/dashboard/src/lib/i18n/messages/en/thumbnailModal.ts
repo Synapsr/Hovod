@@ -1,0 +1,17 @@
+export default {
+  title: 'Thumbnail',
+  description: 'Upload a custom image or revert to the auto-generated frame.',
+  custom: 'Custom',
+  auto: 'Auto-generated',
+  none: 'No thumbnail yet',
+  newBadge: 'New',
+  dropHint: 'Drop an image or click to browse',
+  formats: 'JPG, PNG or WebP · max 10 MB',
+  setThumbnail: 'Set as thumbnail',
+  uploading: 'Uploading...',
+  resetToAuto: 'Reset to auto',
+  resetting: 'Resetting...',
+  errorType: 'Unsupported format — use JPG, PNG or WebP.',
+  errorSize: 'Image is too large (max 10 MB).',
+  errorUpload: 'Failed to update the thumbnail.',
+};

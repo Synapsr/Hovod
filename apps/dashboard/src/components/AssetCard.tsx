@@ -1,10 +1,10 @@
 import type { Asset } from '../lib/types.js';
-import { timeAgo, formatDuration } from '../lib/helpers.js';
+import { formatDuration } from '../lib/helpers.js';
 import { StatusBadge } from './ui/index.js';
 import { useT } from '../lib/i18n/index.js';
 
 export function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => void }) {
-  const { t } = useT();
+  const { fmt } = useT();
   return (
     <div
       className="group bg-surface border border-border rounded-xl overflow-hidden cursor-pointer transition-all hover:border-border-strong hover:-translate-y-0.5 hover:shadow-lg hover:shadow-overlay/20"
@@ -66,7 +66,7 @@ export function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => voi
             {!asset.thumbnailUrl && asset.durationSec != null && asset.durationSec > 0 && (
               <span className="text-[11px] text-fg-subtle">{formatDuration(asset.durationSec)}</span>
             )}
-            <span className="text-[11px] text-fg-faint">{timeAgo(asset.createdAt, t.time)}</span>
+            <span className="text-[11px] text-fg-faint">{fmt.relativeTime(asset.createdAt)}</span>
           </div>
         </div>
       </div>

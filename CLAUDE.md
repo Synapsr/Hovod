@@ -99,7 +99,7 @@ The API also serves the built dashboard, so a single container answers both. Pla
   - `src/lib/upload.ts` — S3 multipart upload (16 MB parts, 3 in parallel, per-part retry, resume)
   - `src/lib/analytics.ts` — session/viewer ids, `view_start`, heartbeats, `sendBeacon` flush
   - `src/components/Player.tsx` — aspect-ratio box, custom subtitle overlay, hls.js recovery, keyboard/touch
-  - `src/lib/i18n/` — en / fr / de / es, keys typed in `types.ts`
+  - `src/lib/i18n/` — 25 locales (`locales.ts`), one module per namespace per locale in `messages/<locale>/`; English is bundled and types every key, other locales are lazy chunks with a per-key English fallback; Intl formatters in `format.ts` (`useT().fmt`); coverage via `npm run i18n:report -w @hovod/dashboard`
   - `eslint.config.js` — flat config (typescript-eslint + react-hooks)
 
 - **`packages/db`** — shared Drizzle schemas, MySQL factory, constants, migration runner, URL guard, quota helpers.
@@ -179,7 +179,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 - ESM everywhere (`"type": "module"`), relative imports end in `.js`.
 - New migration → new numbered file in `packages/db/migrations/`, never an edit to an applied one, never an ad-hoc `ALTER` at runtime.
 - Worker DB updates are wrapped so a bookkeeping failure never flips a `ready` asset back to `error`.
-- The dashboard's four locales (`en`, `fr`, `de`, `es`) must stay in sync with `lib/i18n/types.ts`.
+- New interface strings go into `lib/i18n/messages/en/<namespace>.ts` first (it types every locale); `fr`, `de` and `es` are complete and must stay so, the other locales fall back to English per key. Format dates, numbers and sizes with `useT().fmt`, never `toLocaleString()` without a locale.
 
 ## Transcoding profiles
 

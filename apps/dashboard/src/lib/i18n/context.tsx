@@ -1,62 +1,134 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import type { Locale, Translations } from './types.js';
-import { en } from './en.js';
-import { fr } from './fr.js';
-import { de } from './de.js';
-import { es } from './es.js';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createLocaleLoader, en } from './loader.js';
+import { createFormatters, type Formatters } from './format.js';
+import { DEFAULT_LOCALE, LOCALE_INFO, detectLocale, isLocale, textDirection, type Locale } from './locales.js';
+import type { LocaleMessages, Translations } from './types.js';
 
 const STORAGE_KEY = 'hovod-locale';
 
-const locales: Record<Locale, Translations> = { en, fr, de, es };
+/* One chunk per locale, fetched when it becomes the active one. English is
+   bundled: it is the first-visit default and every other locale's fallback. */
+const modules = import.meta.glob<{ default: LocaleMessages }>(['./messages/*/index.ts', '!./messages/en/index.ts']);
+
+const warned = new Set<string>();
+const loadMessages = createLocaleLoader(
+  modules,
+  import.meta.env.DEV
+    ? (locale, key) => {
+        const id = `${locale}:${key}`;
+        if (warned.has(id)) return;
+        warned.add(id);
+        console.warn(`[i18n] "${key}" has no ${locale} translation yet; showing English.`);
+      }
+    : undefined,
+);
 
 function readStoredLocale(): Locale | null {
-  // localStorage throws in sandboxed (opaque-origin) iframes — the embed must not crash there
+  // localStorage throws in sandboxed (opaque-origin) iframes: the embed must not crash there.
   try {
-    return localStorage.getItem(STORAGE_KEY) as Locale | null;
+    const value = localStorage.getItem(STORAGE_KEY);
+    return isLocale(value) ? value : null;
   } catch {
     return null;
   }
 }
 
-function detectLocale(): Locale {
-  const stored = readStoredLocale();
-  if (stored && stored in locales) return stored;
-  const lang = navigator.language.slice(0, 2).toLowerCase();
-  if (lang in locales) return lang as Locale;
-  return 'en';
+function storeLocale(locale: Locale) {
+  try {
+    localStorage.setItem(STORAGE_KEY, locale);
+  } catch {
+    // storage unavailable: the choice lasts for this page only
+  }
+}
+
+/** The browser's saved choice, else its preferred languages, else English. */
+function initialLocale(): Locale {
+  if (typeof navigator === 'undefined') return DEFAULT_LOCALE;
+  return readStoredLocale() ?? detectLocale(navigator.languages?.length ? navigator.languages : [navigator.language]);
+}
+
+function applyToDocument(locale: Locale) {
+  const root = document.documentElement;
+  root.lang = locale;
+  root.dir = textDirection(locale);
+}
+
+/* Start fetching the first locale while React boots, not after the first render. */
+const firstLocale = initialLocale();
+const firstLoad = loadMessages(firstLocale);
+
+export interface SetLocaleOptions {
+  /** Remember the choice in this browser (default true). */
+  remember?: boolean;
 }
 
 interface I18nContextValue {
   t: Translations;
   locale: Locale;
-  setLocale: (l: Locale) => void;
+  /** Switches once the locale's messages are loaded; resolves when it is shown. */
+  setLocale: (locale: Locale, options?: SetLocaleOptions) => Promise<void>;
+  /** Dates, relative times, numbers, sizes and durations in the active locale. */
+  fmt: Formatters;
 }
 
 const I18nContext = createContext<I18nContextValue>({
   t: en,
-  locale: 'en',
-  setLocale: () => {},
+  locale: DEFAULT_LOCALE,
+  setLocale: async () => {},
+  fmt: createFormatters(DEFAULT_LOCALE, () => en.time.justNow),
 });
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(detectLocale);
+const visuallyHidden: React.CSSProperties = {
+  position: 'absolute', width: 1, height: 1, padding: 0, margin: -1,
+  overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0,
+};
 
-  const setLocale = (l: Locale) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, l);
-    } catch {
-      // storage unavailable — locale is kept for this page only
-    }
-    setLocaleState(l);
-  };
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<{ locale: Locale; t: Translations | null }>(() => ({
+    locale: firstLocale,
+    t: firstLocale === DEFAULT_LOCALE ? en : null,
+  }));
+  const [announcement, setAnnouncement] = useState('');
+  const latest = useRef(0);
+
+  // First visit in another language: wait for its chunk instead of flashing English.
+  useEffect(() => {
+    if (state.t) return;
+    let alive = true;
+    firstLoad
+      .then((t) => { if (alive) setState((s) => (s.t ? s : { locale: firstLocale, t })); })
+      .catch((err) => {
+        console.error(`[i18n] Could not load ${firstLocale}; using English.`, err);
+        if (alive) setState((s) => (s.t ? s : { locale: DEFAULT_LOCALE, t: en }));
+      });
+    return () => { alive = false; };
+  }, [state.t]);
 
   useEffect(() => {
-    document.documentElement.lang = locale;
-  }, [locale]);
+    applyToDocument(state.locale);
+  }, [state.locale]);
+
+  const setLocale = useCallback(async (locale: Locale, { remember = true }: SetLocaleOptions = {}) => {
+    const request = ++latest.current;
+    if (remember) storeLocale(locale);
+    const t = await loadMessages(locale);
+    // A later choice made while this one was loading wins.
+    if (request !== latest.current) return;
+    setState((s) => (s.locale === locale && s.t === t ? s : { locale, t }));
+    setAnnouncement(t.language.changed.replace('{language}', LOCALE_INFO[locale].native));
+  }, []);
+
+  const value = useMemo<I18nContextValue | null>(() => (state.t
+    ? { t: state.t, locale: state.locale, setLocale, fmt: createFormatters(state.locale, () => state.t!.time.justNow) }
+    : null), [state, setLocale]);
+
+  if (!value) return null;
 
   return (
-    <I18nContext.Provider value={{ t: locales[locale], locale, setLocale }}>
+    <I18nContext.Provider value={value}>
       {children}
+      {/* Announces a language change to screen readers, in the new language. */}
+      <div role="status" aria-live="polite" style={visuallyHidden}>{announcement}</div>
     </I18nContext.Provider>
   );
 }
@@ -64,5 +136,3 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 export function useT() {
   return useContext(I18nContext);
 }
-
-export const LOCALES: Locale[] = ['en', 'fr', 'de', 'es'];

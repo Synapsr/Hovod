@@ -9,6 +9,7 @@ import { useT } from '../lib/i18n/index.js';
 import { Modal } from './ui/index.js';
 import { PlanCards } from './PlanCards.js';
 import type { Entitlement, MeData, PlanId } from '../lib/types.js';
+import { useAccountLocale } from '../lib/account-locale.js';
 
 /** Where a would-be cloud customer is pointed when they'd rather self-host. */
 export const SELF_HOST_README_URL = 'https://github.com/Synapsr/Hovod#readme';
@@ -223,6 +224,7 @@ function BlockedModal({ detail, onClose }: { detail: SubscriptionRequiredDetail;
  */
 export function SubscriptionGate() {
   const { data: me, isLoading, isError, refetch } = useMe();
+  useAccountLocale(me?.user);
   const [blocked, setBlocked] = useState<SubscriptionRequiredDetail | null>(null);
 
   // Any 402 from `api()` lands here, wherever it was triggered from.

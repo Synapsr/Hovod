@@ -1,10 +1,13 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink } from 'react-router-dom';
 import { OrgSwitcher } from './OrgSwitcher.js';
 import { logout } from '../../lib/auth.js';
-import { useSubscription } from '../SubscriptionGate.js';
-import { useT, LOCALES } from '../../lib/i18n/index.js';
-import type { Locale } from '../../lib/i18n/index.js';
+import { ME_QUERY_KEY, useSubscription } from '../SubscriptionGate.js';
+import { useT, LOCALE_INFO } from '../../lib/i18n/index.js';
+import { saveAccountLocale } from '../../lib/account-locale.js';
+import type { MeData } from '../../lib/types.js';
+import { LanguageDialog } from '../LanguagePicker.js';
 import { HovodLogo } from '../HovodLogo.js';
 import { THEME_PREFERENCES, setThemePreference, useThemePreference, type ThemePreference } from '../../lib/theme.js';
 import {
@@ -25,7 +28,7 @@ import {
   IconUsers,
   IconVideo,
   IconX,
-  MenuGroup,
+  IconLanguages,
   MenuHeader,
   MenuItem,
   MenuRadioItem,
@@ -36,9 +39,6 @@ import {
 
 /** Project documentation (no hosted docs site yet: the docs folder of the repository). */
 export const DOCS_URL = 'https://github.com/Synapsr/Hovod/tree/main/docs';
-
-/** Language names in their own language: never translated. */
-const LOCALE_NAMES: Record<Locale, string> = { en: 'English', fr: 'Français', de: 'Deutsch', es: 'Español' };
 
 const THEME_ICON: Record<ThemePreference, ReactNode> = {
   system: <IconMonitor size={18} />,
@@ -134,12 +134,15 @@ function AppearanceMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boo
 
 function AccountMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolean }) {
   const { t, locale, setLocale } = useT();
+  const queryClient = useQueryClient();
+  const [languageOpen, setLanguageOpen] = useState(false);
   // `SubscriptionGate` already holds `/v1/auth/me`: reuse it instead of a second request.
   const { me } = useSubscription();
   const user = me?.user ?? null;
   const name = user?.name || user?.email || t.nav.accountMenu;
 
   return (
+    <>
     <DropdownMenu
       label={t.nav.accountMenu}
       side={collapsed ? 'right' : 'top'}
@@ -181,18 +184,34 @@ function AccountMenu({ collapsed, drawer }: { collapsed: boolean; drawer: boolea
           <MenuSeparator />
         </>
       )}
-      <MenuGroup label={t.nav.language}>
-        {LOCALES.map((l) => (
-          <MenuRadioItem key={l} checked={locale === l} onSelect={() => setLocale(l)} hint={l.toUpperCase()} lang={l}>
-            {LOCALE_NAMES[l]}
-          </MenuRadioItem>
-        ))}
-      </MenuGroup>
+      <MenuItem
+        icon={<IconLanguages size={16} />}
+        hint={<span lang={locale}>{LOCALE_INFO[locale].native}</span>}
+        onSelect={() => setLanguageOpen(true)}
+        aria-haspopup="dialog"
+      >
+        {t.nav.language}
+      </MenuItem>
       <MenuSeparator />
       <MenuItem icon={<IconLogOut size={16} />} onSelect={logout}>
         {t.nav.signOut}
       </MenuItem>
     </DropdownMenu>
+    {languageOpen && (
+      <LanguageDialog
+        onClose={() => setLanguageOpen(false)}
+        onChange={(next) => {
+          void setLocale(next);
+          saveAccountLocale(next)
+            .then(({ user: saved }) => {
+              queryClient.setQueryData<MeData>(ME_QUERY_KEY, (prev) => (prev ? { ...prev, user: { ...prev.user, locale: saved.locale } } : prev));
+            })
+            // The language still applies in this browser; the account keeps its previous one.
+            .catch((err) => console.warn('[i18n] Could not save the language on the account', err));
+        }}
+      />
+    )}
+    </>
   );
 }
 

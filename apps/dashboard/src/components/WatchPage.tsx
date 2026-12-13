@@ -16,7 +16,8 @@ import { applyAccentColor, playerAccent } from '../lib/accent.js';
 import { useForcedTheme } from '../lib/theme.js';
 import { HovodLogo } from './HovodLogo.js';
 import DOMPurify from 'dompurify';
-import { useT, LOCALES } from '../lib/i18n/index.js';
+import { useT } from '../lib/i18n/index.js';
+import { LanguagePopover } from './LanguagePicker.js';
 
 /* ─── Meta tags ───────────────────────────────────────────── */
 
@@ -76,7 +77,7 @@ export function WatchPage() {
   const [showIdentityModal, setShowIdentityModal] = useState(false);
   const pendingActionRef = useRef<((id: UserIdentity) => void) | null>(null);
 
-  const { t, locale, setLocale } = useT();
+  const { t, setLocale } = useT();
 
   const commentMarkers = useMemo<CommentMarker[]>(() => {
     const timestamped = comments.filter((c) => c.timestampSec !== null);
@@ -440,21 +441,8 @@ export function WatchPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Language dropdown */}
-            <div className="relative">
-              <select
-                value={locale}
-                onChange={(e) => setLocale(e.target.value as typeof locale)}
-                className="appearance-none h-8 pl-3 pr-7 text-xs font-medium rounded-lg outline-none cursor-pointer transition-colors border bg-surface border-border-strong text-fg-secondary hover:border-border-emphasis"
-              >
-                {LOCALES.map((l) => (
-                  <option key={l} value={l}>{t.locales[l as keyof typeof t.locales]}</option>
-                ))}
-              </select>
-              <svg className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-fg-subtle" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </div>
+            {/* The viewer's own language, remembered in this browser only (never saved on an account). */}
+            <LanguagePopover side="top" align="end" onChange={(next) => { void setLocale(next); }} />
 
             {/* Theme toggle */}
             <button

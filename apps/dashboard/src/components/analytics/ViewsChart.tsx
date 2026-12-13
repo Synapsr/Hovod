@@ -14,17 +14,17 @@ import { useT } from '../../lib/i18n/index.js';
  * Bucket labels: day buckets are `YYYY-MM-DD` (shown as a calendar day), hour
  * buckets are `YYYY-MM-DDTHH:00:00Z` (UTC — shown in the viewer's local time).
  */
-function formatBucket(date: string, granularity: 'hour' | 'day', long = false): string {
+function formatBucket(date: string, granularity: 'hour' | 'day', locale: string, long = false): string {
   if (granularity === 'hour' || date.includes('T')) {
     const d = new Date(date);
     if (Number.isNaN(d.getTime())) return date;
     return long
-      ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-      : d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit' });
+      ? d.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : d.toLocaleString(locale, { weekday: 'short', hour: '2-digit' });
   }
   const d = new Date(date + 'T00:00:00');
   if (Number.isNaN(d.getTime())) return date;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 }
 
 export function ViewsChart({
@@ -34,7 +34,7 @@ export function ViewsChart({
   data: AnalyticsTimeSeries[];
   granularity?: 'hour' | 'day';
 }) {
-  const { t } = useT();
+  const { t, locale, fmt } = useT();
   // Follows the theme and the organization accent (src/theme.css).
   const color = 'var(--hv-accent-text)';
 
@@ -66,7 +66,7 @@ export function ViewsChart({
           />
           <XAxis
             dataKey="date"
-            tickFormatter={(v: string) => formatBucket(v, granularity)}
+            tickFormatter={(v: string) => formatBucket(v, granularity, locale)}
             stroke="var(--hv-fg-faint)"
             fontSize={11}
             tickLine={false}
@@ -89,9 +89,9 @@ export function ViewsChart({
               fontSize: '12px',
               color: 'var(--hv-fg)',
             }}
-            labelFormatter={(label: unknown) => formatBucket(String(label), granularity, true)}
+            labelFormatter={(label: unknown) => formatBucket(String(label), granularity, locale, true)}
             formatter={(value: unknown, name: unknown) => [
-              Number(value).toLocaleString(),
+              fmt.integer(Number(value)),
               name === 'uniqueViewers' ? t.analytics.uniqueViewers : t.analytics.totalViews,
             ]}
           />

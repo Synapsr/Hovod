@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import type { AnalyticsPeriod, OverviewAnalytics } from '../lib/types.js';
 import { api } from '../lib/api.js';
-import { formatNumber, formatWatchTime } from '../lib/helpers.js';
 import { useT } from '../lib/i18n/index.js';
 import { StatCard } from '../components/analytics/StatCard.js';
 import { ViewsChart } from '../components/analytics/ViewsChart.js';
@@ -69,7 +68,7 @@ const Icons = {
 export function AnalyticsPage() {
   const navigate = useNavigate();
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
-  const { t } = useT();
+  const { t, fmt } = useT();
 
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['analytics', 'overview', period],
@@ -126,14 +125,14 @@ export function AnalyticsPage() {
         <>
           {/* Stat cards — every tile answers the selected period */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <StatCard label={t.analytics.totalViews} value={formatNumber(s!.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
-            <StatCard label={t.analytics.uniqueViewers} value={formatNumber(s!.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
-            <StatCard label={t.analytics.watchTime} value={formatWatchTime(s!.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
+            <StatCard label={t.analytics.totalViews} value={fmt.compact(s!.views)} icon={Icons.eye} hint={t.analytics.viewsTooltip} />
+            <StatCard label={t.analytics.uniqueViewers} value={fmt.compact(s!.uniqueViewers)} icon={Icons.users} hint={t.analytics.uniqueViewersTooltip} />
+            <StatCard label={t.analytics.watchTime} value={fmt.watchTime(s!.watchTimeSec)} icon={Icons.clock} hint={t.analytics.watchTimeTooltip} />
             <StatCard label={t.analytics.engagement} value={`${s!.engagementScore}`} subValue={t.analytics.outOf100} icon={Icons.pulse} hint={t.analytics.engagementTooltip} />
             <StatCard label={t.analytics.avgWatched} value={`${s!.avgWatchPercent}%`} icon={Icons.bars} />
             <StatCard label={t.analytics.completionRate} value={`${s!.completionRate}%`} icon={Icons.check} hint={t.analytics.completionTooltip} />
-            <StatCard label={t.analytics.errors} value={formatNumber(s!.errorCount)} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
-            <StatCard label={t.analytics.assets} value={formatNumber(s!.totalAssets)} icon={Icons.assets} />
+            <StatCard label={t.analytics.errors} value={fmt.compact(s!.errorCount)} icon={Icons.alert} hint={t.analytics.errorsTooltip} />
+            <StatCard label={t.analytics.assets} value={fmt.compact(s!.totalAssets)} icon={Icons.assets} />
           </div>
 
           {/* Views chart */}
@@ -156,7 +155,7 @@ export function AnalyticsPage() {
                       key={asset.assetId}
                       onClick={() => navigate(`/videos/${asset.assetId}`)}
                       className="w-full flex items-center gap-3 text-sm hover:bg-surface-raised/40 rounded-lg px-2 py-1.5 transition-colors"
-                      title={`${formatNumber(asset.uniqueViewers)} ${t.analytics.viewers} · ${formatWatchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
+                      title={`${fmt.compact(asset.uniqueViewers)} ${t.analytics.viewers} · ${fmt.watchTime(asset.watchTimeSec)} · ${asset.avgWatchPercent}% ${t.analytics.avgWatched.toLowerCase()}`}
                     >
                       <span className="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-fg-subtle bg-surface-raised rounded">
                         {i + 1}
@@ -165,7 +164,7 @@ export function AnalyticsPage() {
                         {asset.title}
                       </span>
                       <span className="text-fg-subtle text-xs tabular-nums">
-                        {formatNumber(asset.views)} {t.analytics.views}
+                        {fmt.compact(asset.views)} {t.analytics.views}
                       </span>
                     </button>
                   ))}

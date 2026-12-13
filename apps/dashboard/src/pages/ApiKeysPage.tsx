@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { getUser } from '../lib/auth.js';
-import { timeAgo } from '../lib/helpers.js';
 import { Modal } from '../components/ui/index.js';
 import { useSubscription } from '../components/SubscriptionGate.js';
 import { useT } from '../lib/i18n/index.js';
@@ -20,7 +19,7 @@ interface ApiKeyData {
 /* ─── Page ───────────────────────────────────────────────── */
 
 export function ApiKeysPage() {
-  const { t } = useT();
+  const { t, fmt } = useT();
   const queryClient = useQueryClient();
   const orgId = getUser()?.org;
 
@@ -233,9 +232,9 @@ export function ApiKeysPage() {
               >
                 <span className="text-sm text-fg truncate pr-2">{key.name}</span>
                 <code className="text-xs text-fg-subtle font-mono">{key.keyPrefix}...</code>
-                <span className="text-xs text-fg-subtle">{timeAgo(key.createdAt, t.time)}</span>
+                <span className="text-xs text-fg-subtle">{fmt.relativeTime(key.createdAt)}</span>
                 <span className="text-xs text-fg-subtle">
-                  {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : <span className="text-fg-faint">{t.common.never}</span>}
+                  {key.lastUsedAt ? fmt.relativeTime(key.lastUsedAt) : <span className="text-fg-faint">{t.common.never}</span>}
                 </span>
                 <div className="text-right">
                   <button
@@ -264,8 +263,8 @@ export function ApiKeysPage() {
                 </div>
                 <code className="text-xs text-fg-subtle font-mono block mb-2">{key.keyPrefix}...</code>
                 <div className="flex gap-4 text-[11px] text-fg-faint">
-                  <span>{t.apiKeys.created} {timeAgo(key.createdAt, t.time)}</span>
-                  <span>{t.apiKeys.lastUsed} {key.lastUsedAt ? timeAgo(key.lastUsedAt, t.time) : t.common.never.toLowerCase()}</span>
+                  <span>{t.apiKeys.created} {fmt.relativeTime(key.createdAt)}</span>
+                  <span>{t.apiKeys.lastUsed} {key.lastUsedAt ? fmt.relativeTime(key.lastUsedAt) : t.common.never.toLowerCase()}</span>
                 </div>
               </div>
             ))}
