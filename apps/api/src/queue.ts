@@ -1,4 +1,5 @@
 import { Queue, type RedisClient } from 'bullmq';
+import type { FastifyBaseLogger } from 'fastify';
 import { ANALYTICS } from '@hovod/db';
 import { env } from './env.js';
 import { AppError } from './middleware/error-handler.js';
@@ -29,21 +30,21 @@ export const transcodeQueue = new Queue('transcode', {
 });
 
 /** Bound initial connection as well as BullMQ calls. Never start a command after the deadline. */
-export async function queueRequest<T>(run: (redis: RedisClient) => Promise<T>): Promise<T> {
-  const unavailable = new AppError(503, 'Processing queue unavailable. Retry shortly.', 'queue_unavailable');
+export async function queueRequest<T>(log: FastifyBaseLogger, run: (redis: RedisClient) => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(unavailable), QUEUE_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error(`Queue request timed out after ${QUEUE_TIMEOUT_MS} ms`)), QUEUE_TIMEOUT_MS);
   });
   try {
     const redis = await Promise.race([transcodeQueue.client, deadline]);
-    if (redis.status !== 'ready') throw unavailable;
+    if (redis.status !== 'ready') throw new Error(`Redis connection is ${redis.status}`);
     return await Promise.race([run(redis), deadline]);
   } catch (err) {
     if (err instanceof Error && err.message.includes('locked by another worker')) {
       throw new AppError(409, 'Processing is still in progress. Retry when it finishes.', 'asset_busy');
     }
-    throw unavailable;
+    log.warn({ err }, 'Processing queue request failed');
+    throw new AppError(503, 'Processing queue unavailable. Retry shortly.', 'queue_unavailable');
   } finally {
     clearTimeout(timer!);
   }

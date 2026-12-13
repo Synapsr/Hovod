@@ -292,7 +292,7 @@ export async function assetRoutes(app: FastifyInstance) {
       const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: UPLOAD_URL_TTL_SEC });
       // A single signed PUT cannot be aborted: mark it until confirmation or
       // signature expiry, so a deletion waits for it.
-      await queueRequest(redis => redis.set(uploadMarker(asset.id), '1', 'EX', UPLOAD_URL_TTL_SEC));
+      await queueRequest(request.log, redis => redis.set(uploadMarker(asset.id), '1', 'EX', UPLOAD_URL_TTL_SEC));
 
       return { data: { uploadUrl, sourceKey: stagingKey, method: 'PUT' } };
     });
@@ -336,7 +336,7 @@ export async function assetRoutes(app: FastifyInstance) {
     // The staging object is no longer needed (a replayed URL writes a new one, swept later).
     await deleteStoredObjects([stagingKey]);
 
-    await queueRequest(redis => redis.del(uploadMarker(asset.id)));
+    await queueRequest(request.log, redis => redis.del(uploadMarker(asset.id)));
     return { data: { id: asset.id, status: ASSET_STATUS.UPLOADED } };
   });
 
@@ -628,14 +628,14 @@ export async function assetRoutes(app: FastifyInstance) {
 
       // …or when the deterministic BullMQ job is still alive (e.g. waiting out a retry backoff)
       const bullJobId = transcodeJobId(asset.id);
-      const existingJob = await queueRequest(() => transcodeQueue.getJob(bullJobId));
+      const existingJob = await queueRequest(request.log, () => transcodeQueue.getJob(bullJobId));
       if (existingJob) {
-        const state = await queueRequest(() => existingJob.getState());
+        const state = await queueRequest(request.log, () => existingJob.getState());
         if (LIVE_QUEUE_STATES.has(state)) {
           throw new AppError(409, `Asset is already being processed (job ${state})`);
         }
         // Finished job with the same id would make the new add a no-op — clear it first
-        await queueRequest(() => existingJob.remove());
+        await queueRequest(request.log, () => existingJob.remove());
       }
 
       const jobId = nanoid(ID_LENGTH.JOB);
@@ -656,16 +656,24 @@ export async function assetRoutes(app: FastifyInstance) {
             JSON_EXTRACT(${JSON.stringify(body.aiOptions)}, '$'))`,
         } : {}),
       }).where(eq(assets.id, asset.id));
+      const response = { data: { assetId: asset.id, jobId, status: JOB_STATUS.QUEUED } };
       try {
-        await queueRequest(() => transcodeQueue.add('transcode', { assetId: asset.id, jobId }, { jobId: bullJobId }));
+        await queueRequest(request.log, () => transcodeQueue.add('transcode', { assetId: asset.id, jobId }, { jobId: bullJobId }));
       } catch (err) {
-        // Never leave the asset "queued" without a queue job behind it
+        // A timeout can lose the acknowledgement after Redis accepted the job.
+        // Keep the worker's SQL record unless Redis confirms the job is absent.
+        if (err instanceof AppError && err.code === 'queue_unavailable') {
+          const accepted = await queueRequest(request.log, () => transcodeQueue.getJob(bullJobId)).catch(() => {
+            throw new AppError(503, 'Could not confirm processing. Check the asset status before retrying.', 'queue_unavailable');
+          });
+          if (accepted) return response;
+        }
         await db.delete(jobs).where(eq(jobs.id, jobId)).catch(() => {});
         await db.update(assets).set({ status: asset.status, errorMessage: asset.errorMessage }).where(eq(assets.id, asset.id)).catch(() => {});
         throw err;
       }
 
-      return { data: { assetId: asset.id, jobId, status: JOB_STATUS.QUEUED } };
+      return response;
     });
   });
 
@@ -674,7 +682,7 @@ export async function assetRoutes(app: FastifyInstance) {
     const asset = await withAssetWrite(request, async (asset, db) => {
       const uploadDir = path.join(env.UPLOAD_DIR, asset.id);
       const uploading = new AppError(409, 'An upload is in progress. Finish it or retry after expiry.', 'asset_busy');
-      if (await queueRequest(redis => redis.exists(uploadMarker(asset.id)))) throw uploading;
+      if (await queueRequest(request.log, redis => redis.exists(uploadMarker(asset.id)))) throw uploading;
       if (asset.status === ASSET_STATUS.CREATED) {
         const cutoff = Date.now() - 3_600_000;
         if (await hasFileWrittenSince(uploadDir, cutoff)) throw uploading;
@@ -692,10 +700,10 @@ export async function assetRoutes(app: FastifyInstance) {
       const queued = [];
       let found = false;
       for (const id of [transcodeJobId(asset.id), ...pending.map(job => job.id)]) {
-        const job = await queueRequest(() => transcodeQueue.getJob(id));
+        const job = await queueRequest(request.log, () => transcodeQueue.getJob(id));
         if (!job) continue;
         found = true;
-        const state = await queueRequest(() => job.getState());
+        const state = await queueRequest(request.log, () => job.getState());
         if (state === 'active') throw busy;
         if (state !== 'completed' && state !== 'failed') queued.push(job);
       }
@@ -711,7 +719,7 @@ export async function assetRoutes(app: FastifyInstance) {
 
       for (const job of queued) {
         // BullMQ atomically refuses removal if a worker took the lock.
-        await queueRequest(() => job.remove());
+        await queueRequest(request.log, () => job.remove());
       }
       if (queued.length || processing || pending.length || pendingAi) {
         // Commit cancellation before storage cleanup so a 502 remains retryable.

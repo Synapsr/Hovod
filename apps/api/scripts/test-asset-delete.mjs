@@ -4,7 +4,6 @@ import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'bullmq';
-import Fastify from 'fastify';
 import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { DeleteObjectsCommand, ListMultipartUploadsCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -30,9 +29,10 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   const { transcodeJobId, transcodeQueue, analyticsQueue } = await import('../dist/queue.js');
   const { s3Client } = await import('../dist/s3.js');
   const { assetRoutes } = await import('../dist/routes/assets.js');
-  const { registerErrorHandler } = await import('../dist/middleware/error-handler.js');
+  const { createServer } = await import('../dist/server.js');
   const { generateApiKey } = await import('../dist/services/cloud.js');
-  const app = Fastify();
+  let logs = '';
+  const app = createServer({ write(line) { logs += line; } });
   const id = nanoid(ID_LENGTH.ASSET);
   const orgId = nanoid(ID_LENGTH.ORG);
   // The direct upload checks its credential again once the body is in, so the
@@ -58,7 +58,6 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   await db.insert(organizations).values({ id: orgId, name: 'Delete test', slug: 'delete-' + orgId.toLowerCase(), ownerId: userId });
   await db.insert(apiKeys).values({ id: keyId, orgId, name: 'Delete test', keyHash: key.hash, keyPrefix: key.prefix });
   app.addHook('onRequest', async request => { request.orgId = orgId; request.apiKeyId = keyId; });
-  registerErrorHandler(app);
   await app.register(assetRoutes);
   await db.insert(assets).values({ id, orgId, title: 'Delete test', playbackId: nanoid(ID_LENGTH.PLAYBACK), status: ASSET_STATUS.PROCESSING });
   const busy = await remove();
@@ -189,6 +188,47 @@ test('DELETE protects busy assets, keeps failed deletions retryable and aborts m
   assert.equal((await send(new ListObjectsV2Command({ Bucket, Prefix: Key }))).KeyCount, 0);
   const uploads = await send(new ListMultipartUploadsCommand({ Bucket, Prefix: upload.json().data.key }));
   assert.equal(uploads.Uploads?.length ?? 0, 0);
+
+  await t.test('a rejected enqueue rolls back and logs the cause without credentials', async (t) => {
+    await db.insert(assets).values({ id, orgId, title: 'Rejected', playbackId: nanoid(ID_LENGTH.PLAYBACK), status: ASSET_STATUS.UPLOADED });
+    t.mock.method(transcodeQueue, 'add', async () => { throw new Error('Connection refused redis://user:secret-password@localhost'); });
+    const response = await processAsset();
+    assert.equal(response.statusCode, 503, response.body);
+    assert.equal(response.json().code, 'queue_unavailable');
+    assert.equal((await app.inject({ url })).json().data.status, ASSET_STATUS.UPLOADED);
+    assert.deepEqual(await db.select().from(jobs).where(eq(jobs.assetId, id)), []);
+    assert.doesNotMatch(logs + response.body, /secret-password/);
+    const warnings = logs.trim().split('\n').map(line => JSON.parse(line)).filter(log => log.level === 40);
+    assert.ok(warnings.some(log => log.err?.message.includes('Connection refused')));
+    await db.delete(assets).where(eq(assets.id, id));
+  });
+
+  for (const lookupFails of [false, true]) {
+    await t.test(`lost enqueue acknowledgement preserves the job (lookup fails: ${lookupFails})`, { timeout: 6000 }, async (t) => {
+      await db.insert(assets).values({ id, orgId, title: 'Late job', playbackId: nanoid(ID_LENGTH.PLAYBACK), status: ASSET_STATUS.UPLOADED });
+      const add = transcodeQueue.add.bind(transcodeQueue);
+      const getJob = transcodeQueue.getJob.bind(transcodeQueue);
+      const ack = Promise.withResolvers();
+      t.after(() => ack.resolve());
+      t.mock.method(transcodeQueue, 'add', async (...args) => {
+        const job = await add(...args);
+        if (lookupFails) t.mock.method(transcodeQueue, 'getJob', async () => { throw new Error('Disconnected'); });
+        await ack.promise;
+        return job;
+      });
+      const response = await processAsset();
+      const accepted = await getJob(transcodeJobId(id));
+      assert.equal(await accepted.getState(), 'waiting');
+      const [record] = await db.select().from(jobs).where(eq(jobs.id, accepted.data.jobId));
+      assert.equal(record?.status, JOB_STATUS.QUEUED);
+      assert.equal((await app.inject({ url })).json().data.status, ASSET_STATUS.QUEUED);
+      assert.equal(response.statusCode, lookupFails ? 503 : 200, response.body);
+      if (lookupFails) assert.equal(response.json().code, 'queue_unavailable');
+      else assert.equal(response.json().data.jobId, accepted.data.jobId);
+      await accepted.remove();
+      await db.delete(assets).where(eq(assets.id, id));
+    });
+  }
 
   // An old prioritized job used the SQL id. A missing queue entry must
   // likewise never strand an asset that was queued but never started.
