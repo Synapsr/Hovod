@@ -12,7 +12,7 @@ Cloud mode (`HOVOD_CLOUD=true`) adds Stripe subscriptions, optional trials and p
 | Plans / limits | no subscription quotas (file-size and API rate limits still apply) | `pro` / `business` (see [§4](#4-plans-and-limits)) |
 | Stripe | never loaded | required (`STRIPE_*`) |
 | Email | optional (`RESEND_API_KEY`); without it invitations are link-only and password reset is CLI-only | required (`RESEND_API_KEY`, `EMAIL_FROM`) |
-| Entitlement check | none | every mutating `/v1` request needs an active (or in-grace) subscription |
+| Entitlement check | none | every mutating `/v1` request needs an active (or in-grace) subscription, except sign-in and account, billing, invitations, AI-assistant consent, organization listing and creation, read-only export keys and key revocation |
 
 ## 2. Environment
 
@@ -204,7 +204,7 @@ Each organization has at most one row in `checkout_reservations`: the last Check
 | `past_due` after the grace deadline, `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | `readonly` | Read access and export keys. Videos keep playing, dashboard read-only, uploads / processing / settings changes answer 402 |
 | no subscription yet | `pending` | Read access and export keys. The dashboard shows the paywall ("Finish setting up your subscription" → `POST /v1/billing/checkout`) |
 
-Owners and admins of `readonly` and `pending` organizations can still [export the library](export.md). With a user session, send `{"name":"Export","scopes":["read"]}` to `POST /v1/orgs/:orgId/api-keys`. The plan’s key limit still applies. Omitted scopes or a write scope return 402. Set `expiresAt` for a temporary key because revocation requires an active subscription or grace period.
+Owners and admins of `readonly` and `pending` organizations can still [export the library](export.md). With a user session, send `{"name":"Export","scopes":["read"]}` to `POST /v1/orgs/:orgId/api-keys`. The plan’s key limit still applies. Omitted scopes or a write scope return 402. Set `expiresAt` for a temporary key; revoking a key (`DELETE /v1/orgs/:orgId/api-keys/:keyId`) stays possible in read-only mode.
 
 The guard checks the organization a request acts on: the session's current org, or for `/v1/orgs/:orgId/…` the org in the path once the caller's membership in it is confirmed — a member of several orgs cannot change a read-only org from a session opened on an active one, and is not blocked on an active org by a read-only session.
 
