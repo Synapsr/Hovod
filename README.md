@@ -14,7 +14,9 @@
 
 <br>
 
-https://github.com/user-attachments/assets/bc9d7ec3-d351-405f-874a-a3b8db9f309f
+<a href="https://github.com/Synapsr/Hovod/releases/download/v2.0.0/hovod-2-launch-1080p60.mp4"><img src="docs/assets/hovod-2-launch-teaser.webp" alt="Hovod 2.0 launch film: open-source video hosting for your app" width="820"></a>
+
+[Watch the 40-second launch film](https://github.com/Synapsr/Hovod/releases/download/v2.0.0/hovod-2-launch-1080p60.mp4)
 
 </div>
 
