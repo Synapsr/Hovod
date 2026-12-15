@@ -24,8 +24,8 @@ const PORT = Number(argOf('port', '4599'));
 let scenario = argOf('scenario', 'cloud');
 
 const PLAN_LIMITS = {
-  pro: { encodingMinutes: 500, aiMinutes: 50, storageGb: 50, apiKeys: 5, members: 3, rateLimitPerMin: 300 },
-  business: { encodingMinutes: 2000, aiMinutes: 500, storageGb: 250, apiKeys: 20, members: 10, rateLimitPerMin: 600 },
+  pro: { encodingMinutes: 500, aiMinutes: 500, storageGb: 500, apiKeys: 5, members: 3, rateLimitPerMin: 300 },
+  business: { encodingMinutes: 2000, aiMinutes: 2000, storageGb: 2000, apiKeys: 20, members: null, rateLimitPerMin: 600 },
 };
 
 const day = (n) => new Date(Date.now() + n * 864e5).toISOString();

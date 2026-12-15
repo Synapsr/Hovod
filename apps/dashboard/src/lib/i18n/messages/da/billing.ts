@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Kodningsminutter',
   usageAi: 'AI-minutter',
   usageStorage: 'Lagerplads',
+  noLimit: 'ingen grænse',
   usageResets: 'Kodnings- og AI-minutter nulstilles den 1. i hver måned.',
   failedCheckout: 'Betalingen kunne ikke startes',
   failedPortal: 'Faktureringsportalen kunne ikke åbnes',

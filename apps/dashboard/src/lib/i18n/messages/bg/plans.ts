@@ -21,6 +21,7 @@ const plans: Messages<'plans'> = {
     one: '{count} член на екипа',
     other: '{count} членове на екипа',
   },
+  featureNoSeatLimit: 'Без ограничение на местата',
   featureApiKeys: {
     one: '{count} API ключ',
     other: '{count} API ключа',

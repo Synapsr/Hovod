@@ -14,6 +14,7 @@ export default {
   usageEncoding: 'Encoding minutes',
   usageAi: 'AI minutes',
   usageStorage: 'Storage',
+  noLimit: 'no limit',
   usageResets: 'Encoding and AI minutes reset on the 1st of each month.',
   failedCheckout: 'Failed to start checkout',
   failedPortal: 'Failed to open the billing portal',

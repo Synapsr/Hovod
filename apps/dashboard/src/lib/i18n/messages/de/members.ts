@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: '{used} von {count} Platz belegt',
     other: '{used} von {count} Plätzen belegt, einschließlich offener Einladungen',
   },
+  seatsNoLimit: {
+    one: '{count} Platz belegt · kein Platzlimit',
+    other: '{count} Plätze belegt, einschließlich offener Einladungen · kein Platzlimit',
+  },
   memberHint: 'Videos hochladen und verwalten, Statistiken und API-Schlüsseldetails ansehen.',
   adminHint: 'Zusätzlich Mitglieder einladen und entfernen sowie API-Schlüssel verwalten.',
   linkCreated: 'Einladungslink erstellt',

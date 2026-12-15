@@ -39,6 +39,9 @@ test('cloud: active → active with the plan limits, no trial', () => {
   assert.equal(e.mode, 'active');
   assert.equal(canMutate(e), true);
   assert.equal(e.limits.encodingMinutes, 500);
+  assert.equal(e.limits.aiMinutes, 500);
+  assert.equal(e.limits.storageGb, 500);
+  assert.equal(e.limits.members, 3);
   assert.equal(e.trial, null);
   assert.equal(rateLimitFor(e), 300);
   assert.equal(rateLimitFor(computeEntitlement(org({ plan: 'business', subscriptionStatus: 'active' }), NOW, true)), 600);
@@ -51,22 +54,25 @@ test('cloud: trialing → active with the trial limits and trial.endsAt', () => 
     assert.equal(canMutate(e), true);
     assert.equal(e.plan, plan, 'the chosen plan is kept');
     assert.equal(e.limits.encodingMinutes, 120);
-    assert.equal(e.limits.storageGb, 10);
+    assert.equal(e.limits.storageGb, 25);
     assert.equal(e.limits.apiKeys, 2);
     assert.equal(e.limits.members, 2);
     assert.equal(rateLimitFor(e), 300);
     assert.equal(e.trial.endsAt.toISOString(), day(14).toISOString());
   }
-  assert.equal(computeEntitlement(org({ plan: 'pro', subscriptionStatus: 'trialing' }), NOW, true).limits.aiMinutes, 50,
-    'a trial never gives more than the plan');
+  assert.equal(computeEntitlement(org({ plan: 'pro', subscriptionStatus: 'trialing' }), NOW, true).limits.aiMinutes, 60);
   assert.equal(computeEntitlement(org({ plan: 'business', subscriptionStatus: 'trialing' }), NOW, true).limits.aiMinutes, 60);
+  assert.equal(computeEntitlement(org({ plan: 'business', subscriptionStatus: 'trialing' }), NOW, true).limits.members, 2,
+    'the trial caps seats on a plan without a member limit');
 });
 
 test('cloud: the trial converts → the plan limits apply again', () => {
   const trialing = computeEntitlement(org({ plan: 'business', subscriptionStatus: 'trialing', currentPeriodEnd: day(1) }), NOW, true);
   const converted = computeEntitlement(org({ plan: 'business', subscriptionStatus: 'active', currentPeriodEnd: day(31) }), NOW, true);
-  assert.equal(trialing.limits.storageGb, 10);
-  assert.equal(converted.limits.storageGb, 250);
+  assert.equal(trialing.limits.storageGb, 25);
+  assert.equal(converted.limits.storageGb, 2_000);
+  assert.equal(trialing.limits.members, 2);
+  assert.equal(converted.limits.members, null, 'business sets no member limit once paid');
   assert.equal(converted.trial, null);
 });
 
@@ -100,7 +106,7 @@ test('cloud: no subscription → pending (limits of the chosen plan still expose
   const e = computeEntitlement(org({ subscriptionStatus: null }), NOW, true);
   assert.equal(e.mode, 'pending');
   assert.equal(canMutate(e), false);
-  assert.equal(e.limits.storageGb, 50);
+  assert.equal(e.limits.storageGb, 500);
   const noPlan = computeEntitlement(org({ plan: null }), NOW, true);
   assert.equal(noPlan.mode, 'pending');
   assert.equal(noPlan.limits, null);

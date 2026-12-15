@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Nóiméid ionchódaithe',
   usageAi: 'Nóiméid IS',
   usageStorage: 'Stóras',
+  noLimit: 'gan teorainn',
   usageResets: 'Athshocraítear nóiméid ionchódaithe agus IS ar an 1ú lá de gach mí.',
   failedCheckout: 'Níorbh fhéidir an íocaíocht a thosú',
   failedPortal: 'Níorbh fhéidir an tairseach billeála a oscailt',

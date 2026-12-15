@@ -40,7 +40,7 @@ globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
 
 const { db, pool } = await import('../src/db.js');
 const { users, organizations, usageMonthly, usageReservations, assets, trialClaims, checkoutReservations, GRACE_DAYS, PLAN_LIMITS, reserveUsage, settleUsage, releaseUsage, reserveStorage, commitUploadedSource, orgWriteRefusal, sweepExpiredUsageReservations, RESERVATION_SWEEP_AFTER_MS } = await import('@hovod/db');
-const { and, eq } = await import('drizzle-orm');
+const { and, eq, inArray } = await import('drizzle-orm');
 const billing = await import('../src/services/billing.js');
 const { getOrgEntitlement, clearEntitlementCache, LimitError } = await import('../src/services/entitlements.js');
 const usage = await import('../src/services/usage.js');
@@ -578,8 +578,8 @@ await assert.rejects(usage.assertCanStartEncoding('bt_o3', ent), (err: unknown) 
   return true;
 });
 ok('402 encoding_limit names the trial and how to lift it');
-assert.match(usage.countLimitMessage('api_keys', ent, ent.limits!.apiKeys), /^Free-trial API key limit reached \(2 keys\)\. This is a free-trial limit/);
-assert.match(usage.countLimitMessage('members', ent, ent.limits!.members), /^Free-trial member limit reached \(2, pending invitations included\)\./);
+assert.match(usage.countLimitMessage('api_keys', ent, ent.limits!.apiKeys!), /^Free-trial API key limit reached \(2 keys\)\. This is a free-trial limit/);
+assert.match(usage.countLimitMessage('members', ent, ent.limits!.members!), /^Free-trial member limit reached \(2, pending invitations included\)\./);
 assert.match(usage.countLimitMessage('api_keys', { plan: 'pro', trial: null }, 5), /^API key limit reached \(5 keys on the pro plan\)/);
 ok('API key / member 402 messages worded for the trial');
 
@@ -1018,6 +1018,70 @@ assert.equal(Number(late.n), 0);
 assert.equal(Number(seats.members), 1); assert.equal(Number(seats.pending), 1);
 ok('an invitation that expired while waiting for the lock → 410, no account, no member (owner + 1 pending on a 2-seat trial)');
 
+/* 25b. A downgrade applies to new admissions even while the cache still says Business */
+// The entitlement cache is per process: another API process (or the Stripe sync
+// on another replica) may have moved the org to Pro while this one still holds
+// Business. Seats and keys are counted against the plan read under the org lock.
+{
+  const { apiKeys } = await import('@hovod/db');
+  await db.insert(users).values(['80', '81', '82', '83'].map((n) => ({ id: `bt_u${n}`, email: `n${n}@example.test`, passwordHash: 'h' })));
+  await db.insert(organizations).values({ ...mkOrg('bt_o80', 'bt_u80'), plan: 'business', stripeSubscriptionId: 'sub_bt80', subscriptionStatus: 'active', currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000), activatedAt: NOW });
+  await db.insert(orgMembers).values([
+    { id: 'bt_m80', orgId: 'bt_o80', userId: 'bt_u80', role: 'owner' },
+    { id: 'bt_m81', orgId: 'bt_o80', userId: 'bt_u81', role: 'member' },
+    { id: 'bt_m82', orgId: 'bt_o80', userId: 'bt_u82', role: 'member' },
+    { id: 'bt_m83', orgId: 'bt_o80', userId: 'bt_u83', role: 'member' },
+  ]);
+  const rawD = 'bt-invitation-downgrade-'.padEnd(40, 'x');
+  await db.insert(orgInvitations).values({ id: 'bt_inv_d', orgId: 'bt_o80', email: 'joiner@bt-invite.example.test', role: 'member', tokenHash: hashToken(rawD), invitedBy: 'bt_u80', expiresAt: new Date(Date.now() + 86_400_000) });
+  const owner80 = { 'x-user': 'bt_u80', 'x-org': 'bt_o80' };
+  for (let i = 0; i < 6; i++) {
+    const res = await app.inject({ method: 'POST', url: '/v1/orgs/bt_o80/api-keys', payload: { name: `d${i}` }, headers: owner80 });
+    assert.equal(res.statusCode, 201, res.body);
+  }
+
+  // Warm this process's cache with Business, then downgrade the row to Pro behind its back.
+  clearEntitlementCache();
+  assert.equal((await getOrgEntitlement('bt_o80')).limits?.members, null);
+  await db.update(organizations).set({ plan: 'pro' }).where(eq(organizations.id, 'bt_o80'));
+  assert.equal((await getOrgEntitlement('bt_o80')).limits?.members, null, 'the cache still says Business');
+
+  const seats = async () => {
+    const [[row]] = await pool.query('SELECT (SELECT COUNT(*) FROM org_members WHERE org_id = ?) AS members, (SELECT COUNT(*) FROM org_invitations WHERE org_id = ? AND accepted_at IS NULL) AS pending', ['bt_o80', 'bt_o80']) as never as [[{ members: number; pending: number }]];
+    return { members: Number(row.members), pending: Number(row.pending) };
+  };
+  let res = await app.inject({ method: 'POST', url: '/v1/orgs/bt_o80/members/invite', payload: { email: 'late@bt-invite.example.test' }, headers: owner80 });
+  assert.equal(res.statusCode, 402, res.body); assert.equal(res.json().code, 'members_limit');
+  assert.match(res.json().error, /Member limit reached \(3 on the pro plan\)/);
+  res = await app.inject({ method: 'POST', url: `/v1/invitations/${rawD}/accept`, payload: { password: 'password123' } });
+  assert.equal(res.statusCode, 402, res.body); assert.equal(res.json().code, 'members_limit');
+  const [inviteD] = await db.select({ acceptedAt: orgInvitations.acceptedAt }).from(orgInvitations).where(eq(orgInvitations.id, 'bt_inv_d'));
+  assert.equal(inviteD.acceptedAt, null, 'the invitation claim is rolled back');
+  const [[joiner]] = await pool.query('SELECT COUNT(*) AS n FROM users WHERE email = ?', ['joiner@bt-invite.example.test']) as never as [[{ n: number }]];
+  assert.equal(Number(joiner.n), 0, 'no account is created');
+  res = await app.inject({ method: 'POST', url: '/v1/orgs/bt_o80/api-keys', payload: { name: 'd6' }, headers: owner80 });
+  assert.equal(res.statusCode, 402, res.body); assert.equal(res.json().code, 'api_keys_limit');
+  assert.match(res.json().error, /API key limit reached \(5 keys on the pro plan\)/);
+  assert.deepEqual(await seats(), { members: 4, pending: 1 }, 'members already in place stay');
+  ok('downgraded to Pro while this process caches Business: invite, accept and key creation → 402 from the locked row, claim rolled back, existing members kept');
+
+  // Once usage fits the Pro plan again, the same admissions go through.
+  await db.delete(orgMembers).where(inArray(orgMembers.id, ['bt_m82', 'bt_m83']));
+  res = await app.inject({ method: 'POST', url: `/v1/invitations/${rawD}/accept`, payload: { password: 'password123' } });
+  assert.equal(res.statusCode, 201, res.body);
+  assert.deepEqual(await seats(), { members: 3, pending: 0 });
+  res = await app.inject({ method: 'POST', url: '/v1/orgs/bt_o80/members/invite', payload: { email: 'fourth@bt-invite.example.test' }, headers: owner80 });
+  assert.equal(res.statusCode, 402, res.body); assert.equal(res.json().code, 'members_limit', '3 of 3 seats taken');
+  await db.delete(orgMembers).where(eq(orgMembers.id, 'bt_m81'));
+  res = await app.inject({ method: 'POST', url: '/v1/orgs/bt_o80/members/invite', payload: { email: 'fourth@bt-invite.example.test' }, headers: owner80 });
+  assert.equal(res.statusCode, 201, res.body);
+  const keys80 = await db.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.orgId, 'bt_o80'));
+  await db.delete(apiKeys).where(inArray(apiKeys.id, keys80.slice(0, 2).map((k) => k.id)));
+  res = await app.inject({ method: 'POST', url: '/v1/orgs/bt_o80/api-keys', payload: { name: 'd7' }, headers: owner80 });
+  assert.equal(res.statusCode, 201, res.body);
+  ok('once usage fits the Pro plan again, accept, invite and key creation succeed');
+}
+
 /* 26. Self-host: a plan value left on the org row enforces nothing */
 // Migration 0004 copied the old tier into organizations.plan, so an upgraded
 // self-host install can carry `pro` / `business` without any subscription.
@@ -1027,7 +1091,7 @@ await db.insert(organizations).values([
   { id: 'bt_o71', name: 'Legacy canceled', slug: 'bt-legacy-canceled', ownerId: 'bt_u70', plan: 'business', subscriptionStatus: 'canceled' },
 ]);
 await db.insert(assets).values([
-  { id: 'bt_a70', orgId: 'bt_o70', title: 'full', playbackId: 'pb_bt_a70', status: 'ready', storageBytes: 50 * 1024 ** 3 },
+  { id: 'bt_a70', orgId: 'bt_o70', title: 'full', playbackId: 'pb_bt_a70', status: 'ready', storageBytes: 500 * 1024 ** 3 },
   { id: 'bt_a71', orgId: 'bt_o70', title: 'new', playbackId: 'pb_bt_a71' },
   { id: 'bt_a72', orgId: 'bt_o71', title: 'new', playbackId: 'pb_bt_a72' },
   { id: 'bt_a73', orgId: 'bt_o70', title: 'cloud', playbackId: 'pb_bt_a73' },
@@ -1047,7 +1111,7 @@ const [[legacyHeld]] = await pool.query("SELECT COUNT(*) AS n FROM usage_reserva
 assert.equal(Number(legacyHeld.n), 0);
 const [a71] = await db.select().from(assets).where(eq(assets.id, 'bt_a71'));
 assert.equal(a71.status, 'uploaded'); assert.equal(a71.storageBytes, 300 * 1024 ** 3);
-ok('self-host, legacy pro / business plan values (one canceled), 50 GiB stored, minutes exhausted: writes, minutes, source commits and storage all admitted, nothing reserved');
+ok('self-host, legacy pro / business plan values (one canceled), 500 GiB stored, minutes exhausted: writes, minutes, source commits and storage all admitted, nothing reserved');
 // The same rows in cloud mode are refused: the fixture really is past every limit.
 assert.notEqual(await orgWriteRefusal(db, 'bt_o71', { cloud: true }), null);
 assert.equal((await reserveUsage(db, { id: 'encoding:bt_a73', orgId: 'bt_o70', kind: 'encoding', seconds: 1, cloud: true })).ok, false);

@@ -412,6 +412,23 @@ test('get_transcript pages fit the character budget in both formats, and an empt
   assert.match(past.text, /no segment from this point \(1200 in total\)/);
 });
 
+test('get_usage_and_billing: a ceiling without a limit (null) is a valid result, not an output error', async () => {
+  const tool = ALL_TOOLS.find((t) => t.name === 'get_usage_and_billing')!;
+  const limits = { encodingMinutes: 2000, aiMinutes: 2000, storageGb: 2000, apiKeys: 20, members: null, rateLimitPerMin: 600 };
+  const ctx = {
+    principal: oauth('read'), era: 'legacy', app: null, mcp: null,
+    hasRoute: () => true,
+    api: async (_method: string, path: string) => (path.endsWith('/usage')
+      ? { data: { usage: { period: 'month', encodingMinutes: 12, aiMinutes: 0, storageBytes: 5, apiKeys: 1, members: 14, pendingInvitations: 3 }, limits, trial: null } }
+      : { data: { plan: 'business', subscriptionStatus: 'active', currentPeriodEnd: null, cancelAtPeriodEnd: false, graceUntil: null, entitlement: 'active' } }),
+  } as never;
+  const out = await tool.run({}, ctx);
+  assert.deepEqual(out.data.limits, limits);
+  const parsed = z.object(tool.output).safeParse(out.data);
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  assert.equal(z.object(tool.output).safeParse({ ...out.data, limits: { members: 'none' } }).success, false, 'a ceiling is a number or null');
+});
+
 test('retention is resampled to 20 points', () => {
   const curve = Array.from({ length: 101 }, (_, i) => 100 - i);
   const points = retentionPoints(curve);
@@ -433,8 +450,8 @@ test('errors: 402 names the code and the billing page; 403, 404, 409, 429 and 5x
   let f = toFailure(new ApiCallError(402, 'subscription_required', 'subscription_required'), ctx);
   assert.equal(f.status, 402); assert.equal(f.code, 'subscription_required');
   assert.equal(f.url, 'https://app.example.test/settings?tab=billing'); assert.match(f.message, /read-only/); assert.match(f.hint, /do not retry/);
-  f = toFailure(new ApiCallError(402, 'Storage limit reached (50 GB on the pro plan)', 'storage_limit'), ctx);
-  assert.equal(f.message, 'Storage limit reached (50 GB on the pro plan)'); assert.equal(f.code, 'storage_limit');
+  f = toFailure(new ApiCallError(402, 'Storage limit reached (500 GB). Delete videos or upgrade your plan.', 'storage_limit'), ctx);
+  assert.equal(f.message, 'Storage limit reached (500 GB). Delete videos or upgrade your plan.'); assert.equal(f.code, 'storage_limit');
   f = toFailure(new ApiCallError(403, 'x', 'insufficient_access'), { principal: oauth('read') });
   assert.match(f.hint, /View only/);
   f = toFailure(new ApiCallError(403, 'Insufficient permissions'), ctx);

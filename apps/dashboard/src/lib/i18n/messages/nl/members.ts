@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: '{used} van {count} plaats gebruikt',
     other: '{used} van {count} plaatsen gebruikt, inclusief openstaande uitnodigingen',
   },
+  seatsNoLimit: {
+    one: '{count} plaats gebruikt · geen limiet op plaatsen',
+    other: '{count} plaatsen gebruikt, inclusief openstaande uitnodigingen · geen limiet op plaatsen',
+  },
   memberHint: 'Video’s uploaden en beheren, statistieken bekijken en details van API-sleutels zien.',
   adminHint: 'Ook leden uitnodigen en verwijderen en API-sleutels beheren.',
   linkCreated: 'Uitnodigingslink aangemaakt',

@@ -81,6 +81,25 @@ test('API keys: the key wording follows the limit', () => {
   assert.equal(usage('de', de.apiKeys!.keysUsed!, 4, 10), '4 von 10 Schlüsseln verwendet');
 });
 
+test('members without a seat limit: the count alone, worded by it, never "n of m"', () => {
+  const open = (locale: string, count: number, forms: PluralForms = en.members.seatsNoLimit) => {
+    const value = { t: en, locale, setLocale: async () => ({ status: 'superseded', locale }), fmt: createFormatters(locale) };
+    return renderToString(createElement(I18nContext.Provider, { value },
+      createElement(PlanUsage, { count, limit: null, label: en.members.seats, openLabel: forms, warning: 'Limit reached', testId: 'usage' })));
+  };
+  const html = open('en', 12);
+  assert.match(html, /data-testid="usage"[^>]*>12 seats used, including pending invitations · no seat limit</);
+  assert.doesNotMatch(html, / of |progressbar|Limit reached/);
+  assert.match(open('en', 1), />1 seat used · no seat limit</);
+  assert.match(open('en', 1_200), />1,200 seats used/);
+  assert.match(open('fr', 3, fr.members!.seatsNoLimit!), />3 places utilisées, invitations en attente comprises · sans limite de places</);
+  assert.match(open('de', 2, de.members!.seatsNoLimit!), />2 Plätze belegt, einschließlich offener Einladungen · kein Platzlimit</);
+  // Without an open label (API keys), nothing is shown rather than a bogus bar.
+  const value = { t: en, locale: 'en', setLocale: async () => ({ status: 'superseded', locale: 'en' }), fmt: createFormatters('en') };
+  assert.equal(renderToString(createElement(I18nContext.Provider, { value },
+    createElement(PlanUsage, { count: 3, limit: null, label: en.apiKeys.keysUsed, warning: 'x', testId: 'usage' }))), '');
+});
+
 test('a language with more forms gets the one its rules pick for the limit', () => {
   // Lithuanian uses the "one" form for 21 too; Polish has "few" and "many".
   const lt = { one: '{used} iš {count} vietos', few: '{used} iš {count} vietų (few)', other: '{used} iš {count} vietų' };

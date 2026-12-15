@@ -3,7 +3,7 @@
  * and the worker (authoritative checks once the source duration is known).
  * No I/O here — the DB-backed helpers live in apps/api/src/services/usage.ts.
  */
-import { ENTITLEMENT_MODE, PLAN, PLAN_LIMITS, SUBSCRIPTION_STATUS, TRIAL, type EntitlementMode, type PlanLimits } from './constants.js';
+import { ENTITLEMENT_MODE, PLAN, PLAN_LIMITS, SUBSCRIPTION_STATUS, TRIAL, type EntitlementMode, type PlanLimit, type PlanLimits } from './constants.js';
 
 /** Month key of `usage_monthly`: UTC `YYYY-MM`. */
 export function usageMonthKey(date: Date = new Date()): string {
@@ -16,9 +16,36 @@ export function usageResetDate(date: Date = new Date()): string {
   return next.toISOString().slice(0, 10);
 }
 
+/* ─── Limits that may be `null` (no limit) ───────────────── */
+
+/** The stricter of two ceilings; `null` (no limit) loses to any number. */
+export function minLimit(a: PlanLimit, b: PlanLimit): PlanLimit {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
+}
+
+/**
+ * True when `count` things already take every slot of a count limit (API keys,
+ * members), so one more is refused. Never true without a limit.
+ */
+export function countLimitReached(count: number, limit: PlanLimit): boolean {
+  return limit !== null && count >= limit;
+}
+
 /** Bytes allowed by a storage limit expressed in GB (decimal gigabytes, as sold). */
 export function storageLimitBytes(storageGb: number): number {
   return storageGb * 1_000_000_000;
+}
+
+/** True when `bytes` would cross the storage ceiling. Never true without a limit. */
+export function storageWouldExceed(bytes: number, storageGb: PlanLimit): boolean {
+  return storageGb !== null && bytes > storageLimitBytes(storageGb);
+}
+
+/** True when stored bytes have reached the storage ceiling. Never true without a limit. */
+export function storageReached(bytes: number, storageGb: PlanLimit): boolean {
+  return storageGb !== null && bytes >= storageLimitBytes(storageGb);
 }
 
 /** Minutes → seconds for the per-month counters. */
@@ -26,14 +53,14 @@ export function minutesToSeconds(minutes: number): number {
   return minutes * 60;
 }
 
-/** True when the counter has reached the ceiling (nothing more may be started). */
-export function quotaReached(usedSec: number, limitMinutes: number): boolean {
-  return usedSec >= minutesToSeconds(limitMinutes);
+/** True when the counter has reached the ceiling (nothing more may be started). Never without a limit. */
+export function quotaReached(usedSec: number, limitMinutes: PlanLimit): boolean {
+  return limitMinutes !== null && usedSec >= minutesToSeconds(limitMinutes);
 }
 
-/** True when adding `addSec` would push the counter over the ceiling. */
-export function quotaWouldExceed(usedSec: number, addSec: number, limitMinutes: number): boolean {
-  return usedSec + Math.max(0, addSec) > minutesToSeconds(limitMinutes);
+/** True when adding `addSec` would push the counter over the ceiling. Never without a limit. */
+export function quotaWouldExceed(usedSec: number, addSec: number, limitMinutes: PlanLimit): boolean {
+  return limitMinutes !== null && usedSec + Math.max(0, addSec) > minutesToSeconds(limitMinutes);
 }
 
 /** Message stored on a job that was refused for quota reasons. */
@@ -50,7 +77,8 @@ export function isTrialing(subscriptionStatus: string | null | undefined): boole
 
 /**
  * Limits that apply to an org, from its plan and Stripe status: the trial's
- * while `trialing` (never above the chosen plan's own), the plan's otherwise.
+ * while `trialing` (never above the chosen plan's own: a ceiling the plan
+ * leaves open keeps the trial's value), the plan's otherwise.
  * `null` without a known plan (nothing to enforce). Shared by the API
  * pre-checks and the worker's authoritative checks.
  */
@@ -60,11 +88,11 @@ export function limitsForSubscription(plan: string | null | undefined, subscript
   if (!isTrialing(subscriptionStatus)) return planLimits;
   const trial = PLAN_LIMITS[TRIAL];
   return {
-    encodingMinutes: Math.min(trial.encodingMinutes, planLimits.encodingMinutes),
-    aiMinutes: Math.min(trial.aiMinutes, planLimits.aiMinutes),
-    storageGb: Math.min(trial.storageGb, planLimits.storageGb),
-    apiKeys: Math.min(trial.apiKeys, planLimits.apiKeys),
-    members: Math.min(trial.members, planLimits.members),
+    encodingMinutes: minLimit(trial.encodingMinutes, planLimits.encodingMinutes),
+    aiMinutes: minLimit(trial.aiMinutes, planLimits.aiMinutes),
+    storageGb: minLimit(trial.storageGb, planLimits.storageGb),
+    apiKeys: minLimit(trial.apiKeys, planLimits.apiKeys),
+    members: minLimit(trial.members, planLimits.members),
     rateLimitPerMin: Math.min(trial.rateLimitPerMin, planLimits.rateLimitPerMin),
   };
 }
@@ -83,11 +111,11 @@ export function trialQuotaMessage(kind: 'encoding' | 'AI', limitMinutes: number)
  */
 export function minutesQuotaRefusal(
   kind: 'encoding' | 'AI',
-  quota: { usedSec: number; limitMinutes: number; trial: boolean },
+  quota: { usedSec: number; limitMinutes: PlanLimit; trial: boolean },
   addSec: number,
   date: Date = new Date(),
 ): string | null {
-  if (!quotaWouldExceed(quota.usedSec, addSec, quota.limitMinutes)) return null;
+  if (quota.limitMinutes === null || !quotaWouldExceed(quota.usedSec, addSec, quota.limitMinutes)) return null;
   return quota.trial ? trialQuotaMessage(kind, quota.limitMinutes) : quotaMessage(kind, quota.limitMinutes, date);
 }
 

@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Minuty kodowania',
   usageAi: 'Minuty AI',
   usageStorage: 'Przestrzeń dyskowa',
+  noLimit: 'bez limitu',
   usageResets: 'Minuty kodowania i AI resetują się 1. dnia każdego miesiąca.',
   failedCheckout: 'Nie udało się uruchomić płatności',
   failedPortal: 'Nie udało się otworzyć portalu rozliczeń',

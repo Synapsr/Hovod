@@ -14,6 +14,15 @@
  *   --also=eur,gbp        additional currencies, same amount, no conversion
  *   --pro=29 --business=99   monthly amounts, whole units
  *   --dry-run             print what would happen, touch nothing
+ *
+ * Refreshing the product descriptions after the plan limits change:
+ *
+ *   STRIPE_SECRET_KEY=sk_live_... node scripts/setup-stripe.mjs --refresh-descriptions
+ *   STRIPE_SECRET_KEY=sk_live_... node scripts/setup-stripe.mjs --refresh-descriptions --confirm
+ *
+ * Only the `description` of the existing Pro and Business products changes (the
+ * text Checkout shows); their ids, prices, the portal and the webhook stay as
+ * they are. Without --confirm it prints old → new and changes nothing.
  */
 import Stripe from 'stripe';
 import { PLAN, PLAN_LIMITS } from '@hovod/db';
@@ -23,11 +32,14 @@ const arg = (name, fallback) => {
   return hit ? hit.slice(name.length + 3) : fallback;
 };
 const DRY = process.argv.includes('--dry-run');
+const REFRESH = process.argv.includes('--refresh-descriptions');
+const CONFIRM = process.argv.includes('--confirm');
+if (DRY && CONFIRM) fail('--dry-run and --confirm cannot be used together.');
 
 const key = process.env.STRIPE_SECRET_KEY;
 if (!key) fail('STRIPE_SECRET_KEY is required.');
 const appUrl = (process.env.APP_URL || '').replace(/\/+$/, '');
-if (!appUrl) fail('APP_URL is required, e.g. APP_URL=https://app.hovod.dev');
+if (!appUrl && !REFRESH) fail('APP_URL is required, e.g. APP_URL=https://app.hovod.dev');
 
 const primary = arg('currency', 'usd').toLowerCase();
 const extra = arg('also', 'eur').split(',').map((c) => c.trim().toLowerCase()).filter(Boolean).filter((c) => c !== primary);
@@ -46,7 +58,9 @@ const log = (...a) => console.log(' ', ...a);
 function describe(plan) {
   const l = PLAN_LIMITS[plan];
   const name = plan === PLAN.PRO ? 'Pro' : 'Business';
-  return `Hovod Cloud ${name} — ${l.encodingMinutes.toLocaleString('en-US')} encoding minutes, ${l.aiMinutes} AI minutes, ${l.storageGb} GB storage, unlimited streaming, ${l.apiKeys} API keys, ${l.members} team members.`;
+  // `null` in PLAN_LIMITS: the plan sets no limit on that ceiling.
+  const count = (value, unit, open) => (value === null ? open : `${value.toLocaleString('en-US')} ${unit}`);
+  return `Hovod Cloud ${name} — ${count(l.encodingMinutes, 'encoding minutes', 'no encoding limit')}, ${count(l.aiMinutes, 'AI minutes', 'no AI minute limit')}, ${count(l.storageGb, 'GB storage', 'no storage limit')}, unlimited streaming, ${count(l.apiKeys, 'API keys', 'no API key limit')}, ${count(l.members, 'team members', 'no seat limit')}.`;
 }
 
 /** Amounts in the smallest unit, for every configured currency. */
@@ -170,7 +184,35 @@ async function ensureWebhook() {
   return created;
 }
 
+/**
+ * Bring the description of each existing product in line with PLAN_LIMITS.
+ * Prints old → new; updates only with --confirm. Ids and prices are untouched.
+ */
+async function refreshDescriptions() {
+  console.log(`\nHovod Cloud — product descriptions (${live ? 'LIVE' : 'test'} mode)${CONFIRM ? '' : ' [dry run: add --confirm to apply]'}\n`);
+  let pending = 0;
+  for (const plan of [PLAN.PRO, PLAN.BUSINESS]) {
+    const product = await findByMetadata(stripe.products.list({ limit: 100 }), plan);
+    if (!product) { log(`product ${plan}: not found (run the setup without --refresh-descriptions first)`); continue; }
+    const next = describe(plan);
+    if ((product.description ?? '') === next) { log(`product ${plan} (${product.id}): up to date`); continue; }
+    log(`product ${plan} (${product.id}):`);
+    log(`  old: ${product.description ?? '(none)'}`);
+    log(`  new: ${next}`);
+    if (!CONFIRM) { pending += 1; continue; }
+    await stripe.products.update(product.id, { description: next });
+    log('  updated');
+  }
+  if (pending) console.log(`\n  ${pending} description(s) would change. Nothing was changed: run again with --confirm to apply.\n`);
+  else console.log('');
+}
+
 /* ─── Run ──────────────────────────────────────────────────── */
+
+if (REFRESH) {
+  await refreshDescriptions();
+  process.exit(0);
+}
 
 console.log(`\nHovod Cloud — Stripe setup (${live ? 'LIVE' : 'test'} mode)${DRY ? ' [dry run]' : ''}\n`);
 if (live && !DRY && !process.argv.includes('--yes')) {

@@ -21,6 +21,7 @@ const plans: Messages<'plans'> = {
     one: '{count} tiimiliige',
     other: '{count} tiimiliiget',
   },
+  featureNoSeatLimit: 'Kohtade arv pole piiratud',
   featureApiKeys: {
     one: '{count} API-võti',
     other: '{count} API-võtit',

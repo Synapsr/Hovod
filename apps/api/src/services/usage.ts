@@ -4,7 +4,7 @@ import {
   usageMonthly,
   ASSET_STATUS,
   usageMonthKey,
-  storageLimitBytes,
+  storageReached,
   quotaReached,
   quotaMessage,
   trialQuotaMessage,
@@ -111,7 +111,7 @@ export function countLimitMessage(
 /* ─── Limit checks (cloud only; the worker re-checks with the real duration) ─── */
 
 export function storageLimitReached(usage: Pick<OrgUsage, 'storageBytes'>, limits: PlanLimits): boolean {
-  return usage.storageBytes >= storageLimitBytes(limits.storageGb);
+  return storageReached(usage.storageBytes, limits.storageGb);
 }
 
 export function encodingLimitReached(usage: Pick<OrgUsage, 'encodingSec'>, limits: PlanLimits): boolean {
@@ -129,10 +129,10 @@ export async function assertCanStartEncoding(orgId: string, entitlement: Entitle
   const trial = !!entitlement.trial;
   const usage = await getOrgUsage(orgId, new Date(), { trial });
 
-  if (storageLimitReached(usage, limits)) {
+  if (limits.storageGb !== null && storageLimitReached(usage, limits)) {
     throw new LimitError('storage_limit', storageLimitMessage(limits.storageGb, trial));
   }
-  if (encodingLimitReached(usage, limits)) {
+  if (limits.encodingMinutes !== null && encodingLimitReached(usage, limits)) {
     throw new LimitError(
       'encoding_limit',
       trial ? trialQuotaMessage('encoding', limits.encodingMinutes) : quotaMessage('encoding', limits.encodingMinutes),
@@ -146,9 +146,10 @@ export async function assertStorageHeadroom(
   entitlement: Entitlement,
   executor: Pick<MySql2Database, 'select'> = db,
 ): Promise<void> {
-  if (!isCloud || !entitlement.limits) return;
+  const storageGb = entitlement.limits?.storageGb ?? null;
+  if (!isCloud || !entitlement.limits || storageGb === null) return;
   const usage = await getOrgUsage(orgId, new Date(), { trial: !!entitlement.trial }, executor);
   if (storageLimitReached(usage, entitlement.limits)) {
-    throw new LimitError('storage_limit', storageLimitMessage(entitlement.limits.storageGb, !!entitlement.trial));
+    throw new LimitError('storage_limit', storageLimitMessage(storageGb, !!entitlement.trial));
   }
 }

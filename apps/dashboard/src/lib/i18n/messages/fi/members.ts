@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: '{used}/{count} paikka käytössä',
     other: '{used}/{count} paikkaa käytössä, odottavat kutsut mukaan lukien',
   },
+  seatsNoLimit: {
+    one: '{count} paikka käytössä · ei paikkarajaa',
+    other: '{count} paikkaa käytössä, odottavat kutsut mukaan lukien · ei paikkarajaa',
+  },
   memberHint: 'Videoiden lähetys ja hallinta, analytiikan katselu ja API-avainten tietojen näkeminen.',
   adminHint: 'Lisäksi jäsenten kutsuminen ja poistaminen sekä API-avainten hallinta.',
   linkCreated: 'Kutsulinkki luotu',

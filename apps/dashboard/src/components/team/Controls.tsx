@@ -48,12 +48,16 @@ export function QueryBlock<T>({ query, error, children }: {
 
 /**
  * "3 of 5 seats used": `label` is chosen by the plan's limit (`{count}`) and
- * also names the current use (`{used}`).
+ * also names the current use (`{used}`). Without a limit (`null`), `openLabel`
+ * gives the count alone, chosen by it ("12 seats used · no seat limit").
  */
-export function PlanUsage({ count, limit, label, warning, testId }: {
-  count: number; limit: number; label: PluralForms; warning: string; testId: string;
+export function PlanUsage({ count, limit, label, openLabel, warning, testId }: {
+  count: number; limit: number | null; label: PluralForms; openLabel?: PluralForms; warning: string; testId: string;
 }) {
   const { fmt } = useT();
+  if (limit === null) {
+    return openLabel ? <p data-testid={testId} className="text-sm text-fg-muted">{fmt.plural(count, openLabel)}</p> : null;
+  }
   const full = count >= limit;
   return (
     <div data-testid={testId} className="max-w-sm space-y-2">

@@ -64,3 +64,57 @@ export function detectHardware(): HardwareInfo {
     memSource: cgroupMem !== null ? 'cgroup-v2' : 'os',
   };
 }
+
+/**
+ * Memory budgeted per concurrent transcode job. A 4K source peaks at about
+ * 2 GB (decoder frames, x264 lookahead and the Node process), so 2.25 GiB
+ * leaves headroom for concurrent 4K jobs on a small instance.
+ */
+export const MEM_PER_JOB_GIB = 2.25;
+
+/** Memory kept for the OS and the Node.js process itself. */
+export const RESERVED_MEM_GIB = 1;
+
+/** FFmpeg x264 sweet spot is ~4 threads; beyond that, diminishing returns. */
+export const IDEAL_THREADS_PER_JOB = 4;
+
+export interface WorkerConfigOverrides {
+  concurrency?: number;
+  ffmpegThreads?: number;
+  dbPoolSize?: number;
+}
+
+export interface WorkerConfig {
+  concurrency: number;
+  ffmpegThreads: number;
+  dbPoolSize: number;
+  cpuCores: number;
+  totalMemGB: number;
+}
+
+/**
+ * Concurrency, FFmpeg threads and DB pool size from the CPU / RAM budget:
+ * as many jobs as both the memory budget and the CPU allow (at least one),
+ * unless overridden.
+ */
+export function computeWorkerConfig(
+  hardware: Pick<HardwareInfo, 'cpuCores' | 'totalMemBytes'>,
+  overrides: WorkerConfigOverrides = {},
+): WorkerConfig {
+  const cpuCores = hardware.cpuCores;
+  const totalMemGB = hardware.totalMemBytes / (1024 ** 3);
+  const availableMemGB = Math.max(1, totalMemGB - RESERVED_MEM_GIB);
+  const idealThreadsPerJob = Math.min(IDEAL_THREADS_PER_JOB, cpuCores);
+
+  const memBasedConcurrency = Math.floor(availableMemGB / MEM_PER_JOB_GIB);
+  const cpuBasedConcurrency = Math.floor(cpuCores / idealThreadsPerJob);
+
+  const concurrency = overrides.concurrency
+    ?? Math.max(1, Math.min(memBasedConcurrency, cpuBasedConcurrency));
+  const ffmpegThreads = overrides.ffmpegThreads
+    ?? Math.max(1, Math.floor(cpuCores / concurrency));
+  const dbPoolSize = overrides.dbPoolSize
+    ?? Math.max(5, concurrency * 2 + 2);
+
+  return { concurrency, ffmpegThreads, dbPoolSize, cpuCores, totalMemGB };
+}

@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Kodavimo minutės',
   usageAi: 'DI minutės',
   usageStorage: 'Saugykla',
+  noLimit: 'be apribojimų',
   usageResets: 'Kodavimo ir DI minučių limitai atnaujinami kiekvieno mėnesio 1 dieną.',
   failedCheckout: 'Nepavyko pradėti mokėjimo',
   failedPortal: 'Nepavyko atidaryti atsiskaitymų portalo',

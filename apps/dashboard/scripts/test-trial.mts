@@ -128,8 +128,8 @@ after(async () => {
 });
 
 const plans = [
-  { id: 'pro', name: 'Pro', amount: 29, currency: 'eur', limits: { storageGb: 100, encodingMinutes: 2000, aiMinutes: 500, apiKeys: 10, members: 5 } },
-  { id: 'business', name: 'Business', amount: 99, currency: 'eur', limits: { storageGb: 500, encodingMinutes: 10000, aiMinutes: 2000, apiKeys: 50, members: 20 } },
+  { id: 'pro', name: 'Pro', amount: 29, currency: 'eur', limits: { storageGb: 500, encodingMinutes: 500, aiMinutes: 500, apiKeys: 5, members: 3, rateLimitPerMin: 300 } },
+  { id: 'business', name: 'Business', amount: 99, currency: 'eur', limits: { storageGb: 2000, encodingMinutes: 2000, aiMinutes: 2000, apiKeys: 20, members: null, rateLimitPerMin: 600 } },
 ];
 
 test('plan cards show the trial line on every plan when a trial is offered, and nothing otherwise', () => {
@@ -143,6 +143,33 @@ test('plan cards show the trial line on every plan when a trial is offered, and 
   for (const none of [undefined, null, 0]) assert.doesNotMatch(card(none), /plan-trial/, String(none));
 });
 
+test('plan cards say "No seat limit" for a plan without a member limit', () => {
+  const html = renderToString(createElement(PlanCards, { plans, selected: 'pro', onSelect: () => {}, ctaLabel: en.plans.selectPlan }));
+  assert.match(html, />3 team members</);
+  assert.match(html, />2,000 GB of storage</);
+  assert.match(html, />No seat limit</);
+  assert.doesNotMatch(html, /null team members/);
+});
+
+test('the Billing tab shows the use alone for a ceiling without a limit', () => {
+  const me = {
+    user: { id: 'u1', email: 'owner@example.test', name: 'Owner', emailVerified: true },
+    cloud: true,
+    org: {
+      id: 'o1', name: 'Acme', slug: 'acme', role: 'owner', plan: 'business',
+      subscriptionStatus: 'active', currentPeriodEnd: '2027-01-27T10:00:00Z',
+      cancelAtPeriodEnd: false, graceUntil: null, entitlement: 'active', trial: null,
+    },
+    limits: { storageGb: null, encodingMinutes: 2000, aiMinutes: 2000, apiKeys: 20, members: null },
+    usage: { period: 'month', encodingMinutes: 412, aiMinutes: 23, storageBytes: 31_500_000_000 },
+  };
+  const html = renderToString(createElement(SubscriptionCard, { me, portal: { mutate: () => {}, isPending: false } }));
+  assert.match(html, /412<!-- --> \/ <!-- -->2,000<!-- --> <!-- -->min/);
+  assert.match(html, /32<!-- --> <!-- -->GB<!-- --> · <!-- -->no limit/);
+  assert.equal(html.match(/rounded-full transition-all/g)?.length, 2, 'no bar for the open ceiling');
+  assert.equal(html.match(/bg-surface-raised rounded-full/g)?.length, 2, 'no empty track either');
+});
+
 test('the Billing tab names the trial end and the trial quotas while the subscription is trialing', () => {
   const me = (trial: { endsAt: string } | null) => ({
     user: { id: 'u1', email: 'owner@example.test', name: 'Owner', emailVerified: true },
@@ -152,7 +179,7 @@ test('the Billing tab names the trial end and the trial quotas while the subscri
       subscriptionStatus: trial ? 'trialing' : 'active', currentPeriodEnd: '2027-01-27T10:00:00Z',
       cancelAtPeriodEnd: false, graceUntil: null, entitlement: 'active', trial,
     },
-    limits: { storageGb: 10, encodingMinutes: 120, aiMinutes: 60, apiKeys: 2, members: 2 },
+    limits: { storageGb: 25, encodingMinutes: 120, aiMinutes: 60, apiKeys: 2, members: 2, rateLimitPerMin: 300 },
     usage: { period: trial ? 'trial' : 'month', encodingMinutes: 12, aiMinutes: 0, storageBytes: 1_000_000_000 },
   });
   const portal = { mutate: () => {}, isPending: false };

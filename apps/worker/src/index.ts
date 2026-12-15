@@ -26,7 +26,7 @@ import { env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
 import { startMaintenance } from './maintenance.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
-import { detectHardware } from './hardware.js';
+import { computeWorkerConfig, detectHardware } from './hardware.js';
 import { ensureFreeSpace, sweepStaleJobDirs, JOB_DIR_PREFIX } from './scratch.js';
 import { s3, uploadDirectory, uploadFiles, publicAcl } from './s3.js';
 import { generateThumbnails } from './thumbnails.js';
@@ -69,32 +69,15 @@ function sanitizeErrorMessage(error: unknown): string {
 
 /* ─── Hardware-adaptive configuration ─────────────────────── */
 
-function computeWorkerConfig() {
-  const hardware = detectHardware();
-  const cpuCores = hardware.cpuCores;
-  const totalMemGB = hardware.totalMemBytes / (1024 ** 3);
-  // Reserve 1 GB for OS + Node.js overhead
-  const availableMemGB = Math.max(1, totalMemGB - 1);
-
-  // Each FFmpeg job uses ~1–1.5 GB (decoder + encoder buffers + Node overhead)
-  const MEM_PER_JOB_GB = 1.5;
-  // FFmpeg x264 sweet spot is ~4 threads; beyond that, diminishing returns
-  const idealThreadsPerJob = Math.min(4, cpuCores);
-
-  const memBasedConcurrency = Math.floor(availableMemGB / MEM_PER_JOB_GB);
-  const cpuBasedConcurrency = Math.floor(cpuCores / idealThreadsPerJob);
-
-  const concurrency = env.WORKER_CONCURRENCY
-    ?? Math.max(1, Math.min(memBasedConcurrency, cpuBasedConcurrency));
-  const ffmpegThreads = env.FFMPEG_THREADS
-    ?? Math.max(1, Math.floor(cpuCores / concurrency));
-  const dbPoolSize = env.DB_POOL_SIZE
-    ?? Math.max(5, concurrency * 2 + 2);
-
-  return { concurrency, ffmpegThreads, dbPoolSize, cpuCores, totalMemGB, hardware };
-}
-
-const workerConfig = computeWorkerConfig();
+const hardware = detectHardware();
+const workerConfig = {
+  ...computeWorkerConfig(hardware, {
+    concurrency: env.WORKER_CONCURRENCY,
+    ffmpegThreads: env.FFMPEG_THREADS,
+    dbPoolSize: env.DB_POOL_SIZE,
+  }),
+  hardware,
+};
 const workDir = path.resolve(env.WORK_DIR ?? os.tmpdir());
 
 console.log('[worker] Hardware-adaptive config:');

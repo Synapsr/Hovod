@@ -21,6 +21,7 @@ const plans: Messages<'plans'> = {
     one: '{count} teammedlem',
     other: '{count} teammedlemmar',
   },
+  featureNoSeatLimit: 'Ingen platsgräns',
   featureApiKeys: {
     one: '{count} API-nyckel',
     other: '{count} API-nycklar',

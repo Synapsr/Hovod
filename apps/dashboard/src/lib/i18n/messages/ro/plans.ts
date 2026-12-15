@@ -25,6 +25,7 @@ const plans: Messages<'plans'> = {
     few: '{count} membri ai echipei',
     other: '{count} de membri ai echipei',
   },
+  featureNoSeatLimit: 'Fără limită de locuri',
   featureApiKeys: {
     one: '{count} cheie API',
     few: '{count} chei API',

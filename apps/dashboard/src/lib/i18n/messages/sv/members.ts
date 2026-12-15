@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: '{used} av {count} plats används',
     other: '{used} av {count} platser används, inklusive väntande inbjudningar',
   },
+  seatsNoLimit: {
+    one: '{count} plats används · ingen platsgräns',
+    other: '{count} platser används, inklusive väntande inbjudningar · ingen platsgräns',
+  },
   memberHint: 'Ladda upp och hantera videor, se statistik och se information om API-nycklar.',
   adminHint: 'Även bjuda in och ta bort medlemmar och hantera API-nycklar.',
   linkCreated: 'Inbjudningslänken har skapats',

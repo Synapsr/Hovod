@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Minúty kódovania',
   usageAi: 'Minúty AI',
   usageStorage: 'Úložisko',
+  noLimit: 'bez obmedzenia',
   usageResets: 'Minúty kódovania a AI sa obnovujú 1. dňa každého mesiaca.',
   failedCheckout: 'Nepodarilo sa spustiť platbu',
   failedPortal: 'Nepodarilo sa otvoriť fakturačný portál',

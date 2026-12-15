@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: 'Kasutatud kohti: {used}/{count}',
     other: 'Kasutatud kohti koos ootel kutsetega: {used}/{count}',
   },
+  seatsNoLimit: {
+    one: 'Kasutatud kohti: {count} · kohtade arv pole piiratud',
+    other: 'Kasutatud kohti koos ootel kutsetega: {count} · kohtade arv pole piiratud',
+  },
   memberHint: 'Videote üleslaadimine ja haldamine, analüütika ja API-võtmete andmete vaatamine.',
   adminHint: 'Lisaks liikmete kutsumine ja eemaldamine ning API-võtmete haldamine.',
   linkCreated: 'Kutselink loodud',

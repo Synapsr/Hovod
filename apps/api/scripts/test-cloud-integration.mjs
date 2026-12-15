@@ -600,7 +600,7 @@ await resetDb('hovod_it_selfhost');
     // organizations.plan (migration 0004) and has no subscription: no plan limit
     // may apply in self-host, whatever is stored.
     await mysqlExec(dbUrl('hovod_it_selfhost'), "UPDATE organizations SET plan = 'pro' WHERE id = ?", [orgId]);
-    await mysqlExec(dbUrl('hovod_it_selfhost'), "INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itlegacyfull', ?, 'full', 'itlegacyfullpb', 'ready', ?)", [orgId, 50 * 1024 ** 3]);
+    await mysqlExec(dbUrl('hovod_it_selfhost'), "INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itlegacyfull', ?, 'full', 'itlegacyfullpb', 'ready', ?)", [orgId, 600 * 1024 ** 3]);
     await mysqlExec(dbUrl('hovod_it_selfhost'), 'INSERT INTO usage_monthly (org_id, month, encoding_sec, ai_sec) VALUES (?, ?, ?, ?)', [orgId, new Date().toISOString().slice(0, 7), 100_000 * 60, 100_000 * 60]);
     const [legacyOrg] = await mysqlQuery(dbUrl('hovod_it_selfhost'), 'SELECT plan FROM organizations WHERE id = ?', [orgId]);
     assert.equal(legacyOrg.plan, 'pro');
@@ -629,7 +629,7 @@ await resetDb('hovod_it_selfhost');
     const legacyPart = await fetch(r.json.data.url, { method: 'PUT', body: new Uint8Array(2048) });
     r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/complete`, { uploadId: legacyUploadId, parts: [{ PartNumber: 1, ETag: legacyPart.headers.get('etag') }] }, freshToken);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    ok('legacy `pro` plan value, 50 GiB stored, minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
+    ok('legacy `pro` plan value, 600 GiB stored (above the 500 GB Pro cap), minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
 
     // The worker's maintenance sweep runs in self-host too, where the bucket is
     // often shared: only this installation's abandoned uploads may go.
@@ -1014,8 +1014,11 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     let r = await api(port, 'GET', '/v1/config');
     assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.emailEnabled, true);
     assert.deepEqual(r.json.data.plans.map((x) => x.id), ['pro', 'business']); assert.equal(r.json.data.plans[0].limits.encodingMinutes, 500);
+    assert.equal(r.json.data.plans[0].limits.storageGb, 500); assert.equal(r.json.data.plans[0].limits.members, 3);
+    assert.equal(r.json.data.plans[1].limits.storageGb, 2000); assert.equal(r.json.data.plans[1].limits.aiMinutes, 2000);
+    assert.equal(r.json.data.plans[1].limits.members, null, 'Business sets no member limit');
     ok('/v1/config → cloud:true, plans:[pro, business], emailEnabled:true');
-    assert.equal(r.json.data.trial.days, 14); assert.equal(r.json.data.trial.limits.encodingMinutes, 120); assert.equal(r.json.data.trial.limits.storageGb, 10);
+    assert.equal(r.json.data.trial.days, 14); assert.equal(r.json.data.trial.limits.encodingMinutes, 120); assert.equal(r.json.data.trial.limits.storageGb, 25);
     ok('/v1/config → trial { days: 14, limits } (STRIPE_TRIAL_DAYS default)');
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'cloud@example.test', password: 'password123', name: 'Cloud' });
@@ -1028,7 +1031,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     r = await api(port, 'POST', '/v1/auth/login', { email: 'cloud@example.test', password: 'password123' });
     assert.equal(r.status, 200); const token = r.json.data.token; ok('login works for the pending org');
     r = await api(port, 'GET', '/v1/auth/me', undefined, token);
-    assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.org.entitlement, 'pending'); assert.equal(r.json.data.org.plan, 'pro'); assert.equal(r.json.data.limits.storageGb, 50);
+    assert.equal(r.json.data.cloud, true); assert.equal(r.json.data.org.entitlement, 'pending'); assert.equal(r.json.data.org.plan, 'pro'); assert.equal(r.json.data.limits.storageGb, 500);
     ok('/v1/auth/me → entitlement:pending, plan:pro, limits of pro');
     assert.equal(r.json.data.org.trialAvailable, true); assert.equal(r.json.data.org.trial, null); assert.equal(r.json.data.usage.period, 'month');
     ok('/v1/auth/me (pending, never subscribed) → trialAvailable:true, trial:null');
@@ -1092,6 +1095,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     const tokenA = r.json.data.token;
     r = await api(port, 'GET', '/v1/auth/me', undefined, tokenA);
     assert.equal(r.json.data.org.entitlement, 'active'); assert.equal(r.json.data.limits.apiKeys, 20);
+    assert.equal(r.json.data.limits.members, null); ok('/v1/auth/me on business → limits.members: null (no member limit)');
     r = await api(port, 'POST', '/v1/assets', { title: 'ok' }, tokenA);
     assert.equal(r.status, 201); ok('active org: POST /v1/assets → 201');
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, tokenA);
@@ -1099,10 +1103,15 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     r = await api(port, 'POST', '/v1/billing/portal', {}, tokenA);
     assert.equal(r.status, 502); ok('portal with a customer id reaches Stripe → 502 with the fake key');
 
-    // storage limit: 50 GB of storage_bytes on the business org (250 GB) → fine; bump to 300 GB → 402 storage_limit
-    await c.query("UPDATE assets SET storage_bytes = 300000000000 WHERE org_id = ?", [o2.id]);
+    // storage limit: 1,999 GB of storage_bytes on the business org (2,000 GB) → fine; 2,000 GB → 402 storage_limit
+    await c.query("UPDATE assets SET storage_bytes = 1999000000000 WHERE org_id = ?", [o2.id]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'fits' }, tokenA);
+    assert.equal(r.status, 201); ok('1,999 GB stored on business (2,000 GB) → POST /v1/assets 201');
+    await c.query("DELETE FROM assets WHERE id = ?", [r.json.data.id]);
+    await c.query("UPDATE assets SET storage_bytes = 2000000000000 WHERE org_id = ?", [o2.id]);
     r = await api(port, 'POST', '/v1/assets', { title: 'too big' }, tokenA);
-    assert.equal(r.status, 402); assert.equal(r.json.code, 'storage_limit'); ok('storage over the plan → 402 { code: storage_limit }');
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'storage_limit'); assert.match(r.json.error, /\(2000 GB\)/);
+    ok('storage over the plan → 402 { code: storage_limit }');
     await c.query("UPDATE assets SET storage_bytes = 0 WHERE org_id = ?", [o2.id]);
     await c.query("INSERT INTO usage_monthly (org_id, month, encoding_sec) VALUES (?, ?, 2000*60)", [o2.id, new Date().toISOString().slice(0, 7)]);
     r = await api(port, 'POST', '/v1/assets', { title: 'no minutes' }, tokenA);
@@ -1181,7 +1190,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
 
     // Over the storage ceiling: refused, nothing kept.
     const [[stored]] = await c.query('SELECT COALESCE(SUM(storage_bytes), 0) AS s FROM assets WHERE org_id = ?', [o2.id]);
-    await c.query("INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itfill', ?, 'fill', 'itfillpb', 'ready', ?)", [o2.id, 250_000_000_000 - Number(stored.s) - 500]);
+    await c.query("INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itfill', ?, 'fill', 'itfillpb', 'ready', ?)", [o2.id, 2_000_000_000_000 - Number(stored.s) - 500]);
     r = await api(port, 'POST', '/v1/assets', { title: 'over' }, tokenA);
     const over = r.json.data.id;
     r = await api(port, 'POST', `/v1/assets/${over}/upload-url`, {}, tokenA);
@@ -1259,13 +1268,19 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
       await removeForeign(foreignObjects, foreignUploads);
     }
 
-    // members limit (business: 10) — fill with pending invitations
-    for (let i = 0; i < 9; i++) {
+    // No member limit on business: well past the former 10 seats, invitations and accepts go through.
+    let seatInvite;
+    for (let i = 0; i < 12; i++) {
       r = await api(port, 'POST', `/v1/orgs/${o2.id}/members/invite`, { email: `m${i}@example.test` }, tokenA);
-      assert.equal(r.status, 201);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+      seatInvite = r.json.data.inviteUrl.split('/invite/')[1];
     }
-    r = await api(port, 'POST', `/v1/orgs/${o2.id}/members/invite`, { email: 'm9@example.test' }, tokenA);
-    assert.equal(r.status, 402); assert.equal(r.json.code, 'members_limit'); ok('11th seat (1 member + 9 invitations + 1) → 402 members_limit');
+    ok('13 seats on business (1 member + 12 invitations) → every invite 201, no members_limit');
+    r = await api(port, 'POST', `/v1/invitations/${seatInvite}/accept`, { password: 'password123', name: 'Seat' });
+    assert.equal(r.status, 201, JSON.stringify(r.json)); ok('accepting an invitation with 13 seats taken on business → 201');
+    r = await api(port, 'GET', `/v1/orgs/${o2.id}/usage`, undefined, tokenA);
+    assert.equal(r.json.data.limits.members, null); assert.equal(r.json.data.usage.members, 2); assert.equal(r.json.data.usage.pendingInvitations, 11);
+    ok('GET /v1/orgs/:id/usage on business → limits.members: null, 2 members, 11 pending');
     r = await api(port, 'GET', `/v1/orgs/${o2.id}/invitations`, undefined, tokenA);
     const inv = r.json.data[0];
     r = await api(port, 'DELETE', `/v1/orgs/${o2.id}/invitations/${inv.id}`, undefined, tokenA);
@@ -1276,6 +1291,35 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     }
     r = await api(port, 'POST', `/v1/orgs/${o2.id}/api-keys`, { name: 'k20' }, tokenA);
     assert.equal(r.status, 402); assert.equal(r.json.code, 'api_keys_limit'); ok('21st API key on business → 402 api_keys_limit');
+
+    // Pro: 3 seats, 500 GB.
+    r = await api(port, 'POST', '/v1/auth/signup', { email: 'pro@example.test', password: 'password123', name: 'Pro', plan: 'pro' });
+    assert.equal(r.status, 502);
+    const [[o4]] = await c.query("SELECT o.id FROM organizations o JOIN users u ON u.id = o.owner_id WHERE u.email = 'pro@example.test'");
+    await c.query("UPDATE organizations SET subscription_status = 'active', stripe_customer_id = 'cus_pro', stripe_subscription_id = 'sub_pro' WHERE id = ?", [o4.id]);
+    r = await api(port, 'POST', '/v1/auth/login', { email: 'pro@example.test', password: 'password123' });
+    const tokenP = r.json.data.token;
+    r = await api(port, 'GET', '/v1/auth/me', undefined, tokenP);
+    assert.deepEqual(r.json.data.limits, { encodingMinutes: 500, aiMinutes: 500, storageGb: 500, apiKeys: 5, members: 3, rateLimitPerMin: 300 });
+    ok('/v1/auth/me on pro → 500 encoding min, 500 AI min, 500 GB, 5 keys, 3 members');
+    for (let i = 0; i < 2; i++) {
+      r = await api(port, 'POST', `/v1/orgs/${o4.id}/members/invite`, { email: `p${i}@example.test` }, tokenP);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+    }
+    r = await api(port, 'POST', `/v1/orgs/${o4.id}/members/invite`, { email: 'p2@example.test' }, tokenP);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'members_limit');
+    assert.equal(r.json.error, 'Member limit reached (3 on the pro plan). Remove a member, revoke an invitation or upgrade.');
+    ok('4th seat on pro (1 member + 2 invitations + 1) → 402 members_limit');
+    r = await api(port, 'POST', '/v1/assets', { title: 'pro storage' }, tokenP);
+    assert.equal(r.status, 201);
+    const proStored = r.json.data.id;
+    await c.query("UPDATE assets SET storage_bytes = 499000000000 WHERE id = ?", [proStored]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'pro fits' }, tokenP);
+    assert.equal(r.status, 201); ok('499 GB stored on pro (500 GB) → POST /v1/assets 201');
+    await c.query("UPDATE assets SET storage_bytes = 500000000000 WHERE id = ?", [proStored]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'pro too big' }, tokenP);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'storage_limit'); assert.match(r.json.error, /\(500 GB\)/);
+    ok('500 GB stored on pro → 402 storage_limit');
 
     // Free trial: a third org flipped to trialing in the DB (business plan, 14 days left).
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'trial@example.test', password: 'password123', name: 'Trial', plan: 'business' });
@@ -1293,12 +1337,26 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.json.data.org.entitlement, 'active'); assert.equal(r.json.data.org.plan, 'business');
     assert.equal(r.json.data.org.trial.endsAt, trialEnd.toISOString());
     assert.equal(r.json.data.org.trialAvailable, false);
-    assert.deepEqual(r.json.data.limits, { encodingMinutes: 120, aiMinutes: 60, storageGb: 10, apiKeys: 2, members: 2, rateLimitPerMin: 300 });
+    assert.deepEqual(r.json.data.limits, { encodingMinutes: 120, aiMinutes: 60, storageGb: 25, apiKeys: 2, members: 2, rateLimitPerMin: 300 });
     assert.equal(r.json.data.usage.period, 'trial');
     ok('trialing org: /me → active, trial.endsAt, trial limits, usage over the trial');
     r = await api(port, 'GET', `/v1/orgs/${o3.id}/usage`, undefined, tokenT);
-    assert.equal(r.json.data.trial.endsAt, trialEnd.toISOString()); assert.equal(r.json.data.limits.storageGb, 10);
+    assert.equal(r.json.data.trial.endsAt, trialEnd.toISOString()); assert.equal(r.json.data.limits.storageGb, 25);
+    assert.equal(r.json.data.limits.members, 2, 'the trial caps seats although Business sets no member limit');
     ok('GET /v1/orgs/:id/usage → trial + trial limits');
+    r = await api(port, 'POST', `/v1/orgs/${o3.id}/members/invite`, { email: 't0@example.test' }, tokenT);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    r = await api(port, 'POST', `/v1/orgs/${o3.id}/members/invite`, { email: 't1@example.test' }, tokenT);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'members_limit');
+    assert.equal(r.json.error, 'Free-trial member limit reached (2, pending invitations included). This is a free-trial limit: start your paid subscription now to lift it.');
+    ok('3rd seat during a business trial → 402 members_limit worded for the trial');
+    r = await api(port, 'POST', '/v1/assets', { title: 'trial storage' }, tokenT);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    await c.query("UPDATE assets SET storage_bytes = 25000000000 WHERE id = ?", [r.json.data.id]);
+    r = await api(port, 'POST', '/v1/assets', { title: 'trial too big' }, tokenT);
+    assert.equal(r.status, 402); assert.equal(r.json.code, 'storage_limit'); assert.match(r.json.error, /^Free-trial storage limit reached \(25 GB\)/);
+    ok('25 GB stored during the trial → 402 storage_limit worded for the trial');
+    await c.query("UPDATE assets SET storage_bytes = 0 WHERE org_id = ?", [o3.id]);
     for (let i = 0; i < 2; i++) {
       r = await api(port, 'POST', `/v1/orgs/${o3.id}/api-keys`, { name: `t${i}` }, tokenT);
       assert.equal(r.status, 201, JSON.stringify(r.json));

@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Kodeerimisminutid',
   usageAi: 'Tehisintellekti minutid',
   usageStorage: 'Salvestusruum',
+  noLimit: 'piiranguta',
   usageResets: 'Kodeerimise ja tehisintellekti minutid lähtestatakse iga kuu 1. päeval.',
   failedCheckout: 'Maksmist ei saanud alustada',
   failedPortal: 'Arveldusportaali ei saanud avada',

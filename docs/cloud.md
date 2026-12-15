@@ -48,6 +48,18 @@ Options: `--currency=usd --also=eur --pro=29 --business=99`. Two things it
 cannot do for you: declaring your Stripe Tax registrations, and setting dunning
 to *cancel after all retries fail* (§5) — both are dashboard-only.
 
+**When `PLAN_LIMITS` changes (release step).** Re-running the setup reuses the
+existing products as they are, so the description Checkout shows keeps the old
+limits. Refresh it once per Stripe account (test, then live) when the release
+that changes the limits is deployed:
+
+```bash
+# prints old → new for each product, changes nothing:
+STRIPE_SECRET_KEY=sk_live_… node scripts/setup-stripe.mjs --refresh-descriptions
+# applies it: only the product descriptions change, ids and prices stay
+STRIPE_SECRET_KEY=sk_live_… node scripts/setup-stripe.mjs --refresh-descriptions --confirm
+```
+
 **Signup link.** The site links to `/signup?plan=pro&cur=EUR&lang=fr&src=pricing&placement=card`.
 `plan` preselects the plan, `lang` sets the interface language, and `cur` shows
 the prices in that currency and is passed to Checkout, but only when every plan's
@@ -132,20 +144,20 @@ Defined in `packages/db/src/constants.ts` (`PLAN_LIMITS`):
 | | Pro | Business | Free trial (`PLAN_LIMITS.trial`) |
 |---|---|---|---|
 | Encoding | 500 min / month | 2 000 min / month | 120 min for the whole trial |
-| AI (transcription) | 50 min / month | 500 min / month | 60 min for the whole trial (50 on a Pro trial) |
-| Storage | 50 GB | 250 GB | 10 GB |
+| AI (transcription) | 500 min / month | 2 000 min / month | 60 min for the whole trial |
+| Storage | 500 GB | 2 000 GB | 25 GB |
 | API keys | 5 | 20 | 2 |
-| Members (incl. pending invitations) | 3 | 10 | 2 |
+| Members (incl. pending invitations) | 3 | no limit | 2 |
 | API rate limit | 300 req / min | 600 req / min | 300 req / min |
 
-The trial column applies while the subscription is `trialing`, whatever plan was picked, capped by that plan's own limits (`limitsForSubscription()` in `packages/db/src/usage.ts`, shared by the API and the worker).
+The trial column applies while the subscription is `trialing`, whatever plan was picked, capped by that plan's own limits (`limitsForSubscription()` in `packages/db/src/usage.ts`, shared by the API and the worker). A ceiling is `null` in `PLAN_LIMITS` when the plan sets no limit on it (Business members): nothing is counted against it, `/v1/config`, `/v1/auth/me` and `/v1/orgs/:id/usage` return `null` for it, and the dashboard shows the use alone ("12 seats used · no seat limit"). The trial still caps it: a Business trial has 2 seats.
 
 Where they are enforced:
 
 - **API, cheap pre-checks** — `POST /v1/assets` and `POST /v1/assets/:id/process` answer `402 { code: 'storage_limit' | 'encoding_limit' }`; API key / invitation creation answer `402 { code: 'api_keys_limit' | 'members_limit' }`.
 - **Worker, authoritative** — after probing the source it fails the job with `Monthly encoding quota reached (500 min). Resets on YYYY-MM-01.` when the duration would cross the ceiling; the AI phase is skipped (asset stays ready) with the same kind of message when the AI budget is exhausted.
 - **Counters** — `usage_monthly` (UTC `YYYY-MM`, seconds) is written by the worker; storage is `SUM(assets.storage_bytes)` per org. `GET /v1/auth/me` and `GET /v1/orgs/:id/usage` expose them.
-- **Atomic under concurrency** — every admission locks the organization row. The worker reserves a job's seconds (`usage_reservations`) after probing, counting recorded usage *and* other jobs' reservations, settles them once on success (in the month the job was admitted) and releases them on failure; a reservation stops counting after 24 h, and the worker's hourly maintenance deletes it a week later (never an admission, so organizations never contend for the same index gap). Storage is claimed the same way: an uploaded source counts as soon as the upload completes (`upload-complete`, `multipart/complete`, direct `PUT`), in one transaction that locks the org and the asset, checks the asset is still `created`, measures the stored object and moves it to `uploaded` — refused with `402 storage_limit` and deleted when it does not fit, `409` and unchanged when it already has a source. A presigned `PUT` lands in a staging object that is copied to a key no URL can write; unconfirmed staging objects (6 h) and unfinished multipart uploads (7 days) are removed by the same maintenance. The renditions, then the AI outputs, are checked against the limit before anything is published. API keys and invitations are counted and inserted under the same lock (reads under the lock, writes by primary key), and accepting an invitation revalidates it under the lock — an invitation that expired meanwhile is refused and nothing is created — and checks the member limit again. A transaction that touches only the database is retried a few times when InnoDB picks it as a deadlock victim.
+- **Atomic under concurrency** — every admission locks the organization row. The worker reserves a job's seconds (`usage_reservations`) after probing, counting recorded usage *and* other jobs' reservations, settles them once on success (in the month the job was admitted) and releases them on failure; a reservation stops counting after 24 h, and the worker's hourly maintenance deletes it a week later (never an admission, so organizations never contend for the same index gap). Storage is claimed the same way: an uploaded source counts as soon as the upload completes (`upload-complete`, `multipart/complete`, direct `PUT`), in one transaction that locks the org and the asset, checks the asset is still `created`, measures the stored object and moves it to `uploaded` — refused with `402 storage_limit` and deleted when it does not fit, `409` and unchanged when it already has a source. A presigned `PUT` lands in a staging object that is copied to a key no URL can write; unconfirmed staging objects (6 h) and unfinished multipart uploads (7 days) are removed by the same maintenance. The renditions, then the AI outputs, are checked against the limit before anything is published. API keys and invitations are counted and inserted under the same lock (reads under the lock, writes by primary key), against the plan read from the locked organization row rather than the 30-second entitlement cache, so a plan change made through another API process applies at once; accepting an invitation revalidates it under the lock — an invitation that expired meanwhile is refused and nothing is created — and checks the member limit again. A transaction that touches only the database is retried a few times when InnoDB picks it as a deadlock victim.
 - **Subscription state in the worker** — before downloading a source and again when reserving minutes, the worker applies the API's state machine: a `pending`, `readonly` or canceled organization gets no new processing, including jobs queued while it was still active.
 
 Months roll over automatically: a new `YYYY-MM` row starts at zero. While an org is trialing, every month counts instead (an org only trials before its first paid period, so all of its usage is trial usage); `usage.period` says which one `/me` reports.
@@ -157,7 +169,7 @@ Eligible owners get a **14-day free trial, once per owner, card required** (`STR
 - **Eligibility** — one trial per owner, ever, so one per organization too. Every checkout decision of an owner (signup, new organization, paywall, plan change) runs under a lock on the owner's user row. A Checkout with a trial reserves it in `trial_claims` (one row per owner, with the session's id and expiry): while Stripe says that session is open, no other organization of the owner gets a trial; the reservation is released only once Stripe says the session expired, and it is marked consumed as soon as a trialing subscription is mirrored. The marker survives the deletion of the organization or of its Stripe customer. On top of that, `startCheckout()` refuses the trial when the database remembers a subscription for the organization or any organization of its owner (or of the user starting the checkout), or when Stripe reports a subscription, whatever its status, on any customer recorded for those organizations. `GET /v1/auth/me` exposes `org.trialAvailable` (database check only: a claim of another org whose session is past its expiry no longer counts); the paywall sends `expectTrial: true` and gets `409 trial_unavailable` rather than a paid Checkout when Stripe's history refuses the trial, so the offer is re-worded before the user pays.
 - **During the trial** — the entitlement is `active` with the trial limits above; `/me` and the org endpoints expose `trial: { endsAt }` (Stripe's period end, which is the trial end). A limit hit answers the usual `402` code with a message saying it is the trial's limit and that subscribing lifts it. The sidebar shows the days left.
 - **Start paying early** — `POST /v1/billing/orgs/:orgId/end-trial { plan }` (owner or admin of that org, also offered in the dashboard's limit dialog, which names the organization and plan before charging) sets `trial_end = now`: Stripe invoices the plan immediately, and the plan's limits apply once the subscription is confirmed active. The organization comes from the path, never from the session token, and the subscription is re-read from Stripe: it must belong to that organization, still be trialing, and its current price must be the confirmed `plan`'s. Otherwise the mirror is refreshed and the answer is `409 not_trialing` / `409 plan_changed`, with nothing billed. The answer's `paymentPending` says when the first payment failed or needs authentication. The customer portal cannot do this.
-- **Usage at conversion** — the trial's minutes stay counted in the month they were used: converting mid-month starts the plan with that month's trial usage already counted against the monthly quota. A Pro trial has the same 50 AI minutes as the Pro plan, so a Pro trial that used them all has no AI minutes left until the next month.
+- **Usage at conversion** — the trial's minutes stay counted in the month they were used: converting mid-month starts the plan with that month's trial usage already counted against the monthly quota.
 - **End of the trial** — Stripe charges the card and the subscription turns `active`; `syncSubscription()` mirrors it and the plan's limits replace the trial's. A trial that ends without a usable payment method is canceled (`missing_payment_method = cancel`) → `readonly`. A failed first charge takes the usual `past_due` → grace path (§5).
 - **Emails** — the welcome email says the trial has started and when the card will be charged. Configure Stripe's trial reminder (§3.5).
 

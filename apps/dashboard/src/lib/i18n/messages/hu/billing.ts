@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Kódolási percek',
   usageAi: 'MI-percek',
   usageStorage: 'Tárhely',
+  noLimit: 'nincs korlát',
   usageResets: 'A kódolási és MI-percek kerete minden hónap 1-jén megújul.',
   failedCheckout: 'Nem sikerült elindítani a fizetést',
   failedPortal: 'Nem sikerült megnyitni a számlázási portált',

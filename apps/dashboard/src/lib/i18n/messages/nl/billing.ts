@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Coderingsminuten',
   usageAi: 'AI-minuten',
   usageStorage: 'Opslag',
+  noLimit: 'geen limiet',
   usageResets: 'Coderings- en AI-minuten worden op de 1e van elke maand gereset.',
   failedCheckout: 'Het afrekenen kon niet worden gestart',
   failedPortal: 'Het factureringsportaal kon niet worden geopend',

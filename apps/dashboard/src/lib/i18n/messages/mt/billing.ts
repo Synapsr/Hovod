@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Minuti ta’ kodifikazzjoni',
   usageAi: 'Minuti tal-IA',
   usageStorage: 'Ħażna',
+  noLimit: 'l-ebda limitu',
   usageResets: 'Il-minuti tal-kodifikazzjoni u tal-IA jiġġeddu fl-1 ta’ kull xahar.',
   failedCheckout: 'Il-ħlas ma setax jinbeda',
   failedPortal: 'Il-portal tal-kontijiet ma setax jinfetaħ',

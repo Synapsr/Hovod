@@ -42,6 +42,11 @@ const members: Messages<'members'> = {
     one: 'Aizņemtas: {used} no {count} vietas, ieskaitot gaidošos uzaicinājumus',
     other: 'Aizņemtas: {used} no {count} vietām, ieskaitot gaidošos uzaicinājumus',
   },
+  seatsNoLimit: {
+    zero: 'Aizņemtās vietas: {count}, ieskaitot gaidošos uzaicinājumus · bez vietu ierobežojuma',
+    one: 'Aizņemtās vietas: {count}, ieskaitot gaidošos uzaicinājumus · bez vietu ierobežojuma',
+    other: 'Aizņemtās vietas: {count}, ieskaitot gaidošos uzaicinājumus · bez vietu ierobežojuma',
+  },
   memberHint: 'Augšupielādēt un pārvaldīt video, skatīt analītiku un API atslēgu datus.',
   adminHint: 'Arī uzaicināt un noņemt dalībniekus un pārvaldīt API atslēgas.',
   linkCreated: 'Uzaicinājuma saite izveidota',

@@ -25,6 +25,7 @@ const plans: Messages<'plans'> = {
     one: '{count} komandas dalībnieks',
     other: '{count} komandas dalībnieki',
   },
+  featureNoSeatLimit: 'Bez vietu ierobežojuma',
   featureApiKeys: {
     zero: '{count} API atslēgu',
     one: '{count} API atslēga',

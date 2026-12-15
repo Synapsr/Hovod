@@ -270,9 +270,9 @@ try {
   assert.equal(Number(u6.n), 0);
   ok(`worker refuses new processing for a canceled org: "${a6.errorMessage}"`);
 
-  // Storage: the trial's 10 GB, with almost everything already used by another asset.
+  // Storage: the trial's 25 GB, with almost everything already used by another asset.
   await c.query("UPDATE organizations SET subscription_status = 'trialing', current_period_end = ? WHERE id = ?", [trialEnd, org.id]);
-  const limitBytes = 10 * 1_000_000_000;
+  const limitBytes = 25 * 1_000_000_000;
   const [[used]] = await c.query('SELECT COALESCE(SUM(storage_bytes), 0) AS s FROM assets WHERE org_id = ?', [org.id]);
   await c.query("INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('e2efill', ?, 'fill', 'e2efillpb', 'ready', ?)", [org.id, limitBytes - Number(used.s) - 1]);
   r = await api('POST', '/v1/assets', { title: 'e2e-one-byte' }, token);
@@ -290,12 +290,12 @@ try {
   assert.equal(Number(tb.storage_bytes), video.length); ok('an unprocessed upload counts against storage right away');
   r = await api('POST', `/v1/assets/${tight}/process`, {}, token);
   const a7 = await waitFor(tight);
-  assert.equal(a7.status, 'error'); assert.match(a7.errorMessage, /^Free-trial storage limit reached \(10 GB\)/);
+  assert.equal(a7.status, 'error'); assert.match(a7.errorMessage, /^Free-trial storage limit reached \(25 GB\)/);
   const [[total]] = await c.query('SELECT SUM(storage_bytes) AS s FROM assets WHERE org_id = ?', [org.id]);
   assert.ok(Number(total.s) <= limitBytes, `${total.s} <= ${limitBytes}`);
   r = await api('GET', '/v1/auth/me', undefined, token);
   assert.ok(r.json.data.usage.storageBytes <= limitBytes);
-  ok(`renditions that would cross 10 GB are refused before upload (stored ${total.s} / ${limitBytes})`);
+  ok(`renditions that would cross 25 GB are refused before upload (stored ${total.s} / ${limitBytes})`);
 
   await c.end();
 } finally {
