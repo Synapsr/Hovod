@@ -629,7 +629,7 @@ await resetDb('hovod_it_selfhost');
     const legacyPart = await fetch(r.json.data.url, { method: 'PUT', body: new Uint8Array(2048) });
     r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/complete`, { uploadId: legacyUploadId, parts: [{ PartNumber: 1, ETag: legacyPart.headers.get('etag') }] }, freshToken);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    ok('legacy `pro` plan value, 600 GiB stored (above Pro's 500 GB), minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
+    ok('legacy `pro` plan value, 600 GiB stored (above the 500 GB Pro cap), minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
 
     // The worker's maintenance sweep runs in self-host too, where the bucket is
     // often shared: only this installation's abandoned uploads may go.
