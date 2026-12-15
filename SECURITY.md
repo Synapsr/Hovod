@@ -20,11 +20,12 @@ We will acknowledge your report within 48 hours and aim to release a fix within 
 
 | Version | Supported |
 |---------|-----------|
-| 2.0.x   | Yes — bug fixes and security fixes |
-| 1.0.x   | No — upgrade to 2.0.x |
-| 0.x     | No — upgrade to 2.0.x |
+| 2.1.x   | Yes — bug fixes and security fixes |
+| 2.0.x   | No — upgrade to 2.1.x (drop-in, no migration) |
+| 1.0.x   | No — upgrade to 2.1.x |
+| 0.x     | No — upgrade to 2.1.x |
 
-Only the latest patch release of a supported line receives fixes. Version 1.0.x no longer receives fixes now that 2.0.0 is out: upgrade to 2.0.x by following [Upgrading from 1.x to 2.0](docs/upgrading.md#upgrading-from-1x-to-20). From a 0.x install, also see [Upgrading from 0.x](CHANGELOG.md#upgrading-from-0x).
+Only the latest patch release of a supported line receives fixes. Version 2.0.x no longer receives fixes now that 2.1.0 is out: pull the 2.1 image, no migration or configuration change is needed. From 1.0.x, follow [Upgrading from 1.x to 2.0](docs/upgrading.md#upgrading-from-1x-to-20), which applies to every 2.x release. From a 0.x install, also see [Upgrading from 0.x](CHANGELOG.md#upgrading-from-0x).
 
 ## Security Considerations
 
