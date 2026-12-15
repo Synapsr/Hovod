@@ -8,7 +8,7 @@ import { env } from '../env.js';
 import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
 import { extractCredential, verifySession } from '../middleware/auth.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
-import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
+import { LimitError, lockOrgEntitlement } from '../services/entitlements.js';
 import { countLimitMessage } from '../services/usage.js';
 import { hashToken, tokenVersionOf, AUTH_RATE_LIMIT } from './auth.js';
 import { appLocaleSchema } from '../services/user-locale.js';
@@ -138,16 +138,16 @@ export async function invitationRoutes(app: FastifyInstance) {
       };
     }
 
-    const entitlement = await getOrgEntitlement(invite.orgId);
-
     // Burn the invitation and join (idempotent when a membership already exists),
     // under the org lock that also serialises invitations and their member limit.
     // The invitation is revalidated under that lock — it may have been accepted,
     // revoked or have expired while this request waited — and the claim itself
     // requires it unexpired, so an expired one rolls back the account and the
-    // membership. Pure database work: a deadlock is retried.
+    // membership. The member limit is the plan's as the locked row says now (not
+    // the cache: another process may have changed it). Pure database work: a
+    // deadlock is retried.
     const memberId = await withDeadlockRetry(() => db.transaction(async (tx) => {
-      await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, invite.orgId)).for('update');
+      const locked = await lockOrgEntitlement(tx, invite.orgId);
       const now = new Date();
       const [claimed] = await tx.update(orgInvitations)
         .set({ acceptedAt: now })
@@ -164,7 +164,7 @@ export async function invitationRoutes(app: FastifyInstance) {
         .from(orgMembers)
         .where(and(eq(orgMembers.orgId, invite.orgId), eq(orgMembers.userId, userId)))
         .limit(1);
-      const memberLimit = entitlement.limits?.members ?? null;
+      const memberLimit = locked.limits?.members ?? null;
       if (!member && memberLimit !== null) {
         // Accepting turns this invitation into a member: with the other open
         // invitations, the total must still fit (the plan may have shrunk since).
@@ -174,7 +174,7 @@ export async function invitationRoutes(app: FastifyInstance) {
             .where(and(eq(orgInvitations.orgId, invite.orgId), isNull(orgInvitations.acceptedAt), gt(orgInvitations.expiresAt, now))),
         ]);
         if (countLimitReached(Number(members?.count ?? 0) + Number(pending?.count ?? 0), memberLimit)) {
-          throw new LimitError('members_limit', countLimitMessage('members', entitlement, memberLimit));
+          throw new LimitError('members_limit', countLimitMessage('members', locked, memberLimit));
         }
       }
       let id = member?.id;

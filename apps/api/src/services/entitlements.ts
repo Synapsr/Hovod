@@ -101,6 +101,29 @@ export function computeEntitlement(org: EntitlementSource, now: Date = new Date(
   };
 }
 
+/** Org columns `computeEntitlement` reads, selected the same way by every reader. */
+const ENTITLEMENT_COLUMNS = {
+  plan: organizations.plan,
+  subscriptionStatus: organizations.subscriptionStatus,
+  graceUntil: organizations.graceUntil,
+  currentPeriodEnd: organizations.currentPeriodEnd,
+  cancelAtPeriodEnd: organizations.cancelAtPeriodEnd,
+};
+
+const NO_SUBSCRIPTION: EntitlementSource = { plan: null, subscriptionStatus: null, graceUntil: null, currentPeriodEnd: null, cancelAtPeriodEnd: 0 };
+
+/**
+ * Lock the organization row (`SELECT … FOR UPDATE`) and compute its entitlement
+ * from what the row says now, never from the cache: admissions counted against
+ * a plan limit (members, invitations, API keys) must follow a plan change made
+ * by another API process, or while this request waited for the lock. Called on
+ * every attempt of the transaction. Self-host: the lock, and no limits.
+ */
+export async function lockOrgEntitlement(tx: Pick<MySql2Database, 'select'>, orgId: string, now: Date = new Date()): Promise<Entitlement> {
+  const [org] = await tx.select(ENTITLEMENT_COLUMNS).from(organizations).where(eq(organizations.id, orgId)).for('update');
+  return computeEntitlement(org ?? NO_SUBSCRIPTION, now);
+}
+
 /** True when the org may perform mutating requests. */
 export function canMutate(entitlement: Entitlement): boolean {
   return modeAllowsWrites(entitlement.mode);
@@ -159,22 +182,13 @@ export async function getOrgEntitlement(orgId: string, executor: Pick<MySql2Data
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
   const [org] = await executor
-    .select({
-      plan: organizations.plan,
-      subscriptionStatus: organizations.subscriptionStatus,
-      graceUntil: organizations.graceUntil,
-      currentPeriodEnd: organizations.currentPeriodEnd,
-      cancelAtPeriodEnd: organizations.cancelAtPeriodEnd,
-      stripeSubscriptionId: organizations.stripeSubscriptionId,
-    })
+    .select({ ...ENTITLEMENT_COLUMNS, stripeSubscriptionId: organizations.stripeSubscriptionId })
     .from(organizations)
     .where(eq(organizations.id, orgId))
     .limit(1);
   if (org) refreshIfTrialEnded(orgId, org);
 
-  const value = computeEntitlement(
-    org ?? { plan: null, subscriptionStatus: null, graceUntil: null, currentPeriodEnd: null, cancelAtPeriodEnd: 0 },
-  );
+  const value = computeEntitlement(org ?? NO_SUBSCRIPTION);
   cache.set(orgId, { value, expiresAt: Date.now() + CACHE_TTL_MS });
   return value;
 }
