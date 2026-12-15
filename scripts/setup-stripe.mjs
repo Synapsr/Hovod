@@ -34,6 +34,7 @@ const arg = (name, fallback) => {
 const DRY = process.argv.includes('--dry-run');
 const REFRESH = process.argv.includes('--refresh-descriptions');
 const CONFIRM = process.argv.includes('--confirm');
+if (DRY && CONFIRM) fail('--dry-run and --confirm cannot be used together.');
 
 const key = process.env.STRIPE_SECRET_KEY;
 if (!key) fail('STRIPE_SECRET_KEY is required.');
