@@ -9,7 +9,7 @@
     "start": "vite preview --host 0.0.0.0 --port 3001",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "node --import tsx --test scripts/test-metadata.mts scripts/test-accent.mts scripts/test-i18n.mts src/lib/i18n/plural.test.mts scripts/test-format.mts scripts/test-locale-switch.mts scripts/test-library.mts scripts/test-settings.mts scripts/test-settings-safety.mts scripts/test-plan-usage.mts scripts/test-analytics.mts scripts/test-asset-analytics.mts scripts/test-trial.mts scripts/test-signup-intent.mts src/components/api-keys/expiry.test.mts src/components/team/permissions.test.mts scripts/test-text-tracks.mts scripts/test-leave-guard.mts scripts/test-routes.mts scripts/test-editors.mts src/components/assistants/client.test.mts scripts/test-player.mts scripts/test-player-analytics.mts scripts/test-reactions.mts scripts/test-composer.mts",
+    "test": "node --import tsx --test scripts/test-metadata.mts scripts/test-accent.mts scripts/test-i18n.mts src/lib/i18n/plural.test.mts scripts/test-format.mts scripts/test-locale-switch.mts scripts/test-library.mts scripts/test-settings.mts scripts/test-settings-safety.mts scripts/test-plan-usage.mts scripts/test-plan-limits.mts scripts/test-analytics.mts scripts/test-asset-analytics.mts scripts/test-trial.mts scripts/test-signup-intent.mts src/components/api-keys/expiry.test.mts src/components/team/permissions.test.mts scripts/test-text-tracks.mts scripts/test-leave-guard.mts scripts/test-routes.mts scripts/test-editors.mts src/components/assistants/client.test.mts scripts/test-player.mts scripts/test-player-analytics.mts scripts/test-reactions.mts scripts/test-composer.mts",
     "i18n:report": "tsx scripts/i18n-report.mts"
   },
   "dependencies": {

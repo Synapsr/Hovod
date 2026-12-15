@@ -21,6 +21,7 @@ const plans: Messages<'plans'> = {
     one: '{count} μέλος ομάδας',
     other: '{count} μέλη ομάδας',
   },
+  featureNoSeatLimit: 'Χωρίς όριο θέσεων',
   featureApiKeys: {
     one: '{count} κλειδί API',
     other: '{count} κλειδιά API',

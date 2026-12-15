@@ -46,7 +46,9 @@ const log = (...a) => console.log(' ', ...a);
 function describe(plan) {
   const l = PLAN_LIMITS[plan];
   const name = plan === PLAN.PRO ? 'Pro' : 'Business';
-  return `Hovod Cloud ${name} — ${l.encodingMinutes.toLocaleString('en-US')} encoding minutes, ${l.aiMinutes} AI minutes, ${l.storageGb} GB storage, unlimited streaming, ${l.apiKeys} API keys, ${l.members} team members.`;
+  // `null` in PLAN_LIMITS: the plan sets no limit on that ceiling.
+  const count = (value, unit, open) => (value === null ? open : `${value.toLocaleString('en-US')} ${unit}`);
+  return `Hovod Cloud ${name} — ${count(l.encodingMinutes, 'encoding minutes', 'no encoding limit')}, ${count(l.aiMinutes, 'AI minutes', 'no AI minute limit')}, ${count(l.storageGb, 'GB storage', 'no storage limit')}, unlimited streaming, ${count(l.apiKeys, 'API keys', 'no API key limit')}, ${count(l.members, 'team members', 'no seat limit')}.`;
 }
 
 /** Amounts in the smallest unit, for every configured currency. */

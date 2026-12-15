@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: '{used} de {count} lugar usado',
     other: '{used} de {count} lugares usados, incluindo convites pendentes',
   },
+  seatsNoLimit: {
+    one: '{count} lugar usado · sem limite de lugares',
+    other: '{count} lugares usados, incluindo convites pendentes · sem limite de lugares',
+  },
   memberHint: 'Enviar e gerir vídeos, ver estatísticas e os detalhes das chaves de API.',
   adminHint: 'Também convidar e remover membros e gerir chaves de API.',
   linkCreated: 'Ligação de convite criada',

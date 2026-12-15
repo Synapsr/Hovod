@@ -44,6 +44,12 @@ const members: Messages<'members'> = {
     few: 'Porabljenih {used} od {count} mest, vključno s čakajočimi povabili',
     other: 'Porabljenih {used} od {count} mest, vključno s čakajočimi povabili',
   },
+  seatsNoLimit: {
+    one: 'Porabljeno {count} mesto · brez omejitve mest',
+    two: 'Porabljeni {count} mesti, vključno s čakajočimi povabili · brez omejitve mest',
+    few: 'Porabljena {count} mesta, vključno s čakajočimi povabili · brez omejitve mest',
+    other: 'Porabljenih {count} mest, vključno s čakajočimi povabili · brez omejitve mest',
+  },
   memberHint: 'Nalaganje in upravljanje videoposnetkov, ogled analitike in podrobnosti ključev API.',
   adminHint: 'Tudi vabljenje in odstranjevanje članov ter upravljanje ključev API.',
   linkCreated: 'Povezava za povabilo ustvarjena',

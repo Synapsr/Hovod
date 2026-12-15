@@ -578,8 +578,8 @@ await assert.rejects(usage.assertCanStartEncoding('bt_o3', ent), (err: unknown) 
   return true;
 });
 ok('402 encoding_limit names the trial and how to lift it');
-assert.match(usage.countLimitMessage('api_keys', ent, ent.limits!.apiKeys), /^Free-trial API key limit reached \(2 keys\)\. This is a free-trial limit/);
-assert.match(usage.countLimitMessage('members', ent, ent.limits!.members), /^Free-trial member limit reached \(2, pending invitations included\)\./);
+assert.match(usage.countLimitMessage('api_keys', ent, ent.limits!.apiKeys!), /^Free-trial API key limit reached \(2 keys\)\. This is a free-trial limit/);
+assert.match(usage.countLimitMessage('members', ent, ent.limits!.members!), /^Free-trial member limit reached \(2, pending invitations included\)\./);
 assert.match(usage.countLimitMessage('api_keys', { plan: 'pro', trial: null }, 5), /^API key limit reached \(5 keys on the pro plan\)/);
 ok('API key / member 402 messages worded for the trial');
 
@@ -1027,7 +1027,7 @@ await db.insert(organizations).values([
   { id: 'bt_o71', name: 'Legacy canceled', slug: 'bt-legacy-canceled', ownerId: 'bt_u70', plan: 'business', subscriptionStatus: 'canceled' },
 ]);
 await db.insert(assets).values([
-  { id: 'bt_a70', orgId: 'bt_o70', title: 'full', playbackId: 'pb_bt_a70', status: 'ready', storageBytes: 50 * 1024 ** 3 },
+  { id: 'bt_a70', orgId: 'bt_o70', title: 'full', playbackId: 'pb_bt_a70', status: 'ready', storageBytes: 500 * 1024 ** 3 },
   { id: 'bt_a71', orgId: 'bt_o70', title: 'new', playbackId: 'pb_bt_a71' },
   { id: 'bt_a72', orgId: 'bt_o71', title: 'new', playbackId: 'pb_bt_a72' },
   { id: 'bt_a73', orgId: 'bt_o70', title: 'cloud', playbackId: 'pb_bt_a73' },
@@ -1047,7 +1047,7 @@ const [[legacyHeld]] = await pool.query("SELECT COUNT(*) AS n FROM usage_reserva
 assert.equal(Number(legacyHeld.n), 0);
 const [a71] = await db.select().from(assets).where(eq(assets.id, 'bt_a71'));
 assert.equal(a71.status, 'uploaded'); assert.equal(a71.storageBytes, 300 * 1024 ** 3);
-ok('self-host, legacy pro / business plan values (one canceled), 50 GiB stored, minutes exhausted: writes, minutes, source commits and storage all admitted, nothing reserved');
+ok('self-host, legacy pro / business plan values (one canceled), 500 GiB stored, minutes exhausted: writes, minutes, source commits and storage all admitted, nothing reserved');
 // The same rows in cloud mode are refused: the fixture really is past every limit.
 assert.notEqual(await orgWriteRefusal(db, 'bt_o71', { cloud: true }), null);
 assert.equal((await reserveUsage(db, { id: 'encoding:bt_a73', orgId: 'bt_o70', kind: 'encoding', seconds: 1, cloud: true })).ok, false);

@@ -19,6 +19,7 @@ export default {
     one: '{count} team member',
     other: '{count} team members',
   },
+  featureNoSeatLimit: 'No seat limit',
   featureApiKeys: {
     one: '{count} API key',
     other: '{count} API keys',

@@ -143,6 +143,32 @@ test('plan cards show the trial line on every plan when a trial is offered, and 
   for (const none of [undefined, null, 0]) assert.doesNotMatch(card(none), /plan-trial/, String(none));
 });
 
+test('plan cards say "No seat limit" for a plan without a member limit', () => {
+  const open = [plans[0], { ...plans[1], limits: { ...plans[1].limits, members: null } }];
+  const html = renderToString(createElement(PlanCards, { plans: open, selected: 'pro', onSelect: () => {}, ctaLabel: en.plans.selectPlan }));
+  assert.match(html, />5 team members</);
+  assert.match(html, />No seat limit</);
+  assert.doesNotMatch(html, /null team members/);
+});
+
+test('the Billing tab shows the use alone for a ceiling without a limit', () => {
+  const me = {
+    user: { id: 'u1', email: 'owner@example.test', name: 'Owner', emailVerified: true },
+    cloud: true,
+    org: {
+      id: 'o1', name: 'Acme', slug: 'acme', role: 'owner', plan: 'business',
+      subscriptionStatus: 'active', currentPeriodEnd: '2027-01-27T10:00:00Z',
+      cancelAtPeriodEnd: false, graceUntil: null, entitlement: 'active', trial: null,
+    },
+    limits: { storageGb: null, encodingMinutes: 2000, aiMinutes: 2000, apiKeys: 20, members: null },
+    usage: { period: 'month', encodingMinutes: 412, aiMinutes: 23, storageBytes: 31_500_000_000 },
+  };
+  const html = renderToString(createElement(SubscriptionCard, { me, portal: { mutate: () => {}, isPending: false } }));
+  assert.match(html, /412<!-- --> \/ <!-- -->2,000<!-- --> <!-- -->min/);
+  assert.match(html, /32<!-- --> <!-- -->GB<!-- --> · <!-- -->no limit/);
+  assert.equal(html.match(/rounded-full transition-all/g)?.length, 2, 'no bar for the open ceiling');
+});
+
 test('the Billing tab names the trial end and the trial quotas while the subscription is trialing', () => {
   const me = (trial: { endsAt: string } | null) => ({
     user: { id: 'u1', email: 'owner@example.test', name: 'Owner', emailVerified: true },

@@ -25,6 +25,7 @@ const plans: Messages<'plans'> = {
     few: '{count} členovia tímu',
     other: '{count} členov tímu',
   },
+  featureNoSeatLimit: 'Bez obmedzenia počtu miest',
   featureApiKeys: {
     one: '{count} API kľúč',
     few: '{count} API kľúče',

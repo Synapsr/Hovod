@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Kodēšanas minūtes',
   usageAi: 'MI minūtes',
   usageStorage: 'Krātuve',
+  noLimit: 'bez ierobežojuma',
   usageResets: 'Kodēšanas un MI minūšu limiti atjaunojas katra mēneša 1. datumā.',
   failedCheckout: 'Neizdevās sākt maksājumu',
   failedPortal: 'Neizdevās atvērt norēķinu portālu',

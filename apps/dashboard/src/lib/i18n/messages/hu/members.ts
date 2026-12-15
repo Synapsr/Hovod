@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: 'Foglalt helyek: {used}/{count}',
     other: 'Foglalt helyek a függő meghívókkal együtt: {used}/{count}',
   },
+  seatsNoLimit: {
+    one: 'Foglalt helyek: {count} · nincs helykorlát',
+    other: 'Foglalt helyek a függő meghívókkal együtt: {count} · nincs helykorlát',
+  },
   memberHint: 'Videók feltöltése és kezelése, elemzések és API-kulcsok adatainak megtekintése.',
   adminHint: 'Emellett tagok meghívása, eltávolítása és API-kulcsok kezelése.',
   linkCreated: 'Meghívó hivatkozása létrehozva',

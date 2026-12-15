@@ -42,6 +42,11 @@ const members: Messages<'members'> = {
     few: '{used} din {count} locuri utilizate, inclusiv invitațiile în așteptare',
     other: '{used} din {count} de locuri utilizate, inclusiv invitațiile în așteptare',
   },
+  seatsNoLimit: {
+    one: '{count} loc utilizat · fără limită de locuri',
+    few: '{count} locuri utilizate, inclusiv invitațiile în așteptare · fără limită de locuri',
+    other: '{count} de locuri utilizate, inclusiv invitațiile în așteptare · fără limită de locuri',
+  },
   memberHint: 'Încărcare și gestionare videoclipuri, vizualizare statistici și detalii despre cheile API.',
   adminHint: 'Include și invitarea și eliminarea membrilor, precum și gestionarea cheilor API.',
   linkCreated: 'Link de invitație creat',

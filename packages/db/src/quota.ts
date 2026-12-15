@@ -24,7 +24,7 @@ import {
   limitsForSubscription,
   minutesQuotaRefusal,
   modeAllowsWrites,
-  storageLimitBytes,
+  storageWouldExceed,
   storageLimitMessage,
   subscriptionMode,
   usageMonthKey,
@@ -243,7 +243,7 @@ export async function reserveStorage(
 async function storageRefusal(tx: Tx, orgId: string, assetId: string, bytes: number): Promise<string | null> {
   const org = await lockOrg(tx, orgId);
   const limits = org ? limitsForSubscription(org.plan, org.subscriptionStatus) : null;
-  if (!limits) return null;
+  if (!limits || limits.storageGb === null) return null;
   const [others] = await tx
     .select({ total: sql<string | number | null>`COALESCE(SUM(${assets.storageBytes}), 0)` })
     .from(assets)
@@ -252,7 +252,7 @@ async function storageRefusal(tx: Tx, orgId: string, assetId: string, bytes: num
       ne(assets.id, assetId),
       ne(assets.status, ASSET_STATUS.DELETED),
     ));
-  if (Number(others?.total ?? 0) + bytes > storageLimitBytes(limits.storageGb)) {
+  if (storageWouldExceed(Number(others?.total ?? 0) + bytes, limits.storageGb)) {
     return storageLimitMessage(limits.storageGb, isTrialing(org?.subscriptionStatus));
   }
   return null;

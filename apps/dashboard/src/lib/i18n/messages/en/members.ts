@@ -38,6 +38,10 @@ export default {
     one: '{used} of {count} seat used',
     other: '{used} of {count} seats used, including pending invitations',
   },
+  seatsNoLimit: {
+    one: '{count} seat used · no seat limit',
+    other: '{count} seats used, including pending invitations · no seat limit',
+  },
   memberHint: 'Upload and manage videos, view analytics and see API key details.',
   adminHint: 'Also invite and remove members and manage API keys.',
   linkCreated: 'Invitation link created',

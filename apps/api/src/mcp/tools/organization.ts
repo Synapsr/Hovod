@@ -468,7 +468,7 @@ const getUsageAndBilling = defineTool({
     usage: z.record(z.string(), z.number()).describe('Encoding and AI minutes, storage bytes, API keys, members and pending invitations.'),
     usagePeriod: z.string().describe('month: minutes counted this calendar month (UTC) · trial: since the free trial started.'),
     trialEndsAt: z.string().nullable().describe('End of the free trial (ISO 8601), null when the organization is not on a trial.'),
-    limits: z.record(z.string(), z.number()).nullable().describe('null: unlimited.'),
+    limits: z.record(z.string(), z.number().nullable()).nullable().describe('null: self-hosted, nothing is limited. A null ceiling inside (members on some plans): the plan sets no limit on it.'),
     billingUrl: z.string(),
     notice: noticeSchema,
   },
@@ -484,7 +484,7 @@ const getUsageAndBilling = defineTool({
       }>>('GET', orgPath(ctx.principal)),
       ctx.api<ApiData<{
         usage: Record<string, unknown>;
-        limits: Record<string, number> | null;
+        limits: Record<string, number | null> | null;
         trial?: { endsAt: string } | null;
       }>>('GET', orgPath(ctx.principal, '/usage')),
     ]);

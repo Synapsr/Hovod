@@ -42,6 +42,11 @@ const members: Messages<'members'> = {
     few: 'Iskorišteno {used} od {count} mjesta, uključujući pozivnice na čekanju',
     other: 'Iskorišteno {used} od {count} mjesta, uključujući pozivnice na čekanju',
   },
+  seatsNoLimit: {
+    one: 'Iskorišteno {count} mjesto · bez ograničenja mjesta',
+    few: 'Iskorištena {count} mjesta, uključujući pozivnice na čekanju · bez ograničenja mjesta',
+    other: 'Iskorišteno {count} mjesta, uključujući pozivnice na čekanju · bez ograničenja mjesta',
+  },
   memberHint: 'Prijenos i upravljanje videozapisima, pregled analitike i pojedinosti API ključeva.',
   adminHint: 'Također pozivanje i uklanjanje članova te upravljanje API ključevima.',
   linkCreated: 'Poveznica pozivnice stvorena',

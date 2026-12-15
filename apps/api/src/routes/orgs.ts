@@ -14,6 +14,7 @@ import {
   TOKEN_TTL,
   assertPublicHttpUrl,
   withDeadlockRetry,
+  countLimitReached,
   BlockedUrlError,
   type Plan,
 } from '@hovod/db';
@@ -380,10 +381,11 @@ export async function orgRoutes(app: FastifyInstance) {
     // and the key is never stored.
     await withOrgLock(request.params.orgId, async (tx) => {
       const creator = await lockOwnMembership(tx, request, request.params.orgId, ADMINS);
-      if (entitlement.limits) {
+      const keyLimit = entitlement.limits?.apiKeys ?? null;
+      if (keyLimit !== null) {
         const existing = await countUsableApiKeys(request.params.orgId, tx);
-        if (existing >= entitlement.limits.apiKeys) {
-          throw new LimitError('api_keys_limit', countLimitMessage('api_keys', entitlement, entitlement.limits.apiKeys));
+        if (countLimitReached(existing, keyLimit)) {
+          throw new LimitError('api_keys_limit', countLimitMessage('api_keys', entitlement, keyLimit));
         }
       }
       await tx.insert(apiKeys).values({
@@ -516,12 +518,14 @@ export async function orgRoutes(app: FastifyInstance) {
         await tx.delete(orgInvitations).where(inArray(orgInvitations.id, replaced.map((row) => row.id)));
       }
 
-      // Plan limit: members + open invitations (cloud only), under the org lock.
-      if (entitlement.limits) {
+      // Plan limit: members + open invitations (cloud only, unless the plan sets
+      // no member limit), under the org lock.
+      const memberLimit = entitlement.limits?.members ?? null;
+      if (memberLimit !== null) {
         const members = await countRows(orgMembers, orgId, tx);
         const pending = await countPendingInvitations(orgId, tx);
-        if (members + pending >= entitlement.limits.members) {
-          throw new LimitError('members_limit', countLimitMessage('members', entitlement, entitlement.limits.members));
+        if (countLimitReached(members + pending, memberLimit)) {
+          throw new LimitError('members_limit', countLimitMessage('members', entitlement, memberLimit));
         }
       }
 

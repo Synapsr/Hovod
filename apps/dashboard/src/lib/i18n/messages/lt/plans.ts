@@ -25,6 +25,7 @@ const plans: Messages<'plans'> = {
     few: '{count} komandos nariai',
     other: '{count} komandos narių',
   },
+  featureNoSeatLimit: 'Vietų skaičius neribojamas',
   featureApiKeys: {
     one: '{count} API raktas',
     few: '{count} API raktai',

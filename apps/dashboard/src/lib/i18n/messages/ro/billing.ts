@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Minute de codare',
   usageAi: 'Minute AI',
   usageStorage: 'Stocare',
+  noLimit: 'fără limită',
   usageResets: 'Minutele de codare și AI se resetează pe data de 1 a fiecărei luni.',
   failedCheckout: 'Nu s-a putut iniția plata',
   failedPortal: 'Nu s-a putut deschide portalul de facturare',

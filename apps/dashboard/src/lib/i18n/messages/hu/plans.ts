@@ -21,6 +21,7 @@ const plans: Messages<'plans'> = {
     one: '{count} csapattag',
     other: '{count} csapattag',
   },
+  featureNoSeatLimit: 'Nincs helykorlát',
   featureApiKeys: {
     one: '{count} API-kulcs',
     other: '{count} API-kulcs',

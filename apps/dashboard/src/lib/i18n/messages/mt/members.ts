@@ -46,6 +46,13 @@ const members: Messages<'members'> = {
     many: 'Postijiet użati: {used} minn {count}, inklużi l-istediniet pendenti',
     other: 'Postijiet użati: {used} minn {count}, inklużi l-istediniet pendenti',
   },
+  seatsNoLimit: {
+    one: 'Postijiet użati: {count} · l-ebda limitu ta’ postijiet',
+    two: 'Postijiet użati: {count}, inklużi l-istediniet pendenti · l-ebda limitu ta’ postijiet',
+    few: 'Postijiet użati: {count}, inklużi l-istediniet pendenti · l-ebda limitu ta’ postijiet',
+    many: 'Postijiet użati: {count}, inklużi l-istediniet pendenti · l-ebda limitu ta’ postijiet',
+    other: 'Postijiet użati: {count}, inklużi l-istediniet pendenti · l-ebda limitu ta’ postijiet',
+  },
   memberHint: 'Tella’ u mmaniġġja vidjows, ara l-analitika u d-dettalji taċ-ċwievet tal-API.',
   adminHint: 'Ukoll stieden u neħħi membri u mmaniġġja ċ-ċwievet tal-API.',
   linkCreated: 'Inħolqot il-link tal-istedina',

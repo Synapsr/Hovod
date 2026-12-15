@@ -131,12 +131,13 @@ export type PlanId = 'pro' | 'business';
  */
 export type Entitlement = 'selfhost' | 'active' | 'grace' | 'readonly' | 'pending';
 
+/** A plan's ceilings; `null` when the plan sets no limit on one (members on Business). */
 export interface PlanLimits {
-  encodingMinutes: number;
-  aiMinutes: number;
-  storageGb: number;
-  apiKeys: number;
-  members: number;
+  encodingMinutes: number | null;
+  aiMinutes: number | null;
+  storageGb: number | null;
+  apiKeys: number | null;
+  members: number | null;
   rateLimitPerMin: number;
 }
 

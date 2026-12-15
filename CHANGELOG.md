@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+
+- **More generous Hovod Cloud limits, same prices.** Pro: 500 GB of storage (was 50 GB) and 500 AI minutes a month (was 50). Business: 2,000 GB of storage (was 250 GB), 2,000 AI minutes a month (was 500) and no seat limit (was 10 members). Free trial: 25 GB of storage (was 10 GB). Encoding minutes, API keys and the other trial limits are unchanged.
+- A plan ceiling can now be "no limit": `PLAN_LIMITS` holds `null` for it, and `GET /v1/config`, `GET /v1/auth/me`, `GET /v1/orgs/:orgId/usage` and the `get_usage_and_billing` assistant tool return `null` for that ceiling. The free trial still caps it (2 seats on a Business trial). The dashboard shows the count alone ("12 seats used · no seat limit") and the plan cards say "No seat limit".
+
+### Fixed
+
+- The worker budgets 2.25 GiB of RAM per concurrent transcode (was 1.5 GiB): a 4K job peaks at about 2 GB, so several 4K jobs at once could run a small, CPU-rich instance out of memory. Larger hosts are limited by their CPU and keep the same concurrency.
+
 ## [2.0.0] - 2026-12-14
 
 ### Highlights

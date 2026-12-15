@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Minutos de codificación',
   usageAi: 'Minutos de IA',
   usageStorage: 'Almacenamiento',
+  noLimit: 'sin límite',
   usageResets: 'Los minutos de codificación e IA se reinician el día 1 de cada mes.',
   failedCheckout: 'No se pudo iniciar el pago',
   failedPortal: 'No se pudo abrir el portal de facturación',

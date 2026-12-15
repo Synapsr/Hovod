@@ -42,6 +42,11 @@ const members: Messages<'members'> = {
     few: 'Užimta {used} iš {count} vietų, įskaitant laukiančius kvietimus',
     other: 'Užimta {used} iš {count} vietų, įskaitant laukiančius kvietimus',
   },
+  seatsNoLimit: {
+    one: 'Užimta {count} vieta, įskaitant laukiančius kvietimus · vietų skaičius neribojamas',
+    few: 'Užimtos {count} vietos, įskaitant laukiančius kvietimus · vietų skaičius neribojamas',
+    other: 'Užimta {count} vietų, įskaitant laukiančius kvietimus · vietų skaičius neribojamas',
+  },
   memberHint: 'Įkelti ir tvarkyti vaizdo įrašus, peržiūrėti analitiką ir API raktų duomenis.',
   adminHint: 'Taip pat kviesti ir šalinti narius bei tvarkyti API raktus.',
   linkCreated: 'Kvietimo nuoroda sukurta',

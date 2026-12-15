@@ -46,6 +46,13 @@ const members: Messages<'members'> = {
     many: 'In úsáid: {used} as {count} suíochán, cuirí ar feitheamh san áireamh',
     other: 'In úsáid: {used} as {count} suíochán, cuirí ar feitheamh san áireamh',
   },
+  seatsNoLimit: {
+    one: 'Suíocháin in úsáid: {count} · gan teorainn suíochán',
+    two: 'Suíocháin in úsáid: {count}, cuirí ar feitheamh san áireamh · gan teorainn suíochán',
+    few: 'Suíocháin in úsáid: {count}, cuirí ar feitheamh san áireamh · gan teorainn suíochán',
+    many: 'Suíocháin in úsáid: {count}, cuirí ar feitheamh san áireamh · gan teorainn suíochán',
+    other: 'Suíocháin in úsáid: {count}, cuirí ar feitheamh san áireamh · gan teorainn suíochán',
+  },
   memberHint: 'Uaslódáil agus bainistigh físeáin, féach ar anailísíocht agus sonraí eochracha API.',
   adminHint: 'Tabhair cuireadh do bhaill, bain baill agus bainistigh eochracha API freisin.',
   linkCreated: 'Cruthaíodh an nasc cuiridh',

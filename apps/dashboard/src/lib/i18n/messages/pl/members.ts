@@ -44,6 +44,12 @@ const members: Messages<'members'> = {
     many: 'Wykorzystano {used} z {count} miejsc, w tym oczekujące zaproszenia',
     other: 'Wykorzystano {used} z {count} miejsca, w tym oczekujące zaproszenia',
   },
+  seatsNoLimit: {
+    one: 'Wykorzystano {count} miejsce · bez limitu miejsc',
+    few: 'Wykorzystano {count} miejsca, w tym oczekujące zaproszenia · bez limitu miejsc',
+    many: 'Wykorzystano {count} miejsc, w tym oczekujące zaproszenia · bez limitu miejsc',
+    other: 'Wykorzystano {count} miejsca, w tym oczekujące zaproszenia · bez limitu miejsc',
+  },
   memberHint: 'Przesyłanie i zarządzanie filmami, przeglądanie statystyk i podgląd szczegółów kluczy API.',
   adminHint: 'Dodatkowo zapraszanie i usuwanie członków oraz zarządzanie kluczami API.',
   linkCreated: 'Utworzono link zaproszenia',

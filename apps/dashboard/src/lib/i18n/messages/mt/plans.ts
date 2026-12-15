@@ -33,6 +33,7 @@ const plans: Messages<'plans'> = {
     many: '{count}-il membru tat-tim',
     other: '{count} membru tat-tim',
   },
+  featureNoSeatLimit: 'L-ebda limitu ta’ postijiet',
   featureApiKeys: {
     one: '{count} ċavetta tal-API',
     two: '{count} ċwievet tal-API',

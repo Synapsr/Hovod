@@ -33,6 +33,7 @@ const plans: Messages<'plans'> = {
     many: '{count} mball foirne',
     other: '{count} ball foirne',
   },
+  featureNoSeatLimit: 'Gan teorainn suíochán',
   featureApiKeys: {
     one: '{count} eochair API',
     two: '{count} eochair API',

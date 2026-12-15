@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Минути кодиране',
   usageAi: 'AI минути',
   usageStorage: 'Хранилище',
+  noLimit: 'без ограничение',
   usageResets: 'Минутите за кодиране и AI се нулират на 1-во число всеки месец.',
   failedCheckout: 'Неуспешно стартиране на плащането',
   failedPortal: 'Неуспешно отваряне на портала за фактуриране',

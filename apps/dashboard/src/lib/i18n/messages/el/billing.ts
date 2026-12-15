@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Λεπτά κωδικοποίησης',
   usageAi: 'Λεπτά AI',
   usageStorage: 'Αποθηκευτικός χώρος',
+  noLimit: 'χωρίς όριο',
   usageResets: 'Τα λεπτά κωδικοποίησης και AI ανανεώνονται την 1η κάθε μήνα.',
   failedCheckout: 'Αδυναμία έναρξης πληρωμής',
   failedPortal: 'Αδυναμία ανοίγματος πύλης χρέωσης',

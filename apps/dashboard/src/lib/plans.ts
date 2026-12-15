@@ -12,8 +12,8 @@ export const PLAN_IDS: readonly PlanId[] = ['pro', 'business'] as const;
 
 const PRO_LIMITS: PlanLimits = {
   encodingMinutes: 500,
-  aiMinutes: 50,
-  storageGb: 50,
+  aiMinutes: 500,
+  storageGb: 500,
   apiKeys: 5,
   members: 3,
   rateLimitPerMin: 300,
@@ -21,10 +21,10 @@ const PRO_LIMITS: PlanLimits = {
 
 const BUSINESS_LIMITS: PlanLimits = {
   encodingMinutes: 2000,
-  aiMinutes: 500,
-  storageGb: 250,
+  aiMinutes: 2000,
+  storageGb: 2000,
   apiKeys: 20,
-  members: 10,
+  members: null,
   rateLimitPerMin: 600,
 };
 
@@ -80,15 +80,21 @@ export function formatPlanPrice(plan: PlanInfo, locale: string): string {
   }
 }
 
-/** The bullet list shown under a plan card — same wording as the marketing page. */
+/**
+ * The bullet list shown under a plan card — same wording as the marketing page.
+ * A ceiling the plan leaves open (`null`) has no number to show: seats say
+ * "No seat limit"; no plan leaves the other ceilings open, so they are skipped.
+ */
 export function planFeatures(plan: PlanInfo, t: Translations, locale: string): string[] {
   const l = plan.limits;
+  const count = (value: number | null, forms: Translations['plans']['featureEncoding']) =>
+    value === null ? [] : [plural(locale, value, forms)];
   const features = [
-    plural(locale, l.encodingMinutes, t.plans.featureEncoding),
-    plural(locale, l.aiMinutes, t.plans.featureAi),
-    plural(locale, l.storageGb, t.plans.featureStorage),
-    plural(locale, l.members, t.plans.featureMembers),
-    plural(locale, l.apiKeys, t.plans.featureApiKeys),
+    ...count(l.encodingMinutes, t.plans.featureEncoding),
+    ...count(l.aiMinutes, t.plans.featureAi),
+    ...count(l.storageGb, t.plans.featureStorage),
+    l.members === null ? t.plans.featureNoSeatLimit : plural(locale, l.members, t.plans.featureMembers),
+    ...count(l.apiKeys, t.plans.featureApiKeys),
     t.plans.featureViews,
     t.plans.featureStreaming,
   ];

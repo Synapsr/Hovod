@@ -21,6 +21,7 @@ const plans: Messages<'plans'> = {
     one: '{count} tiimin jäsen',
     other: '{count} tiimin jäsentä',
   },
+  featureNoSeatLimit: 'Ei paikkarajaa',
   featureApiKeys: {
     one: '{count} API-avain',
     other: '{count} API-avainta',

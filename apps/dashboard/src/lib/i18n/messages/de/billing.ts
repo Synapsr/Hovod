@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Encoding-Minuten',
   usageAi: 'KI-Minuten',
   usageStorage: 'Speicher',
+  noLimit: 'kein Limit',
   usageResets: 'Encoding- und KI-Minuten werden am 1. jedes Monats zurückgesetzt.',
   failedCheckout: 'Checkout konnte nicht gestartet werden',
   failedPortal: 'Abrechnungsportal konnte nicht geöffnet werden',

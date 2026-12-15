@@ -49,9 +49,11 @@ function OrganizationMembers({ user }: { user: ReturnType<typeof getUser> }) {
     queryKey: invitationsKey, enabled: !!orgId && canView,
     queryFn: () => api<OrgInvitation[]>(`${url}/invitations`),
   });
-  const limit = cloud ? me?.limits?.members : undefined;
+  // Cloud only: the plan's seat count, `null` when the plan sets no member limit.
+  const limits = cloud ? me?.limits : undefined;
+  const limit = limits ? limits.members : undefined;
   const usage = useQuery({
-    queryKey: ['seat-usage', orgId], enabled: !!orgId && !canView && limit != null,
+    queryKey: ['seat-usage', orgId], enabled: !!orgId && !canView && limit !== undefined,
     queryFn: () => api<{ usage: { members: number; pendingInvitations: number } }>(`${url}/usage`),
   });
   const now = useExpiryClock(invitations.data);
@@ -60,8 +62,8 @@ function OrganizationMembers({ user }: { user: ReturnType<typeof getUser> }) {
   const full = limit != null && seats != null && seats >= limit;
   const count = members.data?.length;
   const refresh = () => client.invalidateQueries({ queryKey: invitationsKey });
-  const plan = (used: number) => limit != null && (
-    <PlanUsage count={used} limit={limit} label={m.seats}
+  const plan = (used: number) => limit !== undefined && (
+    <PlanUsage count={used} limit={limit} label={m.seats} openLabel={m.seatsNoLimit}
       warning={t.billing.limitMembers} testId="members-limit" />
   );
 
@@ -77,7 +79,7 @@ function OrganizationMembers({ user }: { user: ReturnType<typeof getUser> }) {
         {canManage && <Button variant="primary" icon={<IconPlus />} disabled={full || (limit != null && seats == null)}
           onClick={() => setAction({ type: 'create' })}>{m.inviteMember}</Button>}
       </header>
-      {limit != null && (canView
+      {limit !== undefined && (canView
         ? seats != null && plan(seats)
         : <QueryBlock query={usage} error={t.common.failedToLoad}>{data => plan(data.usage.members + data.usage.pendingInvitations)}</QueryBlock>)}
       <QueryBlock query={members} error={m.failedLoad}>{list => list.length

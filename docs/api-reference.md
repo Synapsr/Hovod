@@ -15,7 +15,7 @@ Successful responses wrap the payload in `data`:
 Errors return an `error` string, plus a machine-readable `code` when the error carries one:
 
 ```json
-{ "error": "Storage limit reached (50 GB on the pro plan).", "code": "storage_limit" }
+{ "error": "Storage limit reached (500 GB). Delete videos or upgrade your plan.", "code": "storage_limit" }
 ```
 
 List endpoints add a `pagination` block next to `data`:
@@ -222,7 +222,7 @@ The signed-in user, their current organization, and the server's mode.
 }
 ```
 
-`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud. `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
+`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud, where a single ceiling is `null` when the plan sets no limit on it (`members` on Business). `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
 
 ### `PATCH /v1/auth/me`
 
@@ -289,7 +289,7 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
   "data": {
     "usage": { "encodingMinutes": 210, "aiMinutes": 15, "storageBytes": 8123456789,
                "apiKeys": 2, "members": 3, "pendingInvitations": 1 },
-    "limits": { "encodingMinutes": 500, "aiMinutes": 50, "storageGb": 50,
+    "limits": { "encodingMinutes": 500, "aiMinutes": 500, "storageGb": 500,
                 "apiKeys": 5, "members": 3, "rateLimitPerMin": 300 },
     "plan": "pro",
     "entitlement": "active",

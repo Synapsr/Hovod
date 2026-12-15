@@ -179,16 +179,19 @@ export const ORG_ROLE = {
 
 export type OrgRole = (typeof ORG_ROLE)[keyof typeof ORG_ROLE];
 
-/** What a plan allows (cloud mode). */
+/** A plan ceiling: a number, or `null` when the plan sets no limit. */
+export type PlanLimit = number | null;
+
+/** What a plan allows (cloud mode). `null` on a ceiling means no limit. */
 export interface PlanLimits {
   /** Encoding minutes per UTC month (per trial while trialing). */
-  readonly encodingMinutes: number;
+  readonly encodingMinutes: PlanLimit;
   /** AI transcription minutes per UTC month (per trial while trialing). */
-  readonly aiMinutes: number;
-  readonly storageGb: number;
-  readonly apiKeys: number;
+  readonly aiMinutes: PlanLimit;
+  readonly storageGb: PlanLimit;
+  readonly apiKeys: PlanLimit;
   /** Members, pending invitations included. */
-  readonly members: number;
+  readonly members: PlanLimit;
   readonly rateLimitPerMin: number;
 }
 
@@ -198,22 +201,25 @@ export const TRIAL = 'trial' as const;
 /** Free-trial length used when `STRIPE_TRIAL_DAYS` is unset (`0` disables the trial). */
 export const TRIAL_DAYS_DEFAULT = 14;
 
-/** Per-plan limits (cloud mode). Self-host is unlimited and never consults this table. */
+/**
+ * Per-plan limits (cloud mode). Self-host is unlimited and never consults this table.
+ * `null` means the plan sets no limit on that ceiling.
+ */
 export const PLAN_LIMITS = {
   [PLAN.PRO]: {
     encodingMinutes: 500,
-    aiMinutes: 50,
-    storageGb: 50,
+    aiMinutes: 500,
+    storageGb: 500,
     apiKeys: 5,
     members: 3,
     rateLimitPerMin: 300,
   },
   [PLAN.BUSINESS]: {
     encodingMinutes: 2_000,
-    aiMinutes: 500,
-    storageGb: 250,
+    aiMinutes: 2_000,
+    storageGb: 2_000,
     apiKeys: 20,
-    members: 10,
+    members: null,
     rateLimitPerMin: 600,
   },
   /**
@@ -224,7 +230,7 @@ export const PLAN_LIMITS = {
   [TRIAL]: {
     encodingMinutes: 120,
     aiMinutes: 60,
-    storageGb: 10,
+    storageGb: 25,
     apiKeys: 2,
     members: 2,
     rateLimitPerMin: 300,

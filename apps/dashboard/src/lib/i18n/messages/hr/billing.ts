@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Minute kodiranja',
   usageAi: 'Minute AI',
   usageStorage: 'Pohrana',
+  noLimit: 'bez ograničenja',
   usageResets: 'Minute kodiranja i AI resetiraju se 1. dana svakog mjeseca.',
   failedCheckout: 'Pokretanje plaćanja nije uspjelo',
   failedPortal: 'Otvaranje portala za naplatu nije uspjelo',

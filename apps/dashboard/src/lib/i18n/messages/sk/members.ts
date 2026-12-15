@@ -42,6 +42,11 @@ const members: Messages<'members'> = {
     few: 'Využitých {used} z {count} miest vrátane čakajúcich pozvánok',
     other: 'Využitých {used} z {count} miest vrátane čakajúcich pozvánok',
   },
+  seatsNoLimit: {
+    one: 'Využité {count} miesto · bez obmedzenia počtu miest',
+    few: 'Využité {count} miesta vrátane čakajúcich pozvánok · bez obmedzenia počtu miest',
+    other: 'Využitých {count} miest vrátane čakajúcich pozvánok · bez obmedzenia počtu miest',
+  },
   memberHint: 'Nahrávanie a správa videí, zobrazenie analytiky a detailov API kľúčov.',
   adminHint: 'Navyše pozývanie a odoberanie členov a správa API kľúčov.',
   linkCreated: 'Odkaz pozvánky vytvorený',

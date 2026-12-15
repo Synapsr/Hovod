@@ -16,6 +16,7 @@ const billing: Messages<'billing'> = {
   usageEncoding: 'Koodausminuutit',
   usageAi: 'Tekoälyminuutit',
   usageStorage: 'Tallennustila',
+  noLimit: 'ei rajaa',
   usageResets: 'Koodaus- ja tekoälyminuutit nollautuvat kunkin kuukauden 1. päivänä.',
   failedCheckout: 'Maksua ei voitu aloittaa',
   failedPortal: 'Laskutusportaalia ei voitu avata',

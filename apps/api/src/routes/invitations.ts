@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { eq, and, gt, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod/v3';
-import { users, organizations, orgMembers, orgInvitations, apiKeys, ID_LENGTH, withDeadlockRetry } from '@hovod/db';
+import { users, organizations, orgMembers, orgInvitations, apiKeys, ID_LENGTH, withDeadlockRetry, countLimitReached } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
@@ -164,7 +164,8 @@ export async function invitationRoutes(app: FastifyInstance) {
         .from(orgMembers)
         .where(and(eq(orgMembers.orgId, invite.orgId), eq(orgMembers.userId, userId)))
         .limit(1);
-      if (!member && entitlement.limits) {
+      const memberLimit = entitlement.limits?.members ?? null;
+      if (!member && memberLimit !== null) {
         // Accepting turns this invitation into a member: with the other open
         // invitations, the total must still fit (the plan may have shrunk since).
         const [[members], [pending]] = await Promise.all([
@@ -172,8 +173,8 @@ export async function invitationRoutes(app: FastifyInstance) {
           tx.select({ count: sql<number>`COUNT(*)` }).from(orgInvitations)
             .where(and(eq(orgInvitations.orgId, invite.orgId), isNull(orgInvitations.acceptedAt), gt(orgInvitations.expiresAt, now))),
         ]);
-        if (Number(members?.count ?? 0) + Number(pending?.count ?? 0) + 1 > entitlement.limits.members) {
-          throw new LimitError('members_limit', countLimitMessage('members', entitlement, entitlement.limits.members));
+        if (countLimitReached(Number(members?.count ?? 0) + Number(pending?.count ?? 0), memberLimit)) {
+          throw new LimitError('members_limit', countLimitMessage('members', entitlement, memberLimit));
         }
       }
       let id = member?.id;

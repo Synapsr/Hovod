@@ -40,6 +40,10 @@ const members: Messages<'members'> = {
     one: '{used} di {count} posto usato',
     other: '{used} di {count} posti usati, inviti in sospeso inclusi',
   },
+  seatsNoLimit: {
+    one: '{count} posto usato · nessun limite di posti',
+    other: '{count} posti usati, inviti in sospeso inclusi · nessun limite di posti',
+  },
   memberHint: 'Caricare e gestire video, vedere le statistiche e i dettagli delle chiavi API.',
   adminHint: 'Anche invitare e rimuovere membri e gestire le chiavi API.',
   linkCreated: 'Link di invito creato',
