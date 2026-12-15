@@ -222,7 +222,7 @@ The signed-in user, their current organization, and the server's mode.
 }
 ```
 
-`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud. In cloud, a quota ceiling inside it (`encodingMinutes`, `aiMinutes`, `storageGb`, `apiKeys`, `members`) is `null` when the plan sets no limit on it: `limits.members` is `null` on a paid Business plan (a Business trial has 2). `rateLimitPerMin` is always a number. So a client tells the two apart: `limits: null` means nothing is limited (self-host), `limits.members: null` means only that ceiling is open. `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
+`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is the plan's `PLAN_LIMITS` entry in cloud, and `null` in self-host or when a cloud organization has no recognized plan: check `entitlement` (`selfhost`) to tell self-host apart. In cloud, a quota ceiling inside `limits` (`encodingMinutes`, `aiMinutes`, `storageGb`, `apiKeys`, `members`) is `null` when the plan sets no limit on it: `limits.members` is `null` on a paid Business plan (a Business trial has 2). `rateLimitPerMin` is always a number. So `limits.members: null` means only that ceiling is open, not that nothing is limited. `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
 
 ### `PATCH /v1/auth/me`
 
