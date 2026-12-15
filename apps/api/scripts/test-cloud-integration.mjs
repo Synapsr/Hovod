@@ -600,7 +600,7 @@ await resetDb('hovod_it_selfhost');
     // organizations.plan (migration 0004) and has no subscription: no plan limit
     // may apply in self-host, whatever is stored.
     await mysqlExec(dbUrl('hovod_it_selfhost'), "UPDATE organizations SET plan = 'pro' WHERE id = ?", [orgId]);
-    await mysqlExec(dbUrl('hovod_it_selfhost'), "INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itlegacyfull', ?, 'full', 'itlegacyfullpb', 'ready', ?)", [orgId, 50 * 1024 ** 3]);
+    await mysqlExec(dbUrl('hovod_it_selfhost'), "INSERT INTO assets (id, org_id, title, playback_id, status, storage_bytes) VALUES ('itlegacyfull', ?, 'full', 'itlegacyfullpb', 'ready', ?)", [orgId, 600 * 1024 ** 3]);
     await mysqlExec(dbUrl('hovod_it_selfhost'), 'INSERT INTO usage_monthly (org_id, month, encoding_sec, ai_sec) VALUES (?, ?, ?, ?)', [orgId, new Date().toISOString().slice(0, 7), 100_000 * 60, 100_000 * 60]);
     const [legacyOrg] = await mysqlQuery(dbUrl('hovod_it_selfhost'), 'SELECT plan FROM organizations WHERE id = ?', [orgId]);
     assert.equal(legacyOrg.plan, 'pro');
@@ -629,7 +629,7 @@ await resetDb('hovod_it_selfhost');
     const legacyPart = await fetch(r.json.data.url, { method: 'PUT', body: new Uint8Array(2048) });
     r = await api(port, 'POST', `/v1/assets/${legacyMp}/multipart/complete`, { uploadId: legacyUploadId, parts: [{ PartNumber: 1, ETag: legacyPart.headers.get('etag') }] }, freshToken);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    ok('legacy `pro` plan value, 50 GiB stored, minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
+    ok('legacy `pro` plan value, 600 GiB stored (above Pro's 500 GB), minutes far past any plan: direct, presigned and multipart uploads → 200, never 402');
 
     // The worker's maintenance sweep runs in self-host too, where the bucket is
     // often shared: only this installation's abandoned uploads may go.

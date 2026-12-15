@@ -450,8 +450,8 @@ test('errors: 402 names the code and the billing page; 403, 404, 409, 429 and 5x
   let f = toFailure(new ApiCallError(402, 'subscription_required', 'subscription_required'), ctx);
   assert.equal(f.status, 402); assert.equal(f.code, 'subscription_required');
   assert.equal(f.url, 'https://app.example.test/settings?tab=billing'); assert.match(f.message, /read-only/); assert.match(f.hint, /do not retry/);
-  f = toFailure(new ApiCallError(402, 'Storage limit reached (50 GB on the pro plan)', 'storage_limit'), ctx);
-  assert.equal(f.message, 'Storage limit reached (50 GB on the pro plan)'); assert.equal(f.code, 'storage_limit');
+  f = toFailure(new ApiCallError(402, 'Storage limit reached (500 GB). Delete videos or upgrade your plan.', 'storage_limit'), ctx);
+  assert.equal(f.message, 'Storage limit reached (500 GB). Delete videos or upgrade your plan.'); assert.equal(f.code, 'storage_limit');
   f = toFailure(new ApiCallError(403, 'x', 'insufficient_access'), { principal: oauth('read') });
   assert.match(f.hint, /View only/);
   f = toFailure(new ApiCallError(403, 'Insufficient permissions'), ctx);
