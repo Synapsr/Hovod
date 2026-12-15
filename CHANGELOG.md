@@ -4,7 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-15
+
+### Highlights
+
+Hovod Cloud plans get far more room at the same prices: Pro now includes 500 GB of storage and 500 AI minutes a month, Business 2,000 GB, 2,000 AI minutes and no seat limit, and the free trial 25 GB. On every install, the worker now plans enough memory for 4K encodes. Self-host stays unlimited, and upgrading from 2.0 is a drop-in image update with no database migration.
 
 ### Changed
 

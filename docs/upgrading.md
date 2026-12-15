@@ -5,7 +5,7 @@
 ## All-in-one
 
 1. **Backup**: `docker exec hovod hovod-backup` (and copy the file off-host)
-2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.0.0`)
+2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.1.0`)
 3. **Stop**: `docker stop -t 60 hovod` — MariaDB shuts down cleanly
 4. Run `docker rm hovod`, then recreate with the same [docker run command](deployment.md#all-in-one), image tag updated, and the same `/data` volume.
 5. Migrations run **automatically** when the API starts; watch them with `docker logs -f hovod` and wait for `Hovod is ready`.
@@ -18,6 +18,10 @@ Back up the external database with your provider. Set `HOVOD_VERSION` in `.env` 
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
+
+## Upgrading from 2.0 to 2.1
+
+No database migration and no configuration change: pull the new image and recreate the container as above. The worker now budgets 2.25 GiB of RAM per concurrent transcode (it was 1.5 GiB), so a host short on memory may run fewer jobs at once; `WORKER_CONCURRENCY` still overrides it. Hovod Cloud operators: refresh the Stripe product descriptions after deploying, as described in [Hovod Cloud](cloud.md).
 
 ## Upgrading from 1.x to 2.0
 
@@ -64,7 +68,7 @@ Open the one-time link within an hour and set a new password. Keep the link priv
 
 Always upgrade **one major version at a time** and read the [CHANGELOG](../CHANGELOG.md). To roll back, stop the container, start the previous image tag with the same volume, and restore the pre-upgrade backup if the schema changed. Keep traffic paused until the application and database versions match.
 
-Pin a version in production (`synapsr/hovod:2`, `synapsr/hovod:2.0`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
+Pin a version in production (`synapsr/hovod:2`, `synapsr/hovod:2.1`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
 
 ## Upgrading a local stack
 
