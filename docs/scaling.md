@@ -7,7 +7,7 @@ The worker logs its computed configuration at startup. Override the defaults wit
 The worker reads the CPU core count and total RAM at startup, capped by cgroup v2 limits when available. RAM is measured in GiB.
 
 ```
-Concurrency    = max(1, min( floor((RAM - 1 GiB) / 1.5 GiB), floor(cores / 4) ))
+Concurrency    = max(1, min( floor((RAM - 1 GiB) / 2.25 GiB), floor(cores / 4) ))
 FFmpeg threads = max(1, floor(cores / concurrency))
 DB pool        = max(5, concurrency * 2 + 2)
 ```
@@ -19,6 +19,10 @@ DB pool        = max(5, concurrency * 2 + 2)
 | 8 cores, 16 GiB | 2 jobs | 4 | 6 |
 | 16 cores, 32 GiB | 4 jobs | 4 | 10 |
 | 32 cores, 64 GiB | 8 jobs | 4 | 18 |
+| 8 cores, 4 GiB | 1 job | 8 | 5 |
+| 16 cores, 8 GiB | 3 jobs | 5 | 8 |
+
+The memory budget is 2.25 GiB per job: a 4K transcode peaks at about 2 GB of RAM, so concurrent 4K jobs fit even on a small, CPU-rich instance. On larger hosts the CPU term is the limit, so 1080p throughput does not change.
 
 ## Scratch space
 
