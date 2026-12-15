@@ -32,9 +32,14 @@ import de from '../src/lib/i18n/messages/de/index.js';
 import es from '../src/lib/i18n/messages/es/index.js';
 import type { PlanInfo } from '../src/lib/types.js';
 
-const limits = { encodingMinutes: 500, aiMinutes: 50, storageGb: 50, apiKeys: 5, members: 3, rateLimitPerMin: 300 };
-const pro: PlanInfo = { id: 'pro', name: 'Pro', amount: 29, currency: 'usd', currencies: { usd: 29, eur: 27 }, limits };
-const business: PlanInfo = { id: 'business', name: 'Business', amount: 99, currency: 'usd', currencies: { usd: 99 }, limits };
+const pro: PlanInfo = {
+  id: 'pro', name: 'Pro', amount: 29, currency: 'usd', currencies: { usd: 29, eur: 27 },
+  limits: { encodingMinutes: 500, aiMinutes: 500, storageGb: 500, apiKeys: 5, members: 3, rateLimitPerMin: 300 },
+};
+const business: PlanInfo = {
+  id: 'business', name: 'Business', amount: 99, currency: 'usd', currencies: { usd: 99 },
+  limits: { encodingMinutes: 2000, aiMinutes: 2000, storageGb: 2000, apiKeys: 20, members: null, rateLimitPerMin: 600 },
+};
 
 test('the site link is read: plan, currency, language and attribution', () => {
   assert.deepEqual(

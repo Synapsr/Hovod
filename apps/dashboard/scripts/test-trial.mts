@@ -128,8 +128,8 @@ after(async () => {
 });
 
 const plans = [
-  { id: 'pro', name: 'Pro', amount: 29, currency: 'eur', limits: { storageGb: 100, encodingMinutes: 2000, aiMinutes: 500, apiKeys: 10, members: 5 } },
-  { id: 'business', name: 'Business', amount: 99, currency: 'eur', limits: { storageGb: 500, encodingMinutes: 10000, aiMinutes: 2000, apiKeys: 50, members: 20 } },
+  { id: 'pro', name: 'Pro', amount: 29, currency: 'eur', limits: { storageGb: 500, encodingMinutes: 500, aiMinutes: 500, apiKeys: 5, members: 3, rateLimitPerMin: 300 } },
+  { id: 'business', name: 'Business', amount: 99, currency: 'eur', limits: { storageGb: 2000, encodingMinutes: 2000, aiMinutes: 2000, apiKeys: 20, members: null, rateLimitPerMin: 600 } },
 ];
 
 test('plan cards show the trial line on every plan when a trial is offered, and nothing otherwise', () => {
@@ -144,9 +144,9 @@ test('plan cards show the trial line on every plan when a trial is offered, and 
 });
 
 test('plan cards say "No seat limit" for a plan without a member limit', () => {
-  const open = [plans[0], { ...plans[1], limits: { ...plans[1].limits, members: null } }];
-  const html = renderToString(createElement(PlanCards, { plans: open, selected: 'pro', onSelect: () => {}, ctaLabel: en.plans.selectPlan }));
-  assert.match(html, />5 team members</);
+  const html = renderToString(createElement(PlanCards, { plans, selected: 'pro', onSelect: () => {}, ctaLabel: en.plans.selectPlan }));
+  assert.match(html, />3 team members</);
+  assert.match(html, />2,000 GB of storage</);
   assert.match(html, />No seat limit</);
   assert.doesNotMatch(html, /null team members/);
 });
@@ -167,6 +167,7 @@ test('the Billing tab shows the use alone for a ceiling without a limit', () => 
   assert.match(html, /412<!-- --> \/ <!-- -->2,000<!-- --> <!-- -->min/);
   assert.match(html, /32<!-- --> <!-- -->GB<!-- --> · <!-- -->no limit/);
   assert.equal(html.match(/rounded-full transition-all/g)?.length, 2, 'no bar for the open ceiling');
+  assert.equal(html.match(/bg-surface-raised rounded-full/g)?.length, 2, 'no empty track either');
 });
 
 test('the Billing tab names the trial end and the trial quotas while the subscription is trialing', () => {
@@ -178,7 +179,7 @@ test('the Billing tab names the trial end and the trial quotas while the subscri
       subscriptionStatus: trial ? 'trialing' : 'active', currentPeriodEnd: '2027-01-27T10:00:00Z',
       cancelAtPeriodEnd: false, graceUntil: null, entitlement: 'active', trial,
     },
-    limits: { storageGb: 10, encodingMinutes: 120, aiMinutes: 60, apiKeys: 2, members: 2 },
+    limits: { storageGb: 25, encodingMinutes: 120, aiMinutes: 60, apiKeys: 2, members: 2, rateLimitPerMin: 300 },
     usage: { period: trial ? 'trial' : 'month', encodingMinutes: 12, aiMinutes: 0, storageBytes: 1_000_000_000 },
   });
   const portal = { mutate: () => {}, isPending: false };

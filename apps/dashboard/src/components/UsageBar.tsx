@@ -27,14 +27,14 @@ export function UsageBar({
             : <>{fmt.integer(current)} / {fmt.integer(limit)} {unit}</>}
         </span>
       </div>
-      <div className="h-1.5 bg-surface-raised rounded-full overflow-hidden">
-        {limit !== null && (
+      {limit !== null && (
+        <div className="h-1.5 bg-surface-raised rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all duration-500 ${color}`}
             style={{ width: `${percent}%` }}
           />
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
