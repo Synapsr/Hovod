@@ -22,7 +22,7 @@ DB pool        = max(5, concurrency * 2 + 2)
 | 8 cores, 4 GiB | 1 job | 8 | 5 |
 | 16 cores, 8 GiB | 3 jobs | 5 | 8 |
 
-The memory budget is 2.25 GiB per job: a 4K transcode peaks at about 2 GB of RAM, so concurrent 4K jobs fit even on a small, CPU-rich instance. On larger hosts the CPU term is the limit, so 1080p throughput does not change.
+The memory budget is 2.25 GiB per job: a 4K transcode peaks at about 2 GB of RAM, so when the worker runs several jobs, concurrent 4K jobs fit in memory. The worker always runs at least one job, so a host with less than about 3.25 GiB (1 GiB reserve + one job) can still run short on a single 4K transcode: give 4K workloads more memory, or set `WORKER_CONCURRENCY` yourself. Hosts whose concurrency is set by the CPU term (4 cores per job), as in the usual sizes above, keep the same number of jobs, so their 1080p throughput does not change; a host with many cores and little memory runs fewer jobs than before.
 
 ## Scratch space
 

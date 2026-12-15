@@ -131,7 +131,10 @@ export type PlanId = 'pro' | 'business';
  */
 export type Entitlement = 'selfhost' | 'active' | 'grace' | 'readonly' | 'pending';
 
-/** A plan's ceilings; `null` when the plan sets no limit on one (members on Business). */
+/**
+ * A plan's limits. A quota ceiling is `null` when the plan sets no limit on it
+ * (members on Business); `rateLimitPerMin` is a request rate and always a number.
+ */
 export interface PlanLimits {
   encodingMinutes: number | null;
   aiMinutes: number | null;

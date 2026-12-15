@@ -165,7 +165,7 @@ Public. What this deployment can do — used by the dashboard to decide which UI
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, priced from Stripe when it answers (`amount`, `currency`, and `currencies`: every currency the price can be charged in, from its `currency_options`, with the monthly amount in each), and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, priced from Stripe when it answers (`amount`, `currency`, and `currencies`: every currency the price can be charged in, from its `currency_options`, with the monthly amount in each), and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. In these `limits` objects a quota ceiling (`encodingMinutes`, `aiMinutes`, `storageGb`, `apiKeys`, `members`) is `null` when the plan sets no limit on it — `members` on Business — and `rateLimitPerMin` is always a number (see [`GET /v1/auth/me`](#get-v1authme) for `limits` itself being `null` in self-host). `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
 
 ---
 
@@ -222,7 +222,7 @@ The signed-in user, their current organization, and the server's mode.
 }
 ```
 
-`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud, where a single ceiling is `null` when the plan sets no limit on it (`members` on Business). `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
+`entitlement` is one of `selfhost`, `active`, `grace`, `readonly`, `pending`. `limits` is `null` in self-host and the plan's `PLAN_LIMITS` entry in cloud. In cloud, a quota ceiling inside it (`encodingMinutes`, `aiMinutes`, `storageGb`, `apiKeys`, `members`) is `null` when the plan sets no limit on it: `limits.members` is `null` on a paid Business plan (a Business trial has 2). `rateLimitPerMin` is always a number. So a client tells the two apart: `limits: null` means nothing is limited (self-host), `limits.members: null` means only that ceiling is open. `user.locale` is the interface language saved on the account, `null` until the user picks one (the dashboard then follows the browser's language).
 
 ### `PATCH /v1/auth/me`
 
@@ -276,7 +276,7 @@ Organizations the caller belongs to: `{ id, name, slug, plan, subscriptionStatus
 
 ### `GET /v1/orgs/:orgId`
 
-Membership required. Returns the organization plus `usage`, `limits`, `entitlement` and `trial` (same meaning as in `GET /v1/auth/me`). Stripe ids are never exposed.
+Membership required. Returns the organization plus `usage`, `limits`, `entitlement` and `trial` (same meaning as in [`GET /v1/auth/me`](#get-v1authme), including `null` ceilings). Stripe ids are never exposed.
 
 ### `PATCH /v1/orgs/:orgId`
 
@@ -287,7 +287,7 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 ```json
 {
   "data": {
-    "usage": { "encodingMinutes": 210, "aiMinutes": 15, "storageBytes": 8123456789,
+    "usage": { "period": "month", "encodingMinutes": 210, "aiMinutes": 15, "storageBytes": 8123456789,
                "apiKeys": 2, "members": 3, "pendingInvitations": 1 },
     "limits": { "encodingMinutes": 500, "aiMinutes": 500, "storageGb": 500,
                 "apiKeys": 5, "members": 3, "rateLimitPerMin": 300 },
@@ -298,7 +298,7 @@ Owner or admin. `{ name?, webhookUrl? }`. The webhook URL must be **https** and 
 }
 ```
 
-`limits` and `plan` are `null` in self-host. While trialing, `trial` is `{ endsAt }`, `limits` are the trial's and `usage.period` is `trial`.
+`limits` and `plan` are `null` in self-host. On a paid Business plan `limits.members` is `null` (no seat limit), while `usage.members` and `usage.pendingInvitations` are still counted; any quota ceiling may be `null` the same way (see [`GET /v1/auth/me`](#get-v1authme)). While trialing, `trial` is `{ endsAt }`, `limits` are the trial's and `usage.period` is `trial`.
 
 ### API keys
 
@@ -843,7 +843,7 @@ These routes exist only when the server runs with `HOVOD_CLOUD=true`. Operator g
 | `/v1/billing/orgs/:orgId/end-trial` | `POST` | owner, admin of `:orgId` | `{ plan }` → `{ orgId, status, entitlement, plan, trial, paymentPending }`. Ends the free trial of the organization in the path (never the session's current one): Stripe invoices the plan immediately and the plan's limits replace the trial's. `plan` is the plan the user confirmed. The subscription is re-read from Stripe first: it must belong to that organization and its current price must be `plan`'s, otherwise the organization is refreshed from Stripe and the answer is `409` `plan_changed` (confirm again). `paymentPending: true` when the first payment failed or needs authentication (fix it in the portal). `409` `not_trialing`, `plan_changed` or `subscription_mismatch` — Stripe is not charged |
 | `/v1/billing/webhook` | `POST` | Stripe | Raw body (≤ 2 MB, `413` above), signature-verified on the exact received bytes with `STRIPE_WEBHOOK_SECRET`. Events are deduplicated through `stripe_events`; a replay answers `{ received: true, duplicate: true }`. An internal failure answers `500` and forgets the event id so Stripe's retry is processed |
 
-Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `org.billingCurrency`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
+`/v1/billing/sync` and `/v1/billing/orgs/:orgId/end-trial` return the plan and the subscription status but no `limits`: read them from `GET /v1/auth/me` or `GET /v1/orgs/:orgId/usage` afterwards. Subscription state is exposed through `GET /v1/auth/me` (`org.plan`, `org.subscriptionStatus`, `org.entitlement`, `org.trial`, `org.trialAvailable`, `org.billingCurrency`, `limits`, `usage`) and `GET /v1/orgs/:orgId/usage`.
 
 ---
 

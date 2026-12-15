@@ -13,7 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
-- The worker budgets 2.25 GiB of RAM per concurrent transcode (was 1.5 GiB): a 4K job peaks at about 2 GB, so several 4K jobs at once could run a small, CPU-rich instance out of memory. Larger hosts are limited by their CPU and keep the same concurrency.
+- The worker budgets 2.25 GiB of RAM per concurrent transcode (was 1.5 GiB): a 4K job peaks at about 2 GB, so several 4K jobs at once could run a small, CPU-rich instance out of memory. Hosts whose job count is set by their CPU (4 cores per job) keep it; hosts short on memory run fewer jobs, and always at least one.
+- Hovod Cloud: inviting a member, accepting an invitation and creating an API key now check the plan read from the locked organization row, not the 30-second entitlement cache. After a downgrade (for example Business to Pro), another API process could still admit members or keys up to the old plan's limits. Members already in place stay.
+
+### Upgrade notes
+
+- **Hovod Cloud operators:** after deploying, refresh the Stripe product descriptions so Checkout shows the new limits: `node scripts/setup-stripe.mjs --refresh-descriptions` prints old → new and changes nothing; add `--confirm` to apply. Product ids and prices are kept. See `docs/cloud.md` §3.
 
 ## [2.0.0] - 2026-12-14
 

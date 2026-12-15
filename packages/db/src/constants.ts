@@ -179,10 +179,14 @@ export const ORG_ROLE = {
 
 export type OrgRole = (typeof ORG_ROLE)[keyof typeof ORG_ROLE];
 
-/** A plan ceiling: a number, or `null` when the plan sets no limit. */
+/** A quota ceiling: a number, or `null` when the plan sets no limit on it. */
 export type PlanLimit = number | null;
 
-/** What a plan allows (cloud mode). `null` on a ceiling means no limit. */
+/**
+ * What a plan allows (cloud mode). `null` applies to the quota ceilings only
+ * (minutes, storage, API keys, members) and means no limit. `rateLimitPerMin`
+ * is a request rate, not a quota: it is always a number.
+ */
 export interface PlanLimits {
   /** Encoding minutes per UTC month (per trial while trialing). */
   readonly encodingMinutes: PlanLimit;
@@ -192,6 +196,7 @@ export interface PlanLimits {
   readonly apiKeys: PlanLimit;
   /** Members, pending invitations included. */
   readonly members: PlanLimit;
+  /** Requests per minute for the organization. Always a number, never `null`. */
   readonly rateLimitPerMin: number;
 }
 
@@ -203,7 +208,8 @@ export const TRIAL_DAYS_DEFAULT = 14;
 
 /**
  * Per-plan limits (cloud mode). Self-host is unlimited and never consults this table.
- * `null` means the plan sets no limit on that ceiling.
+ * `null` on a quota ceiling means the plan sets no limit on it; `rateLimitPerMin`
+ * is always a number.
  */
 export const PLAN_LIMITS = {
   [PLAN.PRO]: {
