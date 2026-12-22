@@ -1,5 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod/v3';
+import {
+  ENCODING_DEFAULTS, normalizeCodecs, VIDEO_CODECS, VIDEO_ENCODERS, VIDEO_QUALITIES, VIDEO_RESOLUTIONS,
+  type EncodingSettings,
+} from '@hovod/db';
+
+/** An empty value (`VIDEO_ENCODER=` in an env file) means the default. */
+const optional = (value: unknown) => (typeof value === 'string' ? value.trim().toLowerCase() || undefined : value);
 
 const envSchema = z.object({
   REDIS_URL: z.string().default('redis://redis:6379'),
@@ -25,6 +32,18 @@ const envSchema = z.object({
   FFMPEG_THREADS: z.coerce.number().int().min(0).optional(),
   DB_POOL_SIZE: z.coerce.number().int().min(1).optional(),
 
+  /* ─── Video encoding (optional — one video can override it through the API) */
+  /** Codecs to publish, comma-separated: h264, av1, hevc. H.264 is always there. */
+  VIDEO_CODECS: z.preprocess(optional, z.string().optional())
+    .transform((v) => v?.split(',').map((c) => c.trim()).filter(Boolean))
+    .pipe(z.array(z.enum(VIDEO_CODECS)).optional()),
+  /** auto | software | nvenc | vaapi */
+  VIDEO_ENCODER: z.preprocess(optional, z.enum(VIDEO_ENCODERS).optional()),
+  /** fast | balanced | high */
+  VIDEO_QUALITY: z.preprocess(optional, z.enum(VIDEO_QUALITIES).optional()),
+  /** Highest quality to produce, whatever the source: 360p … 4320p. */
+  VIDEO_MAX_RESOLUTION: z.preprocess(optional, z.enum(VIDEO_RESOLUTIONS).optional()),
+
   /* ─── AI Processing (all optional) ─────────────────────── */
   WHISPER_API_URL: z.string().url().optional(),
   WHISPER_API_KEY: z.string().optional(),
@@ -37,3 +56,11 @@ const envSchema = z.object({
 });
 
 export const env = envSchema.parse(process.env);
+
+/** How videos are encoded unless one says otherwise. */
+export const encodingDefaults: EncodingSettings = {
+  codecs: normalizeCodecs(env.VIDEO_CODECS ?? ENCODING_DEFAULTS.codecs),
+  encoder: env.VIDEO_ENCODER ?? ENCODING_DEFAULTS.encoder,
+  quality: env.VIDEO_QUALITY ?? ENCODING_DEFAULTS.quality,
+  maxResolution: env.VIDEO_MAX_RESOLUTION ?? ENCODING_DEFAULTS.maxResolution,
+};

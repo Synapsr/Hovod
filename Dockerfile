@@ -20,6 +20,9 @@
 # Node 22.23.4: October 2026 security release (CVE-2026-111497 and others).
 ARG NODE_IMAGE=node:22.23.4-bookworm-slim
 ARG S6_OVERLAY_VERSION=3.2.3.2
+# FFmpeg 8 with a recent SVT-AV1 and graphics card support (NVENC, VAAPI); the
+# distribution's 5.1 has neither. Built and maintained by the Jellyfin project.
+ARG FFMPEG_VERSION=8.1.3-2
 
 # ── s6-overlay (downloaded and checksum-verified in a throwaway stage) ───────
 FROM debian:bookworm-slim AS s6
@@ -43,6 +46,21 @@ RUN set -eu; \
     mkdir -p /s6; \
     tar -C /s6 -Jxpf /tmp/s6-noarch.tar.xz; \
     tar -C /s6 -Jxpf /tmp/s6-arch.tar.xz
+
+# ── FFmpeg (downloaded and checksum-verified in a throwaway stage) ───────────
+FROM debian:bookworm-slim AS ffmpeg
+ARG FFMPEG_VERSION
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) FFMPEG_SHA256=75558a2282c6f6f3ce88dd10e87c4b4d3af4736a1a1c812a57c1c57f849b58f6 ;; \
+      arm64) FFMPEG_SHA256=de728a7e4cb2a6458b043afbb1c6d59f2df35ab894070c010ba8d51db6349e12 ;; \
+      *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /ffmpeg.deb "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${FFMPEG_VERSION}/jellyfin-ffmpeg8_${FFMPEG_VERSION}-bookworm_${TARGETARCH}.deb"; \
+    echo "${FFMPEG_SHA256}  /ffmpeg.deb" | sha256sum -c -
 
 # ── Build (all workspaces, dev dependencies included) ────────────────────────
 FROM ${NODE_IMAGE} AS build
@@ -80,16 +98,19 @@ RUN npm ci --omit=dev --ignore-scripts -w @hovod/db -w @hovod/api -w @hovod/work
 # ── Runtime image ────────────────────────────────────────────────────────────
 FROM ${NODE_IMAGE}
 ARG S6_OVERLAY_VERSION
+ARG FFMPEG_VERSION
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg \
+RUN --mount=type=bind,from=ffmpeg,source=/ffmpeg.deb,target=/tmp/ffmpeg.deb \
+    apt-get update && apt-get install -y --no-install-recommends \
+      /tmp/ffmpeg.deb \
       redis-server \
       mariadb-server \
       mariadb-client \
  && rm -rf /var/lib/apt/lists/* \
+ && ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/ \
  # the package initialises /var/lib/mysql; our data lives in /data/mysql
  && rm -rf /var/lib/mysql/* /var/lib/redis/* \
  # no package manager needed at runtime
@@ -155,7 +176,8 @@ LABEL org.opencontainers.image.title="Hovod" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
-      io.hovod.s6-overlay.version="${S6_OVERLAY_VERSION}"
+      io.hovod.s6-overlay.version="${S6_OVERLAY_VERSION}" \
+      io.hovod.ffmpeg.version="${FFMPEG_VERSION}"
 
 EXPOSE 3000
 VOLUME ["/data"]

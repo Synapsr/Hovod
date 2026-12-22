@@ -3,6 +3,7 @@
  *
  * - expired `usage_reservations` rows (deleted by primary key in batches, so an
  *   admission never has to range-delete under its org lock);
+ * - renditions replaced by a later processing run (see playback-cleanup.ts);
  * - upload objects of this installation's assets that nothing needs any more:
  *   presigned staging objects (`uploads/{asset}/{attempt}.mp4`) and unfinished
  *   multipart uploads (`sources/{asset}/input.{attempt}.mp4`).
@@ -21,6 +22,7 @@
 import { AbortMultipartUploadCommand, DeleteObjectsCommand, ListMultipartUploadsCommand, ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3';
 import { inArray } from 'drizzle-orm';
 import { assets, ASSET_STATUS, S3_PATHS, sourceKeyAsset, stagingKeyAsset, sweepExpiredUsageReservations, type HovodDb } from '@hovod/db';
+import { sweepReplacedRenditions } from './playback-cleanup.js';
 
 /** Validity of the presigned URLs the API signs: no younger object is ever touched. */
 export const UPLOAD_URL_TTL_MS = 3_600_000;
@@ -123,6 +125,12 @@ export async function runMaintenance(db: HovodDb, s3: S3Client, bucket: string):
     }
   } catch (err) {
     console.warn(`[maintenance] upload sweep failed: ${(err as Error).message}`);
+  }
+  try {
+    const removed = await sweepReplacedRenditions(db, s3, bucket);
+    if (removed > 0) console.log(`[maintenance] removed ${removed} file(s) of replaced renditions`);
+  } catch (err) {
+    console.warn(`[maintenance] replaced renditions sweep failed: ${(err as Error).message}`);
   }
 }
 

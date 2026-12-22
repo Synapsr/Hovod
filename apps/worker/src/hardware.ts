@@ -66,16 +66,16 @@ export function detectHardware(): HardwareInfo {
 }
 
 /**
- * Memory budgeted per concurrent transcode job. A 4K source peaks at about
- * 2 GB (decoder frames, x264 lookahead and the Node process), so 2.25 GiB
- * leaves headroom for concurrent 4K jobs on a small instance.
+ * Memory a concurrent transcode job needs at least. It holds a whole 1080p
+ * video in H.264 and AV1 at once; larger ones are encoded in several passes
+ * that each fit (see encoding/plan.ts).
  */
 export const MEM_PER_JOB_GIB = 2.25;
 
 /** Memory kept for the OS and the Node.js process itself. */
 export const RESERVED_MEM_GIB = 1;
 
-/** FFmpeg x264 sweet spot is ~4 threads; beyond that, diminishing returns. */
+/** Threads a job makes full use of when others run beside it. */
 export const IDEAL_THREADS_PER_JOB = 4;
 
 export interface WorkerConfigOverrides {
@@ -88,6 +88,8 @@ export interface WorkerConfig {
   concurrency: number;
   ffmpegThreads: number;
   dbPoolSize: number;
+  /** Memory the encoders of one job may use together. */
+  memoryBudgetMiB: number;
   cpuCores: number;
   totalMemGB: number;
 }
@@ -116,5 +118,21 @@ export function computeWorkerConfig(
   const dbPoolSize = overrides.dbPoolSize
     ?? Math.max(5, concurrency * 2 + 2);
 
-  return { concurrency, ffmpegThreads, dbPoolSize, cpuCores, totalMemGB };
+  const memoryBudgetMiB = Math.floor((availableMemGB / concurrency) * 1024);
+
+  return { concurrency, ffmpegThreads, dbPoolSize, memoryBudgetMiB, cpuCores, totalMemGB };
+}
+
+/**
+ * Threads for a job starting now. Its fixed share when the other slots are
+ * busy, more when they are not: a single upload uses the whole machine.
+ * `FFMPEG_THREADS` is always obeyed (`0` means every core).
+ */
+export function threadsForJob(
+  config: Pick<WorkerConfig, 'cpuCores' | 'ffmpegThreads'>,
+  runningJobs: number,
+  override?: number,
+): number {
+  if (override !== undefined) return override > 0 ? override : config.cpuCores;
+  return Math.max(config.ffmpegThreads, Math.floor(config.cpuCores / Math.max(1, runningJobs)));
 }

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runFfmpeg, type SourceProbe, type FfmpegCapabilities } from './ffmpeg.js';
-import { buildVideoFilter } from './transcoding.js';
+import { sharedFilters } from './encoding/filters.js';
 
 /** Base interval between scrubber thumbnails (seconds) */
 const BASE_INTERVAL_SEC = 5;
@@ -55,56 +55,52 @@ export function computeSpriteLayout(durationSec: number, srcWidth: number, srcHe
   return { interval, count, cols: COLS, rows: Math.ceil(count / COLS), thumbWidth: THUMB_WIDTH, thumbHeight };
 }
 
-export interface ThumbnailOptions {
-  capabilities?: FfmpegCapabilities;
-}
+/** Where the sprite of a video is written, relative to its playback root. */
+export const spritePath = (outputDir: string) => path.join(outputDir, 'thumbnails', 'sprite.jpg');
 
-/**
- * Generates a scrubber-preview sprite (thumbnails/sprite.jpg) and its VTT map.
- * Throws on failure — callers should treat this as non-fatal (the encode is
- * still valid without a scrubber preview).
- */
-export async function generateThumbnails(
-  sourcePath: string,
-  outputDir: string,
-  source: SourceProbe,
-  opts: ThumbnailOptions = {},
-): Promise<SpriteLayout> {
-  if (source.videoStreamIndex === null) throw new Error('Source has no video stream');
-
-  const thumbDir = path.join(outputDir, 'thumbnails');
-  await mkdir(thumbDir, { recursive: true });
-
-  const layout = computeSpriteLayout(source.duration, source.width, source.height);
-  const { interval, count, cols, rows, thumbWidth, thumbHeight } = layout;
-
-  await runFfmpeg([
-    '-y',
-    '-i', sourcePath,
-    '-map', `0:${source.videoStreamIndex}`,
-    '-an',
-    '-vf', buildVideoFilter(source, opts.capabilities, {
-      extra: [`fps=1/${interval}`, `scale=${thumbWidth}:${thumbHeight}`, `tile=${cols}x${rows}`],
-    }),
-    '-q:v', '5',
-    '-frames:v', '1',
-    '-update', '1',
-    path.join(thumbDir, 'sprite.jpg'),
-  ], { timeoutMs: Math.max(5 * 60_000, source.duration * 2_000), label: 'sprite' });
-
+/** Writes thumbnails/thumbnails.vtt, the map from times to the tiles of sprite.jpg. */
+export async function writeSpriteVtt(outputDir: string, layout: SpriteLayout, durationSec: number): Promise<void> {
+  const { interval, count, cols, thumbWidth, thumbHeight } = layout;
   let vtt = 'WEBVTT\n\n';
   for (let i = 0; i < count; i++) {
     const start = i * interval;
-    const end = Math.min((i + 1) * interval, source.duration);
+    const end = Math.min((i + 1) * interval, durationSec);
     if (end <= start) break;
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const x = col * thumbWidth;
-    const y = row * thumbHeight;
+    const x = (i % cols) * thumbWidth;
+    const y = Math.floor(i / cols) * thumbHeight;
     vtt += `${formatVttTime(start)} --> ${formatVttTime(end)}\n`;
     vtt += `sprite.jpg#xywh=${x},${y},${thumbWidth},${thumbHeight}\n\n`;
   }
-  await writeFile(path.join(thumbDir, 'thumbnails.vtt'), vtt, 'utf-8');
+  await mkdir(path.join(outputDir, 'thumbnails'), { recursive: true });
+  await writeFile(path.join(outputDir, 'thumbnails', 'thumbnails.vtt'), vtt, 'utf-8');
+}
 
-  return layout;
+const POSTER_WIDTH = 640;
+
+/** Poster frame (thumbnail.jpg), taken a quarter of the way in, or at the start when `atStart`. */
+export async function extractPoster(
+  sourcePath: string,
+  outputDir: string,
+  source: SourceProbe,
+  capabilities: FfmpegCapabilities,
+  atStart = false,
+): Promise<void> {
+  if (source.videoStreamIndex === null) throw new Error('Source has no video stream');
+  const position = atStart ? 0 : Math.max(0, Math.floor(source.duration * 0.25));
+  const width = Math.min(POSTER_WIDTH, source.width);
+  const size = { width, height: Math.max(1, Math.round((width * source.height) / source.width)) };
+  await runFfmpeg([
+    '-y',
+    // Before -i: jumps to the keyframe instead of decoding everything up to it
+    '-ss', String(position),
+    '-i', sourcePath,
+    '-map', `0:${source.videoStreamIndex}`,
+    '-an',
+    '-frames:v', '1',
+    '-vf', sharedFilters(source, capabilities, size, null).join(','),
+    '-map_metadata', '-1',
+    '-q:v', '2',
+    '-update', '1',
+    path.join(outputDir, 'thumbnail.jpg'),
+  ], { timeoutMs: 2 * 60_000, label: 'poster' });
 }
