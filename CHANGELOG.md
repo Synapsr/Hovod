@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Long videos failed to encode.** A pass of more than 10 minutes was stopped as if it had stalled, although it was advancing: with the scrubber preview in the same run, FFmpeg reports nothing before the end. The encoder now reports the position of each frame.
+- The progress of a video being processed stayed at 3% for most of the encoding, for the same reason. On a graphics card, each pass now counts for the time it really takes.
+- The organization menu shows the logo of each organization, like the button that opens it.
+
+### Added
+
+- `GET /v1/orgs` returns the `logoUrl` of each organization.
+
 ## [2.2.0] - 2026-12-22
 
 ### Highlights

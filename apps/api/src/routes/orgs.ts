@@ -7,6 +7,7 @@ import {
   orgMembers,
   orgInvitations,
   apiKeys,
+  settings,
   users,
   ID_LENGTH,
   ORG_ROLE,
@@ -211,8 +212,16 @@ export async function orgRoutes(app: FastifyInstance) {
       .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
       .where(eq(orgMembers.userId, request.userId));
 
+    const logos = new Map<string | null, string>();
+    if (rows.length > 0) {
+      const branding = await db.select({ orgId: settings.orgId, logoKey: settings.logoKey })
+        .from(settings).where(inArray(settings.orgId, rows.map((row) => row.id)));
+      for (const { orgId, logoKey } of branding) if (logoKey) logos.set(orgId, `${env.S3_PUBLIC_BASE_URL}/${logoKey}`);
+    }
+
     const data = await Promise.all(rows.map(async (row) => ({
       ...row,
+      logoUrl: logos.get(row.id) ?? null,
       entitlement: (await getOrgEntitlement(row.id)).mode,
     })));
 
