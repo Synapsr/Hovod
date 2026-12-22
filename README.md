@@ -143,7 +143,7 @@ Point Hovod at any Whisper-compatible endpoint and any OpenAI-compatible LLM —
 
 ## Roadmap
 
-v2.1 ships what is in this README and nothing more — the list below is what we intend to build next, not what you are buying today.
+v2.2 ships what is in this README and nothing more — the list below is what we intend to build next, not what you are buying today.
 
 | | Status |
 |---|---|
