@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { ASSET_STATUS } from '@hovod/db';
+import {
+  ASSET_STATUS, VIDEO_CODECS, VIDEO_ENCODERS, VIDEO_QUALITIES, VIDEO_RESOLUTIONS, type EncodingOptions,
+} from '@hovod/db';
 import { ACCESS } from '../bridge.js';
 import { ApiCallError } from '../call-api.js';
 import { LIMITS, links } from '../config.js';
@@ -42,6 +44,16 @@ const aiArgs = {
   chapters: z.boolean().optional().describe('Generate chapters when AI is available. Default: the organization setting.'),
 };
 
+const encodingArg = {
+  encoding: z.strictObject({
+    codecs: z.array(z.enum(VIDEO_CODECS)).min(1).max(VIDEO_CODECS.length).optional(),
+    encoder: z.enum(VIDEO_ENCODERS).optional(),
+    quality: z.enum(VIDEO_QUALITIES).optional(),
+    maxResolution: z.enum(VIDEO_RESOLUTIONS).optional(),
+  }).optional()
+    .describe('Encoding choices for this video, kept for later runs: codecs (h264 is always included), encoder, quality, maxResolution. Leave out for the server defaults, which suit most videos.'),
+};
+
 /** The processing options to send: what the caller chose, the organization defaults for the rest. */
 async function aiOptions(ctx: ToolContext, args: { captions?: boolean; chapters?: boolean }) {
   if (args.captions === undefined && args.chapters === undefined) return undefined;
@@ -50,10 +62,15 @@ async function aiOptions(ctx: ToolContext, args: { captions?: boolean; chapters?
   return { transcription: captions, subtitles: captions, chapters: args.chapters ?? settings.aiAutoChapter };
 }
 
-async function startProcessing(ctx: ToolContext, videoId: string, args: { captions?: boolean; chapters?: boolean }) {
+async function startProcessing(
+  ctx: ToolContext, videoId: string,
+  args: { captions?: boolean; chapters?: boolean; encoding?: EncodingOptions },
+) {
   const options = await aiOptions(ctx, args);
   const res = await ctx.api<ApiData<{ assetId: string; jobId: string; status: string }>>(
-    'POST', path(videoId, '/process'), { body: options ? { aiOptions: options } : {} },
+    'POST', path(videoId, '/process'), {
+      body: { ...(options ? { aiOptions: options } : {}), ...(args.encoding ? { encoding: args.encoding } : {}) },
+    },
   );
   return res.data;
 }
@@ -112,7 +129,7 @@ const listVideos = defineTool({
 const getVideo = defineTool({
   name: 'get_video',
   title: 'Get a video',
-  description: 'Get one video: processing status and current step, error, duration, captions and chapters, what the public watch page shows, custom metadata, and share links (watch page, embed iframe code, HLS URL). Every ready video can be played by anyone who has its link; Hovod has no private videos.',
+  description: 'Get one video: processing status, step and progress, error, duration, captions and chapters, what the public watch page shows, custom metadata, and share links (watch page, embed iframe code, HLS URL). Every ready video can be played by anyone who has its link; Hovod has no private videos.',
   access: ACCESS.READ,
   annotations: { readOnlyHint: true, idempotentHint: true },
   input: { videoId: videoIdArg },
@@ -123,13 +140,14 @@ const getVideo = defineTool({
       description: z.string().nullable(),
       status: z.string(),
       currentStep: z.string().nullable().describe('Processing step while processing.'),
+      progress: z.number().nullable().describe('Encoding progress in percent while processing.'),
       error: z.string().nullable(),
       durationSec: z.number().nullable(),
       createdAt: z.string(),
       updatedAt: z.string().nullable(),
       thumbnailUrl: z.string().nullable(),
       customThumbnail: z.boolean(),
-      renditions: z.array(z.object({ quality: z.string(), width: z.number(), height: z.number(), bitrateKbps: z.number() })),
+      renditions: z.array(z.object({ quality: z.string(), codec: z.string(), width: z.number(), height: z.number(), bitrateKbps: z.number() })),
       ai: z.object({
         status: z.string(),
         transcript: z.string().nullable(),
@@ -184,13 +202,16 @@ const getVideo = defineTool({
       description: cleanOrNull(asset.description),
       status: asset.status,
       currentStep: asset.currentStep ?? null,
+      progress: asset.progress ?? null,
       error: asset.status === ASSET_STATUS.ERROR ? cleanOrNull(asset.errorMessage) : null,
       durationSec: asset.durationSec ?? null,
       createdAt: asset.createdAt,
       updatedAt: asset.updatedAt ?? null,
       thumbnailUrl: asset.thumbnailUrl ?? null,
       customThumbnail: !!asset.hasCustomThumbnail,
-      renditions: (asset.renditions ?? []).map((r) => ({ quality: r.quality, width: r.width, height: r.height, bitrateKbps: r.bitrateKbps })),
+      renditions: (asset.renditions ?? []).map((r) => ({
+        quality: r.quality, codec: r.codec, width: r.width, height: r.height, bitrateKbps: r.bitrateKbps,
+      })),
       ai,
       chapters: chapters?.list ?? null,
       chaptersVersion: chapters?.version ?? null,
@@ -306,7 +327,7 @@ const finishVideoUpload = defineTool({
   description: 'Call after the PUT from create_video_upload succeeded: checks that the file arrived and starts processing (adaptive streaming, plus captions and chapters unless turned off). Processing takes a few minutes; follow it with get_video. Only for a video still waiting for its first processing; to process a video again, use process_video.',
   access: ACCESS.WRITE,
   annotations: { readOnlyHint: false, destructiveHint: false },
-  input: { videoId: videoIdArg, ...aiArgs },
+  input: { videoId: videoIdArg, ...aiArgs, ...encodingArg },
   output: processingResult,
   target: (args) => ({ id: args.videoId }),
   async run(args, ctx) {
@@ -348,6 +369,7 @@ const importVideoFromUrl = defineTool({
     title: z.string().trim().min(1).max(255).describe('Video title.'),
     metadata: metadataArg.optional(),
     ...aiArgs,
+    ...encodingArg,
   },
   output: processingResult,
   target: (args) => ({ title: args.title }),
@@ -378,7 +400,7 @@ const processVideo = defineTool({
   description: 'Run processing again: retries a video that failed, or regenerates captions and chapters. This re-encodes the video: a ready video cannot be played until it finishes (minutes), and captions and chapters edited by hand are replaced. A ready video needs the user\'s confirmation.',
   access: ACCESS.WRITE,
   annotations: { readOnlyHint: false, destructiveHint: true },
-  input: { videoId: videoIdArg, ...aiArgs, confirmationToken: confirmationTokenArg },
+  input: { videoId: videoIdArg, ...aiArgs, ...encodingArg, confirmationToken: confirmationTokenArg },
   output: confirmableShape({
     videoId: z.string(),
     videoStatus: z.string().describe('queued: processing starts shortly; check get_video for progress.'),

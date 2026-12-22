@@ -5,6 +5,7 @@ import { pool } from '../db.js';
 import { env, isCloud, emailEnabled, trialDays, appUrl } from '../env.js';
 import { assistantsEnabled } from '../assistants.js';
 import { planPricing } from '../services/billing.js';
+import { encodingCapabilities } from '../services/encoding-options.js';
 
 /**
  * Signed upload URLs point at a loopback, private or single-label host
@@ -62,6 +63,8 @@ export async function healthRoutes(app: FastifyInstance) {
       trial: isCloud && trialDays > 0 ? { days: trialDays, limits: PLAN_LIMITS[TRIAL] } : null,
       emailEnabled,
       registrationEnabled: env.REGISTRATION_ENABLED,
+      // Choices accepted by `encoding` when processing a video.
+      encoding: encodingCapabilities,
       mcp: assistantsEnabled() ? { enabled: true, url: `${appUrl}/mcp`, privateStorage: uploadsNeedPrivateStorage } : { enabled: false, url: null },
     },
   }));

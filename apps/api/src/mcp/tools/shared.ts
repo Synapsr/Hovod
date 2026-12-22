@@ -94,10 +94,11 @@ export interface ApiAsset {
   thumbnailUrl: string | null;
   hasCustomThumbnail?: boolean;
   currentStep?: string | null;
+  progress?: number | null;
   createdAt: string;
   updatedAt?: string;
   views30d?: number;
-  renditions?: Array<{ quality: string; width: number; height: number; bitrateKbps: number }>;
+  renditions?: Array<{ quality: string; codec: string; width: number; height: number; bitrateKbps: number }>;
   aiJob?: {
     status: string;
     transcriptionStatus: string | null;

@@ -2,7 +2,8 @@
 /**
  * Worker end-to-end in cloud mode: boots the built API + worker (dist builds)
  * against a real stack, transcodes a generated 6-second clip and checks the
- * `usage_monthly` write, `assets.storage_bytes` and the worker-side quota refusal.
+ * `usage_monthly` write, `assets.storage_bytes`, the worker-side quota refusal, and
+ * that what is published really plays in each codec.
  *
  * Needs ffmpeg/ffprobe on PATH, `npm run build` (api + worker) and the same
  * HOVOD_TEST_* variables as test-cloud-integration.mjs (HOVOD_TEST_STACK=1 to enable;
@@ -15,6 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
+import { PutBucketPolicyCommand, S3Client } from '@aws-sdk/client-s3';
 import { ASSET_STATUS, SOURCE_ARCHIVE } from '@hovod/db';
 
 if (process.env.HOVOD_TEST_STACK !== '1') {
@@ -56,7 +58,21 @@ const ENV = {
   WEBHOOK_URL: 'https://127.0.0.1/hook/webhook-secret?key=query-secret',
   // Two slots: parallel jobs must not overbook the same remaining minutes.
   WORKER_CONCURRENCY: '2', AI_ENABLED: 'false',
+  // Off by default in cloud mode.
+  ENCODING_OVERRIDES: 'true',
 };
+
+// Playback files are read the way a player does: straight from the storage, anonymously.
+await new S3Client({
+  region: ENV.S3_REGION, endpoint: S3_ENDPOINT, forcePathStyle: true,
+  credentials: { accessKeyId: ENV.S3_ACCESS_KEY_ID, secretAccessKey: ENV.S3_SECRET_ACCESS_KEY },
+}).send(new PutBucketPolicyCommand({
+  Bucket: S3_BUCKET,
+  Policy: JSON.stringify({
+    Version: '2012-10-17',
+    Statement: [{ Effect: 'Allow', Principal: { AWS: ['*'] }, Action: ['s3:GetObject'], Resource: [`arn:aws:s3:::${S3_BUCKET}/playback/*`] }],
+  }),
+}));
 
 const ff = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', `${SCRATCH}/test.mp4`]);
 assert.equal(ff.status, 0, ff.stderr.toString().slice(-500));
@@ -165,7 +181,7 @@ try {
   }
 
   const a1 = await processOne('e2e-ok');
-  assert.equal(a1.status, 'ready', a1.errorMessage); ok(`asset transcoded (${a1.durationSec}s, ${a1.renditions.length} rendition)`);
+  assert.equal(a1.status, 'ready', a1.errorMessage); ok(`asset transcoded (${a1.durationSec}s, ${a1.renditions.length} renditions)`);
   assert.equal(a1.durationSec, 6);
   assert.equal(a1.errorMessage, null);
   for (let i = 0; i < 50; i++) {
@@ -235,6 +251,67 @@ try {
   await c.query("UPDATE organizations SET subscription_status = 'active' WHERE id = ?", [org.id]);
   const a5 = await processOne('e2e-after-trial');
   assert.equal(a5.status, 'ready', a5.errorMessage); ok('after the trial converts, the plan quota applies again (job ready)');
+
+  // What a player gets: every codec, each decoded to its last frame.
+  const media = (key) => `${S3_ENDPOINT}/${S3_BUCKET}/playback/${a5.id}/${key}`;
+  const readMaster = async () => {
+    const lines = (await (await fetch(media('master.m3u8'))).text()).split('\n');
+    return lines.flatMap((line, i) => (line.startsWith('#EXT-X-STREAM-INF:') ? [{ info: line, playlist: lines[i + 1] }] : []));
+  };
+  const decode = (url) => {
+    const { status, stdout, stderr } = spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_name,width,height,nb_read_frames', '-of', 'json', url]);
+    assert.equal(status, 0, stderr.toString());
+    return JSON.parse(stdout.toString()).streams;
+  };
+  const first = await readMaster();
+  assert.deepEqual(a5.renditions.map((x) => [x.codec, x.encoder]).sort(), [['av1', 'libsvtav1'], ['h264', 'libx264']]);
+  assert.equal(first.length, 2);
+  assert.match(first[0].info, /BANDWIDTH=\d+,.*RESOLUTION=320x240,FRAME-RATE=25\.000,CODECS="avc1\.[0-9a-f]{6},mp4a\.40\.2"/);
+  assert.match(first[1].info, /CODECS="av01\.0\.\d\dM\.08,mp4a\.40\.2"/);
+  for (const [i, codec] of ['h264', 'av1'].entries()) {
+    const streams = decode(media(first[i].playlist));
+    const picture = streams.find((x) => x.codec_name === codec);
+    assert.deepEqual([picture?.width, picture?.height, Number(picture?.nb_read_frames)], [320, 240, 150], JSON.stringify(streams));
+    assert.ok(streams.some((x) => x.codec_name === 'aac'));
+  }
+  r = await api('GET', `/v1/assets/${a5.id}/download?quality=${a5.renditions[0].quality}`, undefined, token);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(decode(r.json.data.downloadUrl).some((x) => x.codec_name === 'h264'));
+  for (const file of ['thumbnail.jpg', 'thumbnails/sprite.jpg', 'thumbnails/thumbnails.vtt']) assert.equal((await fetch(media(file))).status, 200, file);
+  // The watch page's download button: the original, or the processed file when there is none to give.
+  await c.query("UPDATE assets SET public_settings = '{\"allowDownload\":true}' WHERE id = ?", [a5.id]);
+  const publicDownload = async () => {
+    const { status, json } = await api('GET', `/v1/playback/${a5.playbackId}/download`);
+    assert.equal(status, 200, JSON.stringify(json));
+    return Buffer.from(await (await fetch(json.data.downloadUrl)).arrayBuffer());
+  };
+  for (let i = 0; i < 50 && (await api('GET', `/v1/assets/${a5.id}`, undefined, token)).json.data.sourceArchive; i++) await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(await publicDownload(), video);
+  await c.query("UPDATE assets SET source_key = NULL WHERE id = ?", [a5.id]);
+  const processed = await publicDownload();
+  assert.ok(processed.length > 1000 && !processed.equals(video));
+  await c.query('UPDATE assets SET source_key = ? WHERE id = ?', [a5.sourceKey, a5.id]);
+  ok('published in H.264 and AV1, both complete, with an H.264 download, a poster and the seek preview');
+
+  // The same video again, encoded as its owner asks: its earlier files stay for whoever is watching them.
+  r = await api('POST', `/v1/assets/${a5.id}/process`, { encoding: { codecs: ['h264', 'h265'] } }, token);
+  assert.equal(r.status, 400); assert.equal(r.json.code, 'invalid_encoding_options');
+  assert.match(r.json.error, /^encoding\.codecs\.1: .*'h264' \| 'hevc' \| 'av1'/);
+  r = await api('POST', `/v1/assets/${a5.id}/process`, { encoding: { codec: 'av1' } }, token);
+  assert.equal(r.status, 400, 'a misspelled option is refused, not ignored');
+  assert.match(r.json.error, /^encoding: unknown option "codec"\. Expected codecs, encoder, quality, maxResolution$/);
+  r = await api('POST', `/v1/assets/${a5.id}/process`, { encoding: { codecs: ['h264'], quality: 'fast' } }, token);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const again = await waitFor(a5.id);
+  assert.equal(again.status, 'ready', again.errorMessage);
+  assert.deepEqual(again.renditions.map((x) => x.codec), ['h264']);
+  assert.deepEqual(again.metadata.encoding, { codecs: ['h264'], quality: 'fast' });
+  assert.equal(again.progress, null);
+  const second = await readMaster();
+  assert.equal(second.length, 1);
+  assert.notEqual(second[0].playlist, first[0].playlist);
+  for (const { playlist } of [...first, ...second]) assert.equal((await fetch(media(playlist))).status, 200, playlist);
+  ok('processed again with its own encoding options, in new directories; the earlier files still play');
 
   // Two jobs side by side with room for only one: the minutes are reserved atomically.
   const month = new Date().toISOString().slice(0, 7);

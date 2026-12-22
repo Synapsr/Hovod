@@ -97,6 +97,13 @@ const envSchema = z.object({
   /** Playback sessions older than this are purged by the daily cleanup job. */
   ANALYTICS_RETENTION_DAYS: z.coerce.number().int().min(1).default(400),
 
+  /**
+   * Whether API clients may choose how one video is encoded (`encoding` of
+   * `POST /v1/assets/:id/process`). Unset: yes when self-hosting, no in cloud
+   * mode, where more codecs and a higher quality cost the operator, not the customer.
+   */
+  ENCODING_OVERRIDES: z.enum(['true', 'false', '']).optional(),
+
   /* ─── AI Processing (optional — mirrors worker env) ──── */
   AI_ENABLED: z.string().default('false').transform((v) => v === 'true'),
   WHISPER_API_URL: z.string().optional(),
@@ -154,6 +161,9 @@ export const appUrl = (env.APP_URL ?? env.DASHBOARD_URL ?? 'http://localhost:300
 
 /** Free-trial days offered at Checkout (cloud only; `0` when disabled). */
 export const trialDays = env.HOVOD_CLOUD ? TRIAL_DAYS_SCHEMA.parse(env.STRIPE_TRIAL_DAYS) : 0;
+
+/** API clients may choose the codecs, encoder and quality of a video. */
+export const encodingOverrides = env.ENCODING_OVERRIDES ? env.ENCODING_OVERRIDES === 'true' : !env.HOVOD_CLOUD;
 
 /** Transactional email can be sent (Resend configured). */
 export const emailEnabled = !!(env.RESEND_API_KEY && env.EMAIL_FROM);

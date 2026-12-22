@@ -54,7 +54,7 @@ const BASE_ENV = {
   UPLOAD_DIR: path.join(TMP, 'uploads'),
   PATH: process.env.PATH,
   REDIS_URL: process.env.HOVOD_TEST_REDIS_URL ?? 'redis://127.0.0.1:63790',
-  S3_ENDPOINT, S3_REGION: 'us-east-1', S3_BUCKET,
+  S3_ENDPOINT, S3_PUBLIC_ENDPOINT: S3_ENDPOINT, S3_REGION: 'us-east-1', S3_BUCKET,
   S3_ACCESS_KEY_ID: process.env.HOVOD_TEST_S3_KEY ?? 'minioadmin', S3_SECRET_ACCESS_KEY: process.env.HOVOD_TEST_S3_SECRET ?? 'minioadmin',
   S3_PUBLIC_BASE_URL: `${S3_ENDPOINT}/${S3_BUCKET}`,
   JWT_SECRET,
