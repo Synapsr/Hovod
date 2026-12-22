@@ -19,36 +19,22 @@ test('progress: nothing to show before processing, 100 once ready', () => {
   assert.equal(estimateProgress({ status: 'processing', currentStep: null }).percent, 0);
 });
 
-test('progress: steps move forward, rungs count only once written', () => {
-  const steps = [
-    estimateProgress({ status: 'processing', currentStep: 'downloading' }),
-    estimateProgress({ status: 'processing', currentStep: 'probing' }),
-    estimateProgress({ status: 'processing', currentStep: 'transcoding_360p' }),
-    estimateProgress({ status: 'processing', currentStep: 'transcoding_480p', renditions: ['360p'] }),
-    estimateProgress({ status: 'processing', currentStep: 'transcoding_720p', renditions: ['360p', '480p'] }),
-    estimateProgress({ status: 'processing', currentStep: 'transcoding_1080p', renditions: ['360p', '480p', '720p'] }),
-    estimateProgress({ status: 'processing', currentStep: 'thumbnails', renditions: ['360p', '480p', '720p', '1080p'] }),
-    estimateProgress({ status: 'processing', currentStep: 'uploading', renditions: ['360p', '480p', '720p', '1080p'] }),
-  ];
-  for (let i = 1; i < steps.length; i++) {
-    assert.ok(steps[i]!.percent! > steps[i - 1]!.percent!, `step ${i} moves forward`);
-  }
-  const at720 = steps[4]!;
-  assert.deepEqual(at720.done, ['360p', '480p']);
-  assert.equal(at720.current, '720p');
-  assert.equal(at720.phase, 'transcoding');
-  // The rung being encoded is not counted: the figure is a lower bound.
-  assert.equal(steps[2]!.percent, 8);
+test('progress: the figure and the phase are what the worker reports', () => {
+  const at = (currentStep: string, progress?: number | null) => estimateProgress({ status: 'processing', currentStep, progress });
+  assert.deepEqual(at('downloading', 0), { percent: 0, phase: 'downloading' });
+  assert.deepEqual(at('probing', 2), { percent: 2, phase: 'probing' });
+  assert.deepEqual(at('transcoding', 47), { percent: 47, phase: 'transcoding' });
+  assert.deepEqual(at('thumbnails', 92), { percent: 92, phase: 'thumbnails' });
+  assert.deepEqual(at('uploading', 98), { percent: 98, phase: 'uploading' });
+  // A server that sends no figure, or a step this version does not know.
+  assert.deepEqual(at('transcoding', null), { percent: 0, phase: 'transcoding' });
+  assert.deepEqual(at('something-new', 30), { percent: 30, phase: 'waiting' });
 });
 
-test('progress: a rung above 1080p widens the ladder, the shown figure never drops', () => {
+test('progress: the shown figure never drops within a run, and a retry starts over', () => {
   const store = new Map<string, number>();
-  const before = estimateProgress({ status: 'processing', currentStep: 'transcoding_1080p', renditions: ['360p', '480p', '720p'] });
-  const after = estimateProgress({ status: 'processing', currentStep: 'transcoding_1440p', renditions: ['360p', '480p', '720p', '1080p'] });
-  const widened = estimateProgress({ status: 'processing', currentStep: 'transcoding_2160p', renditions: ['360p', '480p', '720p', '1080p', '1440p'] });
-  const shown = [before, after, widened].map((p) => ratchetPercent('a', 'processing', p.percent, store)!);
-  assert.ok(shown[1]! >= shown[0]! && shown[2]! >= shown[1]!, `monotonic: ${shown.join(', ')}`);
-  // A new run (after an error) starts from its own first step.
+  const shown = [10, 40, 12, 55].map((p) => ratchetPercent('a', 'processing', p, store));
+  assert.deepEqual(shown, [10, 40, 40, 55]);
   assert.equal(ratchetPercent('a', 'error', null, store), null);
   assert.equal(ratchetPercent('a', 'processing', 1, store), 1);
 });

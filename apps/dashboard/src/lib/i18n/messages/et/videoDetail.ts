@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analüüsimine',
   thumbnails: 'Pisipildid',
   uploadingFiles: 'Failide salvestamine',
-  ai: 'Subtiitrid ja peatükid',
-  finalizing: 'Lõpetamine',
   transcodingFailed: 'Töötlemine nurjus',
   errorHelp: 'Algfail on alles. Proovi uuesti töödelda või vaata allpool tehnilisi andmeid.',
   technicalDetails: 'Tehnilised andmed',

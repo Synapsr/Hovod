@@ -72,8 +72,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Анализ',
   thumbnails: 'Миниатюри',
   uploadingFiles: 'Запазване на файловете',
-  ai: 'Субтитри и глави',
-  finalizing: 'Завършване',
   transcodingFailed: 'Обработката е неуспешна',
   errorHelp: 'Оригиналният файл е запазен. Опитайте обработката отново или проверете техническите подробности по-долу.',
   technicalDetails: 'Технически подробности',

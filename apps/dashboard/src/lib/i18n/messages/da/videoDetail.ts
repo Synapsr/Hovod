@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analyserer',
   thumbnails: 'Miniaturebilleder',
   uploadingFiles: 'Gemmer filerne',
-  ai: 'Undertekster og kapitler',
-  finalizing: 'Afslutter',
   transcodingFailed: 'Behandlingen mislykkedes',
   errorHelp: 'Originalfilen er bevaret. Prøv behandlingen igen, eller se de tekniske detaljer nedenfor.',
   technicalDetails: 'Tekniske detaljer',

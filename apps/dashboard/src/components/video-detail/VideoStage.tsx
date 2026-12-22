@@ -17,11 +17,13 @@ import {
   IconCloudCheck,
   IconFile,
   Skeleton,
+  ProgressBar,
   Spinner,
   cn,
 } from '../ui/index.js';
+import { estimateProgress, ratchetPercent } from '../library/processing.js';
 import { useProcessAsset } from './data.js';
-import { processingLadder, videoAspect, type StepKey } from './media.js';
+import { processingSteps, videoAspect, type StepKey } from './media.js';
 import { IconCircle, IconPlay, IconRotate } from './icons.js';
 
 /** The tallest the player gets: a vertical video is narrowed, never cropped. */
@@ -221,28 +223,18 @@ function CopyButton({ value }: { value: string }) {
 const STEP_LABEL: Record<StepKey, (t: ReturnType<typeof useT>['t']) => string> = {
   downloading: (t) => t.videoDetail.downloading,
   probing: (t) => t.videoDetail.analyzing,
-  transcoding_360p: () => '360p',
-  transcoding_480p: () => '480p',
-  transcoding_720p: () => '720p',
-  transcoding_1080p: () => '1080p',
-  transcoding_1440p: () => '1440p',
-  transcoding_2160p: () => '2160p',
-  transcoding_4320p: () => '4320p',
+  transcoding: (t) => t.videoDetail.encoding,
   thumbnails: (t) => t.videoDetail.thumbnails,
   uploading: (t) => t.videoDetail.uploadingFiles,
-  ai_processing: (t) => t.videoDetail.ai,
-  finalizing: (t) => t.videoDetail.finalizing,
 };
 
-function stepText(key: StepKey, t: ReturnType<typeof useT>['t']): string {
-  return key.startsWith('transcoding_') ? `${t.videoDetail.encoding} ${STEP_LABEL[key](t)}` : STEP_LABEL[key](t);
-}
-
-/** Checklist of the worker's steps; the rungs show as they are reached. */
+/** The worker's steps as a checklist, and how far the whole job is. */
 function ProcessingPanel({ asset }: { asset: AssetDetail }) {
   const { t } = useT();
   const queued = asset.status === 'queued';
-  const steps = processingLadder(asset.currentStep, asset.renditions.map((r) => r.quality));
+  const steps = processingSteps(asset.currentStep);
+  // The same figure as the library's, which never goes back.
+  const percent = ratchetPercent(asset.id, asset.status, estimateProgress(asset).percent);
   const active = steps.find((s) => s.state === 'active');
   return (
     <div className="rounded-lg border border-border bg-surface px-5 py-5 sm:px-6">
@@ -253,10 +245,11 @@ function ProcessingPanel({ asset }: { asset: AssetDetail }) {
             {queued ? t.videoDetail.queuedForTranscoding : t.videoDetail.processingTitle}
           </p>
           <p className="mt-0.5 text-sm text-fg-muted">
-            {queued ? t.videoDetail.waitingForWorker : active ? stepText(active.key, t) : t.videoDetail.starting}
+            {queued ? t.videoDetail.waitingForWorker : active ? STEP_LABEL[active.key](t) : t.videoDetail.starting}
           </p>
         </div>
       </div>
+      {!queued && <ProgressBar className="mt-5" label={t.videoDetail.processingTitle} value={percent} />}
       <ol aria-label={t.videoDetail.processingSteps} className="mt-5 gap-x-6 sm:columns-2">
         {steps.map((step) => {
           return (
@@ -271,7 +264,7 @@ function ProcessingPanel({ asset }: { asset: AssetDetail }) {
               {step.state === 'done' && <IconCircleCheck size={16} className="text-success" />}
               {step.state === 'active' && <Spinner size={16} className="text-accent-text" />}
               {step.state === 'pending' && <IconCircle size={16} className="text-fg-faint" />}
-              <span>{stepText(step.key, t)}</span>
+              <span>{STEP_LABEL[step.key](t)}</span>
               <span className="sr-only">
                 {step.state === 'done' ? t.videoDetail.stepDone : step.state === 'active' ? t.videoDetail.stepActive : t.videoDetail.stepPending}
               </span>

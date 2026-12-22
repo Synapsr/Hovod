@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analisi',
   thumbnails: 'Miniature',
   uploadingFiles: 'Salvataggio dei file',
-  ai: 'Sottotitoli e capitoli',
-  finalizing: 'Finalizzazione',
   transcodingFailed: 'Elaborazione non riuscita',
   errorHelp: "Il file originale è conservato. Riprova l'elaborazione o consulta i dettagli tecnici qui sotto.",
   technicalDetails: 'Dettagli tecnici',

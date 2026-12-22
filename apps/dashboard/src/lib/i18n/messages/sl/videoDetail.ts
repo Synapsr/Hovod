@@ -72,8 +72,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analiza',
   thumbnails: 'Sličice',
   uploadingFiles: 'Shranjevanje datotek',
-  ai: 'Podnapisi in poglavja',
-  finalizing: 'Zaključevanje',
   transcodingFailed: 'Obdelava ni uspela',
   errorHelp: 'Izvirna datoteka je ohranjena. Poskusite obdelavo znova ali preverite tehnične podrobnosti spodaj.',
   technicalDetails: 'Tehnične podrobnosti',

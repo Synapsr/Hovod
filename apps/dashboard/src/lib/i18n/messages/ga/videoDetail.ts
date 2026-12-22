@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Á anailísiú',
   thumbnails: 'Mionsamhlacha',
   uploadingFiles: 'Comhaid á sábháil',
-  ai: 'Fotheidil agus caibidlí',
-  finalizing: 'Á chríochnú',
   transcodingFailed: 'Theip ar an bpróiseáil',
   errorHelp: 'Coinníodh an bunchomhad. Bain triail eile as an bpróiseáil nó féach ar na sonraí teicniúla thíos.',
   technicalDetails: 'Sonraí teicniúla',

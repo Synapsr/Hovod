@@ -1,8 +1,32 @@
 import type { Rendition } from '../../lib/types.js';
 
-/** Renditions from the tallest to the shortest. */
+/** Renditions from the tallest to the shortest; at one size, the lightest first. */
 export function sortedRenditions(renditions: readonly Rendition[] | undefined): Rendition[] {
-  return [...(renditions ?? [])].sort((a, b) => b.height - a.height);
+  return [...(renditions ?? [])].sort((a, b) => b.height - a.height || a.bitrateKbps - b.bitrateKbps);
+}
+
+const CODEC_NAMES: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' };
+
+/** `h264` → "H.264". */
+export const codecName = (codec: string): string => CODEC_NAMES[codec] ?? codec;
+
+export interface QualityGroup {
+  quality: string;
+  width: number;
+  height: number;
+  /** Names of the codecs this quality exists in, lightest first. */
+  codecs: string[];
+}
+
+/** One entry per quality, highest first: a video has as many files per quality as it has codecs. */
+export function qualityGroups(renditions: readonly Rendition[] | undefined): QualityGroup[] {
+  const groups = new Map<string, QualityGroup>();
+  for (const r of sortedRenditions(renditions)) {
+    const group = groups.get(r.quality);
+    if (group) group.codecs.push(codecName(r.codec));
+    else groups.set(r.quality, { quality: r.quality, width: r.width, height: r.height, codecs: [codecName(r.codec)] });
+  }
+  return [...groups.values()];
 }
 
 function gcd(a: number, b: number): number {
@@ -35,51 +59,25 @@ export function formatBitrate(kbps: number, locale: string): string {
 export const STEP_ORDER = [
   'downloading',
   'probing',
-  'transcoding_360p',
-  'transcoding_480p',
-  'transcoding_720p',
-  'transcoding_1080p',
-  'transcoding_1440p',
-  'transcoding_2160p',
-  'transcoding_4320p',
+  'transcoding',
   'thumbnails',
   'uploading',
-  'ai_processing',
-  'finalizing',
 ] as const;
 
 export type StepKey = (typeof STEP_ORDER)[number];
 
 export type StepState = 'done' | 'active' | 'pending';
 
-export interface LadderStep {
+export interface ChecklistStep {
   key: StepKey;
   state: StepState;
 }
 
-const isRung = (key: string) => key.startsWith('transcoding_');
-
-/**
- * The checklist shown while a video is processed. Rungs are listed up to the
- * highest one reached so far plus the next one, so a 720p source never shows a
- * 4320p row; already finished renditions count as reached too. A step the
- * worker reports that this list does not know is ignored (the list stays
- * stable instead of jumping back).
- */
-export function processingLadder(currentStep: string | null | undefined, finishedQualities: readonly string[] = []): LadderStep[] {
-  const activeIdx = currentStep ? STEP_ORDER.indexOf(currentStep as StepKey) : -1;
-  let highestRung = -1;
-  STEP_ORDER.forEach((key, i) => {
-    if (!isRung(key)) return;
-    if ((activeIdx >= 0 && i <= activeIdx) || finishedQualities.includes(key.slice('transcoding_'.length))) highestRung = i;
-  });
-  // Before the first rung is known, show the smallest one as the next expected step.
-  const lastShownRung = highestRung === -1 ? STEP_ORDER.indexOf('transcoding_360p') : highestRung + (activeIdx > highestRung ? 0 : 1);
-  return STEP_ORDER
-    .map((key, i) => ({ key, i }))
-    .filter(({ key, i }) => !isRung(key) || i <= lastShownRung)
-    .map(({ key, i }) => ({
-      key,
-      state: activeIdx < 0 ? 'pending' : i < activeIdx ? 'done' : i === activeIdx ? 'active' : 'pending',
-    }));
+/** The checklist shown while a video is processed. A step this list does not know leaves everything pending. */
+export function processingSteps(currentStep: string | null | undefined): ChecklistStep[] {
+  const active = currentStep ? STEP_ORDER.indexOf(currentStep as StepKey) : -1;
+  return STEP_ORDER.map((key, i) => ({
+    key,
+    state: active < 0 || i > active ? 'pending' : i === active ? 'active' : 'done',
+  }));
 }
