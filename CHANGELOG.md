@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.2.1] - 2026-12-22
 
 ### Fixed
 
@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - `GET /v1/orgs` returns the `logoUrl` of each organization.
+
+### Upgrade notes
+
+- Pull the new image: no migration and no setting to change. A long video that ended in error with 2.2.0 can be processed again after the update.
 
 ## [2.2.0] - 2026-12-22
 
