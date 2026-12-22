@@ -26,7 +26,7 @@ Video playback is served **directly from S3** (or your CDN in front of it). The 
 |------------|---------|
 | **TypeScript** | Every package, strict mode |
 | **Fastify** | REST API with Zod validation, Helmet, rate limiting |
-| **FFmpeg** | Transcoding to H.264 HLS |
+| **FFmpeg** | Transcoding to HLS in H.264 (x264), AV1 (SVT-AV1) and HEVC (x265), or on a graphics card |
 | **BullMQ + Redis** | Job queue with retries, backoff and stalled-job recovery |
 | **MySQL / MariaDB + Drizzle ORM** | State, with versioned SQL migrations |
 | **React + Vite + Tailwind CSS v4** | Dashboard SPA, TanStack Query data layer |
@@ -72,8 +72,8 @@ The API server is the central entry point. It handles all asset management, gene
 The worker consumes jobs from the Redis queue and processes videos using FFmpeg.
 
 - Reads direct uploads from `UPLOAD_DIR` or downloads the source from S3 or an external URL
-- Runs FFmpeg for each rendition (see [transcoding pipeline](#transcoding-pipeline))
-- Generates HLS segments (6s, H.264/AAC) and master playlist
+- Encodes every quality in H.264 and AV1 by default, on the CPU or a graphics card (see [transcoding pipeline](#transcoding-pipeline))
+- Generates 6-second HLS segments, the master playlist, the poster and the scrubber preview
 - Uploads output to S3 under `playback/{assetId}/`
 - Updates asset and job status in MySQL
 
@@ -191,12 +191,13 @@ install, second no-op boot, legacy repair, failing migration and concurrent boot
 |--------|------|-------------|
 | `id` | `VARCHAR(36)` | Primary key, UUID |
 | `asset_id` | `VARCHAR(36)` | Foreign key to assets |
-| `quality` | `VARCHAR(32)` | Rung in the [transcoding ladder](#transcoding-pipeline) |
+| `quality` | `VARCHAR(32)` | Rung in the [ladder](encoding.md#quality), `360p` to `4320p`. One row per quality and codec |
 | `width` | `INT` | Resolution width |
 | `height` | `INT` | Resolution height |
-| `bitrate_kbps` | `INT` | Video bitrate |
+| `bitrate_kbps` | `INT` | Highest video bitrate allowed to the encoder |
 | `file_size_bytes` | `BIGINT` | Size of the rendition on S3 |
-| `codec` | `VARCHAR(32)` | Codec (`h264`) |
+| `codec` | `VARCHAR(32)` | `h264`, `av1` or `hevc` |
+| `encoder` | `VARCHAR(32)` | FFmpeg encoder that produced it (`libx264`, `av1_nvenc`…). `NULL` before 2.2 |
 | `playlist_path` | `VARCHAR(1024)` | S3 path to HLS playlist |
 | `created_at` | `TIMESTAMP` | Creation timestamp |
 
@@ -208,7 +209,8 @@ install, second no-op boot, legacy repair, failing migration and concurrent boot
 | `asset_id` | `VARCHAR(36)` | Foreign key to assets |
 | `type` | `VARCHAR(32)` | Job type (`transcode`) |
 | `status` | `VARCHAR(32)` | `queued`, `processing`, `completed`, `failed` |
-| `current_step` | `VARCHAR(64)` | Granular processing step (`PROCESSING_STEP`) |
+| `current_step` | `VARCHAR(64)` | Processing step (`PROCESSING_STEP`): `downloading`, `probing`, `transcoding`, `thumbnails`, `uploading` |
+| `progress` | `TINYINT` | Percentage of the running job, `NULL` when it is not running |
 | `attempts` | `INT` | Retry count |
 | `error_message` | `VARCHAR(1024)` | Error details |
 | `created_at` | `TIMESTAMP` | Creation timestamp |
@@ -230,33 +232,18 @@ mysql2 pool is pinned to `timezone: 'Z'` and each connection runs
 
 ## Transcoding Pipeline
 
-The worker runs FFmpeg to produce an adaptive bitrate ladder
-(`TRANSCODING_LADDER` in `apps/worker/src/transcoding.ts`), filtered to the
-source's short side, up to 8K. Small videos, whose short side is below 360
-pixels, use the 360p profile:
+The code lives in `apps/worker/src/encoding/`. The [encoding guide](encoding.md) covers the ladder, the codecs and the settings; this is how a job runs:
 
-| Quality | Resolution | Video bitrate | Audio | Codec | H.264 profile |
-|---------|-----------|---------------|-------|-------|---------------|
-| 360p | 640 × 360 | 1,000 kbps | AAC 128k | H.264 | main 3.0 |
-| 480p | 854 × 480 | 1,800 kbps | AAC 128k | H.264 | main 3.1 |
-| 720p | 1280 × 720 | 3,000 kbps | AAC 128k | H.264 | main 3.1 |
-| 1080p | 1920 × 1080 | 6,000 kbps | AAC 128k | H.264 | high 4.0 |
-| 1440p | 2560 × 1440 | 10,000 kbps | AAC 128k | H.264 | high 5.0 |
-| 2160p | 3840 × 2160 | 20,000 kbps | AAC 128k | H.264 | high 5.1 |
-| 4320p | 7680 × 4320 | 40,000 kbps | AAC 128k | H.264 | high 6.0 |
+1. **Probe.** `ffmpeg.ts` reads the dimensions, exact frame rate, color, rotation and interlacing of the source.
+2. **Plan.** `ladder.ts` picks the qualities, and `encoders.ts` an encoder for each one in each codec. At boot the worker tests every encoder with a short clip, so only those that work on this machine are used. `plan.ts` groups the outputs into FFmpeg runs that fit in the job's [memory budget](scaling.md#how-auto-detection-works).
+3. **Encode.** `filters.ts` builds one filter graph per run: the source is decoded, converted and scaled once, then shared by all of its outputs and by the scrubber preview. A run that fails on a graphics card starts again on the CPU, then one output at a time. If AV1 or HEVC still fails, the video is published without it.
+4. **Measure.** `playlist.ts` reads the files back. The master playlist states the real `BANDWIDTH`, `AVERAGE-BANDWIDTH`, `RESOLUTION`, `FRAME-RATE` and `CODECS`, with H.264 first.
+5. **Publish.** The renditions are uploaded, then the master playlist last. The best H.264 rendition is also repackaged as `download.mp4`.
 
-- **Segment duration:** 6 seconds, with keyframes forced onto the segment
-  boundary (`-force_key_frames` plus `-g`/`-keyint_min` derived from the probed
-  frame rate) so every rendition is switchable at the same instants
-- **Playlist type:** VOD (not live), `#EXT-X-INDEPENDENT-SEGMENTS`
-- **Scaling:** `force_original_aspect_ratio=decrease` preserves the source ratio
-- **Pixel format:** `yuv420p`; HDR (PQ / HLG) sources are tone-mapped to SDR
-  BT.709 when the runtime FFmpeg provides `zscale` and `tonemap`
-- **Manifest values** are measured, not assumed: `RESOLUTION`, `FRAME-RATE`,
-  `BANDWIDTH` and `AVERAGE-BANDWIDTH` come from probing the produced playlists,
-  and `CODECS` advertises audio only when an audio stream was mapped
-- **Download:** one `download.mp4` is remuxed from the highest rung (0.x produced
-  one per rendition; both are served by `GET /v1/assets/:id/download`)
+- **Segments:** 6 seconds, fragmented MP4 (CMAF). Every quality has its keyframes at the same instants, so the player can switch at any segment.
+- **Rate control:** constant quality with a ceiling per quality and codec.
+- **Progress:** the worker writes the real percentage to `jobs.progress`. An FFmpeg run is stopped when it has not advanced for 10 minutes.
+- **Reprocessing:** each run writes its renditions in new directories, because segments are cached for a year. The hourly maintenance job deletes the replaced ones 6 hours after the new run finished.
 
 ## S3 Storage Layout
 
@@ -272,16 +259,17 @@ hovod-vod/
 └── playback/
     └── {assetId}/
         ├── master.m3u8            ← HLS master playlist
-        ├── 360p/
+        ├── download.mp4          ← best H.264 rendition in one file
+        ├── thumbnail.jpg
+        ├── 1080p-h264-{run}/      ← one directory per quality and codec
         │   ├── index.m3u8
-        │   └── segment_000.ts ...
-        ├── 720p/
-        │   ├── index.m3u8
-        │   └── segment_000.ts ...
-        └── 1080p/
-            ├── index.m3u8
-            └── segment_000.ts ...
+        │   ├── init.mp4
+        │   └── segment_00000.m4s ...
+        └── 1080p-av1-{run}/
+            └── ...
 ```
+
+`{run}` is a random id shared by all the renditions of one processing run. Videos processed before 2.2 use `1080p/segment_000.ts`.
 
 - **`sources/`** and **`uploads/`** — Private. See [upload cleanup](configuration.md#upload-cleanup).
 - **`playback/`** — Public read. Anonymous download is enabled for HLS delivery.
@@ -303,7 +291,7 @@ The image is built from the `Dockerfile` at the repository root and contains:
 |-----------|---------|
 | Node.js 22 | API, worker (production dependencies only, no npm at runtime) |
 | Dashboard | Pre-built SPA served by the API on the same port (`@fastify/static`) |
-| FFmpeg | Debian package (transcoding, thumbnails) |
+| FFmpeg 8 | [jellyfin-ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) package, checksum-verified: x264, x265, SVT-AV1, NVENC and VAAPI |
 | MariaDB 10.11 | Embedded database, used unless `DATABASE_URL` is set |
 | Redis 7 | Embedded queue, used unless `REDIS_URL` is set |
 | [s6-overlay](https://github.com/just-containers/s6-overlay) v3 | Process supervisor (PID 1) |

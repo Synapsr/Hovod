@@ -153,7 +153,7 @@ The assistant sees the subset allowed by your [access level](#access-levels). Na
 | `create_video_upload` | Starts a local upload and returns an upload URL valid 15 minutes | View and edit |
 | `finish_video_upload` | Checks the uploaded file and starts processing | View and edit |
 | `import_video_from_url` | Creates a video from a public link to a video file | View and edit |
-| `process_video` | Retries a failed video or regenerates captions and chapters (re-encodes; confirmation needed on a ready video) | View and edit |
+| `process_video` | Retries a failed video, or processes it again to regenerate captions and chapters or change its [encoding](encoding.md#one-video-at-a-time) (confirmation needed on a ready video) | View and edit |
 | `update_video` | Changes title, description, metadata and public page toggles | View and edit |
 | `set_video_thumbnail` | Sets the thumbnail from an image link, or restores the generated frame | View and edit |
 | `delete_video` | Permanently deletes a video (confirmation needed) | View and edit |

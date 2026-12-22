@@ -6,6 +6,7 @@ Hovod ships as **one Docker image** — `synapsr/hovod` (also `ghcr.io/synapsr/h
 
 - [Deployment modes, ports and building from source](docs/deployment.md)
 - [Environment variables, storage providers and secrets](docs/configuration.md)
+- [Video encoding and graphics cards](docs/encoding.md)
 - [Scaling and hardware](docs/scaling.md)
 - [Backups and restore](docs/backups.md)
 - [Upgrading](docs/upgrading.md)

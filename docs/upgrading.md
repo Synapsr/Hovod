@@ -19,6 +19,24 @@ docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
 
+## Upgrading from 2.1 to 2.2
+
+Pull the new image and recreate the container as above. One quick migration runs at the first boot. In a split deployment, update the API and the workers together.
+
+**New videos are published in H.264 and AV1.** Viewers whose browser plays AV1 download about half as much in 1080p. In exchange, a video takes about 1.5 times the storage of H.264 alone, and a 1080p one about 40% more CPU time than in 2.1. To keep H.264 only, set `VIDEO_CODECS=h264` on the worker.
+
+**Existing videos do not change** and keep playing. Reprocess the ones you want in AV1, from the video page or with `POST /v1/assets/:id/process`.
+
+Also check:
+
+- **Your own player.** Renditions now use fragmented MP4 segments (`init.mp4` and `segment_00000.m4s`) instead of MPEG-TS. HLS players from the last several years support them. Read paths from the playlists: rendition directories have new names.
+- **Your CDN.** If its rules list file names, let `.m4s` and `init.mp4` through and cache them for a long time.
+- **Disk.** The worker asks for 5× the source size free in `WORK_DIR` before downloading a source (it was 4×).
+- **Graphics card.** A card the container already sees is now used. Set `VIDEO_ENCODER=software` to stay on the CPU.
+- **API clients.** `GET /v1/assets/:id` lists the same quality once per codec, and `currentStep` no longer names each quality: read `progress` instead.
+
+**Rolling back.** 2.1 runs on the 2.2 database: start the previous image with the same volume, no restore needed. Videos processed by 2.2 keep playing.
+
 ## Upgrading from 2.0 to 2.1
 
 No database migration and no configuration change: pull the new image and recreate the container as above. The worker now budgets 2.25 GiB of RAM per concurrent transcode (it was 1.5 GiB), so a host short on memory may run fewer jobs at once; `WORKER_CONCURRENCY` still overrides it. Hovod Cloud operators: refresh the Stripe product descriptions after deploying, as described in [Hovod Cloud](cloud.md).

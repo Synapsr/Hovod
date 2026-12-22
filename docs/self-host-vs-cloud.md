@@ -8,7 +8,7 @@ So the question is not *which product* but *who runs the servers*.
 
 Everything a viewer or an editor touches:
 
-- The HLS ladder up to 4320p (8K), based on your source (small videos use the 360p profile), with HDR tone-mapping, aligned keyframes, thumbnail sprites and MP4 download.
+- The HLS ladder up to 4320p (8K), based on your source, in H.264 and AV1, with HDR tone-mapping, scrubber previews and MP4 download.
 - The dashboard, in all 25 languages, with every page and every setting.
 - AI assistants (Claude, ChatGPT and other MCP clients), with the same permissions as the dashboard.
 - The embeddable player and the `/watch` page, with all embed parameters, captions, chapters and branding.
@@ -27,6 +27,7 @@ Everything a viewer or an editor touches:
 | **Quotas** | No plan quotas. File-size and API rate limits still apply | Monthly encoding and AI minutes, storage, API keys and seats per plan. See [pricing](https://hovod.dev/pricing/) |
 | **Billing** | None | A monthly subscription per organization. When it lapses (7 days after a failed payment, or once canceled), the organization becomes read-only: videos keep playing, new uploads and processing are refused |
 | **Storage and delivery** | Your bucket, optionally behind your CDN | Cloudflare R2 (EU jurisdiction) behind the Cloudflare CDN. Delivery is included in the plan |
+| **Encoding settings** | Codecs, encoder (CPU or graphics card), quality and highest resolution, for the server or [one video at a time](encoding.md) | Chosen by us |
 | **Backups and upgrades** | Yours: see [backups](backups.md) and [upgrading](upgrading.md) | Managed for you |
 | **Email** | Optional ([Resend](configuration.md#email-optional-in-self-host)); without it, invitations are shared as links and password resets use the CLI | Configured |
 | **Availability and support** | GitHub issues | 99.99% availability and email support, with priority on Business |

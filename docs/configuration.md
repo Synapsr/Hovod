@@ -66,7 +66,7 @@ Every hour the worker removes what abandoned uploads left behind, in self-host a
 - a staging object under `uploads/` is deleted once its asset has a source or a newer upload replaced it, or 6 hours after it was written while the asset still waits for it;
 - an unfinished multipart upload under `sources/` is aborted on the same conditions, after 7 days for the one the asset still waits for.
 
-The cleanup job ignores other objects and multipart uploads. Uploaded sources and playback files are only deleted with their asset (`DELETE /v1/assets/:id`).
+The same job deletes the renditions that a [new processing run](encoding.md#reprocessing) replaced, 6 hours after it finished. It ignores other objects and multipart uploads. Uploaded sources and the current playback files are only deleted with their asset (`DELETE /v1/assets/:id`).
 
 ### Worker and shared resources
 
@@ -75,11 +75,23 @@ The cleanup job ignores other objects and multipart uploads. Uploaded sources an
 | `UPLOAD_DIR` | `/data/uploads` | Shared upload volume — the API writes direct uploads here and the Worker reads them (must be the same volume) |
 | `WORK_DIR` | `/data/tmp` in Docker, otherwise OS temp dir | Scratch directory for transcoding job files (`hovod-*` directories). See [space requirements and boot cleanup](scaling.md#scratch-space) |
 | `WORKER_CONCURRENCY` | auto | Concurrent transcode jobs (auto-detected from the CPU/RAM budget — cgroup v2 limits are honoured inside containers) |
-| `FFMPEG_THREADS` | auto | Threads per FFmpeg process |
+| `FFMPEG_THREADS` | auto | Threads per transcode job. When unset, a job also uses the cores the other slots leave free. See [scaling](scaling.md#how-auto-detection-works) |
 | `DB_POOL_SIZE` | auto | MySQL connection pool size |
 | `ANALYTICS_RETENTION_DAYS` | `400` | API setting. The worker purges older playback sessions in the daily cleanup job |
 
-HDR sources (PQ / HLG) are tone-mapped to SDR BT.709 when the runtime FFmpeg provides the `zscale` and `tonemap` filters (the Docker image does); otherwise the Worker logs a warning at boot and falls back to a plain 8-bit conversion.
+### Video encoding
+
+Read by the worker, except `ENCODING_OVERRIDES`. All are optional; the [encoding guide](encoding.md) explains the choices.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `VIDEO_CODECS` | `h264,av1` | Codecs to publish: `h264`, `av1`, `hevc`, comma-separated. H.264 is always included |
+| `VIDEO_ENCODER` | `auto` | `auto`, `software`, `nvenc` or `vaapi`. `auto` uses a [graphics card](encoding.md#cpu-or-graphics-card) when one works, the CPU otherwise |
+| `VIDEO_QUALITY` | `balanced` | `fast`, `balanced` or `high` |
+| `VIDEO_MAX_RESOLUTION` | — | Highest quality to produce: `360p`, `480p`, `720p`, `1080p`, `1440p`, `2160p` or `4320p` |
+| `ENCODING_OVERRIDES` | `true`, `false` in cloud mode | API setting. Lets clients choose the codecs, encoder, quality and highest resolution of one video when [processing](api-reference.md#post-v1assetsidprocess) it |
+
+HDR sources (PQ / HLG) are tone-mapped to SDR BT.709 when the runtime FFmpeg can do it (the Docker image does); otherwise the worker says so at boot and falls back to a plain 8-bit conversion.
 
 ### Email (optional in self-host)
 

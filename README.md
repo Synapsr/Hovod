@@ -79,12 +79,14 @@ docker run -d \
 
 | Feature | Details |
 |---------|---------|
-| **Adaptive HLS ladder** | 360p, 480p, 720p, 1080p, 1440p, **2160p (4K)** and **4320p (8K)** — H.264 + AAC. Up to 8K, based on your source; small videos use the 360p profile |
-| **Modern encoding** | 6-second segments with aligned keyframes, `EXT-X-INDEPENDENT-SEGMENTS`, real measured `BANDWIDTH` / `RESOLUTION` / `FRAME-RATE` in the master playlist |
-| **Difficult sources** | 10-bit / HEVC / ProRes / rotated phone footage; HDR (PQ, HLG) is tone-mapped to SDR BT.709 |
+| **Adaptive HLS ladder** | From 360p to **2160p (4K)** and **4320p (8K)**, based on your source |
+| **[AV1 and H.264](docs/encoding.md)** | Every quality in both: AV1 looks the same with up to half the data, H.264 plays everywhere. HEVC optional |
+| **CPU or graphics card** | x264, SVT-AV1 and x265, or NVIDIA, Intel and AMD cards, detected at boot. Codecs, encoder and quality are set per server or per video through the API |
+| **Modern packaging** | 6-second fragmented MP4 segments, keyframes aligned across qualities, real measured `BANDWIDTH` / `RESOLUTION` / `CODECS` in the master playlist |
+| **Difficult sources** | 10-bit, HEVC, ProRes, portrait, interlaced and variable frame rate files; HDR (PQ, HLG) is tone-mapped to SDR BT.709 |
 | **Thumbnails** | Poster frame plus a bounded seek-preview sprite with a WebVTT timeline |
 | **MP4 download** | One `download.mp4` remuxed from the best rendition, opt-in per video |
-| **Hardware-adaptive** | Concurrency, FFmpeg threads and pool sizes derive from the CPU/RAM budget — cgroup v2 limits included |
+| **Hardware-adaptive** | Concurrency, encoder threads, memory per job and pool sizes derive from the CPU/RAM budget — cgroup v2 limits included |
 | **Resilient jobs** | Idempotent transcodes, deterministic job ids, automatic retry with backoff, real FFmpeg stderr in `errorMessage`, a Retry button for anything that got stuck |
 
 ### Analytics
@@ -131,7 +133,7 @@ Point Hovod at any Whisper-compatible endpoint and any OpenAI-compatible LLM —
 | | Guides |
 |---|---|
 | Get started | [Introduction](docs/introduction.md) · [Quickstart](docs/quickstart.md) · [Self-host vs Cloud](docs/self-host-vs-cloud.md) |
-| Deploy | [Deployment modes](docs/deployment.md) · [Configuration](docs/configuration.md) · [Scaling and hardware](docs/scaling.md) · [Backups and restore](docs/backups.md) · [Upgrading](docs/upgrading.md) · [Troubleshooting](docs/troubleshooting.md) |
+| Deploy | [Deployment modes](docs/deployment.md) · [Configuration](docs/configuration.md) · [Video encoding](docs/encoding.md) · [Scaling and hardware](docs/scaling.md) · [Backups and restore](docs/backups.md) · [Upgrading](docs/upgrading.md) · [Troubleshooting](docs/troubleshooting.md) |
 | Storage | [AWS S3](docs/storage/aws-s3.md) · [Cloudflare R2](docs/storage/cloudflare-r2.md) · [Backblaze B2](docs/storage/backblaze-b2.md) · [MinIO](docs/storage/minio.md) · [RustFS](docs/storage/rustfs.md) |
 | Build | [API reference](docs/api-reference.md) · [Uploads](docs/uploads.md) · [Player and embed parameters](docs/player.md) · [Webhooks](docs/webhooks.md) · [Analytics](docs/analytics.md) · [AI captions and chapters](docs/ai.md) · [MCP](docs/mcp.md) · [Export](docs/export.md) |
 | Architecture | [Architecture](docs/architecture.md) · [Local development](docs/deployment.md#local-development-without-docker-for-the-apps) |
@@ -150,7 +152,6 @@ v2.1 ships what is in this README and nothing more — the list below is what we
 | **Custom player domain** — serve embeds from your own hostname | Planned |
 | **Webhook retries** — durable delivery with backoff and a delivery log | Planned |
 | **Yearly billing (cloud)** — two months free | Planned |
-| **AV1 rendition** — an optional SVT-AV1 top rung | Planned |
 
 Playback ids are 16 random characters, so a video is unlisted-by-default today, but it is not access-controlled. Want to shape what comes next? [Open an issue](https://github.com/Synapsr/Hovod/issues).
 
