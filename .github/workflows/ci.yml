@@ -71,7 +71,8 @@ jobs:
       - name: Unit tests and documentation checks
         run: |
           node packages/db/scripts/test-migrations.mjs --static
-          node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs
+          node --test packages/db/scripts/test-url-guard.mjs packages/db/scripts/test-webhook-transport.mjs packages/db/scripts/test-usage.mjs packages/db/scripts/test-encoding-options.mjs
+          node --test apps/worker/scripts/test-worker-config.mjs apps/worker/scripts/test-encoding.mjs
           node --test scripts/test-export.mjs
           node --test apps/api/scripts/test-request-logging.mjs apps/api/scripts/test-pagination.mjs apps/api/scripts/test-asset-filters.mjs apps/api/scripts/test-entitlements.mjs apps/api/scripts/test-delete-objects.mjs apps/api/scripts/test-user-locale.mjs apps/api/scripts/test-validation-parity.mjs
           npx tsx apps/api/scripts/test-body-limit.mts
@@ -88,7 +89,7 @@ jobs:
         run: npm run i18n:report -w @hovod/dashboard
         continue-on-error: true
 
-      - name: Asset filters, JSON repair, org access, account language, reactions and AI assistants (MySQL and MariaDB)
+      - name: Asset filters, migrations, org access, account language, reactions, AI assistants and rendition cleanup (MySQL and MariaDB)
         run: |
           for port in 33306 33307; do
             export HOVOD_TEST_DATABASE_URL="mysql://root:root@127.0.0.1:$port/mysql"
@@ -100,6 +101,8 @@ jobs:
             (cd apps/api && npx tsx scripts/test-reactions.mts)
             node packages/db/scripts/test-migration-0012.mjs
             node packages/db/scripts/test-migration-0013.mjs
+            node packages/db/scripts/test-migration-0014.mjs
+            node --test apps/worker/scripts/test-playback-cleanup.mjs
             npx tsx apps/api/scripts/test-oauth.mts
           done
 
