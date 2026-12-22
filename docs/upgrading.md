@@ -5,7 +5,7 @@
 ## All-in-one
 
 1. **Backup**: `docker exec hovod hovod-backup` (and copy the file off-host)
-2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.2.0`)
+2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.2.1`)
 3. **Stop**: `docker stop -t 60 hovod` — MariaDB shuts down cleanly
 4. Run `docker rm hovod`, then recreate with the same [docker run command](deployment.md#all-in-one), image tag updated, and the same `/data` volume.
 5. Migrations run **automatically** when the API starts; watch them with `docker logs -f hovod` and wait for `Hovod is ready`.
