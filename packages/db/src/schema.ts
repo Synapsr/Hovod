@@ -72,12 +72,14 @@ export const renditions = mysqlTable('renditions', {
   bitrateKbps: int('bitrate_kbps').notNull(),
   fileSizeBytes: bigint('file_size_bytes', { mode: 'number' }),
   codec: varchar('codec', { length: 32 }).notNull().default('h264'),
+  /** FFmpeg encoder that produced it (`libx264`, `libsvtav1`, `h264_nvenc`…); null before 0014. */
+  encoder: varchar('encoder', { length: 32 }),
   playlistPath: varchar('playlist_path', { length: 1024 }).notNull(),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (table) => ({
   assetIdIdx: index('idx_renditions_asset_id').on(table.assetId),
-  // One row per quality per asset — re-processing replaces rather than appends.
-  assetQualityUnique: uniqueIndex('uq_renditions_asset_quality').on(table.assetId, table.quality),
+  // One row per quality and codec — re-processing replaces rather than appends.
+  assetQualityCodecUnique: uniqueIndex('uq_renditions_asset_quality_codec').on(table.assetId, table.quality, table.codec),
 }));
 
 export const jobs = mysqlTable('jobs', {
@@ -86,6 +88,8 @@ export const jobs = mysqlTable('jobs', {
   type: varchar('type', { length: 32 }).notNull(),
   status: varchar('status', { length: 32 }).notNull(),
   currentStep: varchar('current_step', { length: 64 }),
+  /** Percent of the running job (0–100); null when unknown. */
+  progress: tinyint('progress', { unsigned: true }),
   attempts: int('attempts').notNull().default(0),
   errorMessage: varchar('error_message', { length: 1024 }),
   createdAt: timestamp('created_at').notNull().defaultNow(),

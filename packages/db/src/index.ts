@@ -11,4 +11,6 @@ export * from './json-columns.js';
 export * from './quota.js';
 export * from './retry.js';
 export * from './upload-keys.js';
+export * from './encoding.js';
+export * from './playback-keys.js';
 export * from './oauth-cleanup.js';

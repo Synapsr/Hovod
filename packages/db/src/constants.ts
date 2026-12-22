@@ -39,17 +39,10 @@ export type JobStatus = (typeof JOB_STATUS)[keyof typeof JOB_STATUS];
 export const PROCESSING_STEP = {
   DOWNLOADING: 'downloading',
   PROBING: 'probing',
-  TRANSCODING_360P: 'transcoding_360p',
-  TRANSCODING_480P: 'transcoding_480p',
-  TRANSCODING_720P: 'transcoding_720p',
-  TRANSCODING_1080P: 'transcoding_1080p',
-  TRANSCODING_1440P: 'transcoding_1440p',
-  TRANSCODING_2160P: 'transcoding_2160p',
-  TRANSCODING_4320P: 'transcoding_4320p',
+  /** Every quality at once; `jobs.progress` tells how far it is. */
+  TRANSCODING: 'transcoding',
   THUMBNAILS: 'thumbnails',
   UPLOADING: 'uploading',
-  AI_PROCESSING: 'ai_processing',
-  FINALIZING: 'finalizing',
 } as const;
 
 export type ProcessingStep = (typeof PROCESSING_STEP)[keyof typeof PROCESSING_STEP];
