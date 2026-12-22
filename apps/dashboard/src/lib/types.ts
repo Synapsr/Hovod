@@ -199,6 +199,7 @@ export interface Organization {
   name: string;
   slug: string;
   role: string;
+  logoUrl?: string | null;
   /** Cloud only — `null` while the subscription has never been active. */
   plan?: PlanId | null;
   subscriptionStatus?: string | null;

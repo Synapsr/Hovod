@@ -5,7 +5,7 @@ import {
   renditionDir, VIDEO_CODEC, VIDEO_ENCODER,
   type EncodingSettings, type VideoCodec, type VideoResolution,
 } from '@hovod/db';
-import { FfmpegError, runFfmpeg, type FfmpegCapabilities, type SourceProbe } from '../ffmpeg.js';
+import { ENCODER_POSITION_ARGS, FfmpegError, runFfmpeg, type FfmpegCapabilities, type SourceProbe } from '../ffmpeg.js';
 import { encoderInputFilters, hardwareInputArgs, pickEncoder, type AvailableEncoders } from './encoders.js';
 import { buildFilterGraph, type GraphSprite } from './filters.js';
 import { buildLadder, CODEC_BITRATE_RATIO, HLS_SEGMENT_SECONDS, outputFrameRate, type FrameRate } from './ladder.js';
@@ -126,6 +126,8 @@ export function passArgs(job: EncodeJob, pass: EncodePass, withSprite: boolean):
         : []),
       // Phones store where a video was filmed: nothing of it goes into public files.
       '-map_metadata', '-1', '-map_chapters', '-1',
+      // The outputs advance together: the first one speaks for the pass.
+      ...(i === 0 && capabilities.encoderStats ? ENCODER_POSITION_ARGS : []),
       '-f', 'hls', '-hls_time', String(HLS_SEGMENT_SECONDS), '-hls_playlist_type', 'vod', '-hls_flags', 'independent_segments',
       '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4',
       '-hls_segment_filename', path.join(root, 'segment_%05d.m4s'),
@@ -139,7 +141,7 @@ export function passArgs(job: EncodeJob, pass: EncodePass, withSprite: boolean):
 }
 
 async function runPass(job: EncodeJob, pass: EncodePass, label: string, withSprite: boolean, onProgress: (fraction: number) => void): Promise<void> {
-  const { source } = job;
+  const { source, capabilities } = job;
   for (const output of pass.outputs) {
     const dir = path.join(job.outputDir, output.dir);
     await rm(dir, { recursive: true, force: true });
@@ -151,7 +153,8 @@ async function runPass(job: EncodeJob, pass: EncodePass, label: string, withSpri
   try {
     await runFfmpeg(passArgs(job, pass, withSprite), {
       label,
-      stallTimeoutMs: STALL_TIMEOUT_MS,
+      // Without a position, a long pass would look stalled.
+      ...(capabilities.encoderStats ? { stallTimeoutMs: STALL_TIMEOUT_MS } : {}),
       timeoutMs: Math.min(2 ** 31 - 1, Math.max(MIN_PASS_TIMEOUT_MS, source.duration * PASS_TIMEOUT_PER_SECOND_MS)),
       onProgress: ({ seconds }) => onProgress(source.duration > 0 ? Math.min(1, seconds / source.duration) : 0),
     });

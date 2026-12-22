@@ -9,7 +9,7 @@
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "echo 'No lint configured for @hovod/worker'",
-    "test": "npm run build && node --test scripts/test-source-safety.mjs scripts/test-worker-config.mjs scripts/test-encoding.mjs scripts/test-playback-cleanup.mjs && tsx scripts/test-ai-failure.mts"
+    "test": "npm run build && node --test scripts/test-source-safety.mjs scripts/test-worker-config.mjs scripts/test-encoding.mjs scripts/test-encoding-ffmpeg.mjs scripts/test-playback-cleanup.mjs && tsx scripts/test-ai-failure.mts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.678.0",

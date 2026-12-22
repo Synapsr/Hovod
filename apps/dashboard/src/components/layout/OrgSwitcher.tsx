@@ -79,7 +79,7 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
   const [creating, setCreating] = useState(false);
 
   const currentOrgId = getCurrentOrgId();
-  const { settings } = useSettings();
+  const { settings, loaded: settingsReady } = useSettings();
   const { t } = useT();
   const { toast } = useToast();
   const { cloud, me } = useSubscription();
@@ -100,12 +100,14 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
 
   /* The org list can fail; the switcher must not disappear with it.
      Fall back to the last known name plus the plan carried by /v1/auth/me. */
-  const currentOrg: Pick<Organization, 'id' | 'name' | 'plan'> = loadedOrg ?? {
+  const currentOrg: Pick<Organization, 'id' | 'name' | 'plan' | 'logoUrl'> = loadedOrg ?? {
     id: currentOrgId,
     name: readCachedOrgName(currentOrgId) ?? t.orgs.organizations,
     plan: me?.org.plan ?? null,
   };
   const currentPlan = currentOrg.plan ?? me?.org.plan ?? null;
+  // The settings follow a logo change at once; the list of organizations does not.
+  const currentLogo = settingsReady ? settings.logoUrl : loadedOrg?.logoUrl;
 
   const handleSwitch = async (orgId: string) => {
     if (orgId === currentOrgId || switching) return;
@@ -142,7 +144,7 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
                 collapsed ? 'h-11 w-11 justify-center' : 'w-full gap-2.5 px-2.5 py-[9px]',
               )}
             >
-              <OrgTile name={currentOrg.name} logoUrl={settings.logoUrl} />
+              <OrgTile name={currentOrg.name} logoUrl={currentLogo} />
               {!collapsed && (
                 <>
                   <span className="min-w-0 flex-1">
@@ -172,9 +174,9 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
                 checked={org.id === currentOrgId}
                 // Unsaved edits on the page are confirmed before the new session is stored.
                 onSelect={() => { if (org.id !== currentOrgId) confirmLeave(() => { void handleSwitch(org.id); }); }}
-                icon={<OrgTile name={org.name} small />}
+                icon={<OrgTile name={org.name} logoUrl={org.id === currentOrgId ? currentLogo : org.logoUrl} small />}
                 hint={cloud ? <PlanChip plan={org.plan} /> : undefined}
-                className="[&>span:first-child]:w-6"
+                className="[&>span:first-child]:w-6 [&>span:first-child]:opacity-100"
               >
                 {org.name}
               </MenuRadioItem>
@@ -182,7 +184,7 @@ export function OrgSwitcher({ collapsed = false }: { collapsed?: boolean }) {
           )}
         </MenuGroup>
         <MenuSeparator />
-        <MenuItem icon={<IconPlus size={16} />} onSelect={() => setCreating(true)}>
+        <MenuItem icon={<IconPlus size={16} />} onSelect={() => setCreating(true)} className="[&>span:first-child]:w-6">
           {t.orgs.createOrg}
         </MenuItem>
       </DropdownMenu>

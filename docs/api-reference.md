@@ -275,7 +275,7 @@ Public. `{ token, password }` → `{ data: { success: true, token } }` (a signed
 
 ### `GET /v1/orgs`
 
-Organizations the caller belongs to: `{ id, name, slug, plan, subscriptionStatus, role, entitlement }[]`.
+Organizations the caller belongs to: `{ id, name, slug, logoUrl, plan, subscriptionStatus, role, entitlement }[]`. `logoUrl` is `null` without a logo.
 
 ### `POST /v1/orgs`
 
