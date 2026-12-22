@@ -16,7 +16,7 @@ import { buildLadder, fpsOf, HLS_SEGMENT_SECONDS, outputFrameRate, rungDimension
 import { encoderMemoryMiB, MAX_NVENC_SESSIONS, planPasses } from '../dist/encoding/plan.js';
 import { parseMediaPlaylist, peakBandwidth, renderMasterPlaylist, videoCodecTag } from '../dist/encoding/playlist.js';
 import { Semaphore } from '../dist/encoding/semaphore.js';
-import { parseProgress } from '../dist/ffmpeg.js';
+import { parsePosition, runFfmpeg } from '../dist/ffmpeg.js';
 import { createProgressReporter } from '../dist/progress.js';
 
 const rate = (num, den = 1) => ({ num, den });
@@ -168,7 +168,10 @@ test('one pass when memory allows, several that each fit when it does not', () =
   assert.equal(plan(1).length, outputs.length);
   // A card opens a limited number of sessions at once.
   const gpu = outputsOf({ width: 3840, height: 2160 }, { codecs: ['h264', 'av1'] }, [...SOFTWARE, ...NVIDIA]);
-  for (const pass of plan(100_000, gpu)) assert.ok(pass.outputs.length <= MAX_NVENC_SESSIONS);
+  const passes = plan(100_000, gpu);
+  for (const pass of passes) assert.ok(pass.outputs.length <= MAX_NVENC_SESSIONS);
+  // Measured on a card: 75 s for the large qualities, 9 s for the small ones.
+  assert.deepEqual(passes.map((p) => Math.round(p.weight * 10)), [9, 1]);
 });
 
 test('GPU sessions are shared fairly between jobs', async () => {
@@ -270,10 +273,39 @@ test('master playlist: H.264 first, exact sizes, no audio codec on a silent vide
 
 /* ─── Progress ────────────────────────────────────────────────────────── */
 
-test('FFmpeg progress blocks', () => {
-  assert.deepEqual(parseProgress('frame=10\nout_time_us=1500000\nspeed=2x\n'), { seconds: 1.5 });
-  assert.equal(parseProgress('out_time_us=N/A\n'), null);
-  assert.equal(parseProgress('out_time_us=-23000\n'), null);
+test('positions in FFmpeg’s output', () => {
+  assert.equal(parsePosition('out_time_us=1500000'), 1.5);
+  assert.equal(parsePosition('encoded=12.0417'), 12.0417);
+  assert.equal(parsePosition('encoded=0'), 0);
+  for (const line of ['out_time_us=N/A', 'out_time_us=-23000', 'encoded=-0.04', 'encoded=N/A', 'frame=10', 'progress=end', '']) {
+    assert.equal(parsePosition(line), null, line);
+  }
+});
+
+test('a pass that advances is never taken for a stalled one, a silent one is stopped', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'stall-test-'));
+  const { PATH } = process.env;
+  t.after(async () => {
+    process.env.PATH = PATH;
+    await rm(dir, { recursive: true, force: true });
+  });
+  // Ten frames, one every 100 ms, in chunks that cut lines; or nothing at all.
+  await writeFile(path.join(dir, 'ffmpeg'), `#!${process.execPath}
+let n = 0;
+const silent = process.argv.includes('silent');
+const timer = setInterval(() => {
+  n += 1;
+  if (!silent) process.stdout.write((n > 1 ? n - 1 + '\\n' : '') + 'progress=continue\\nencoded=');
+  if (n === (silent ? 100 : 11)) clearInterval(timer);
+}, 100);
+`);
+  await writeFile(path.join(dir, 'package.json'), '{"type":"commonjs"}');
+  await chmod(path.join(dir, 'ffmpeg'), 0o755);
+  process.env.PATH = `${dir}${path.delimiter}${PATH}`;
+  const positions = [];
+  await runFfmpeg(['advancing'], { stallTimeoutMs: 700, onProgress: ({ seconds }) => positions.push(seconds) });
+  assert.deepEqual(positions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  await assert.rejects(runFfmpeg(['silent'], { stallTimeoutMs: 700 }), /made no progress/);
 });
 
 test('job progress only goes forward, is written now and then, and stops for good', async () => {
@@ -336,7 +368,7 @@ async function encodeWith(t, fail, { names = SOFTWARE, options = {}, source = { 
   const result = await encodeRenditions({
     sourcePath: path.join(dir, 'source.mp4'), source: probe(source), outputDir, generation: 'Ab3_x-9z',
     settings: resolveEncoding(ENCODING_DEFAULTS, options), available: available(...names),
-    capabilities: { tonemapx: true, hdrToneMapping: true, version: '8' }, threads: 4, memoryBudgetMiB: 8_000,
+    capabilities: { tonemapx: true, hdrToneMapping: true, encoderStats: true, version: '8' }, threads: 4, memoryBudgetMiB: 8_000,
     sprite: { layout: { interval: 5, cols: 5, rows: 3, thumbWidth: 160, thumbHeight: 90 }, file: path.join(dir, 'sprite.jpg') },
     onProgress: (f) => progress.push(f),
   }).then((renditions) => ({ renditions }), (error) => ({ error }));

@@ -244,10 +244,12 @@ jobs:
           # Use the built API, worker, FFmpeg and dependencies from the release image.
           docker run --rm --network host --no-healthcheck --entrypoint /bin/sh \
             -v "$PWD/apps/api/scripts:/app/apps/api/scripts:ro" \
+            -v "$PWD/apps/worker/scripts:/app/apps/worker/scripts:ro" \
             -v "$PWD/scripts:/app/scripts:ro" \
             -e HOVOD_TEST_STACK=1 hovod:ci -ec '
               node apps/api/scripts/test-cloud-integration.mjs
               node apps/api/scripts/test-cloud-worker.mjs
+              node --test apps/worker/scripts/test-encoding-ffmpeg.mjs
             '
 
       - name: Start Hovod (all-in-one, embedded MariaDB + Redis)

@@ -66,10 +66,18 @@ export function pickErrorLine(lines: string[]): string | null {
   return pick.trim().slice(0, MAX_ERROR_LENGTH);
 }
 
-/** Position reported by one block of `-progress` output, or null before the first frame. */
-export function parseProgress(block: string): FfmpegProgress | null {
-  const value = Number(/^out_time_us=(-?\d+)/m.exec(block)?.[1]);
-  return Number.isFinite(value) && value >= 0 ? { seconds: value / 1_000_000 } : null;
+/**
+ * Makes the encoder of an output write the position of every frame it finishes.
+ * FFmpeg's own `-progress` stays silent until every output has started, and the
+ * scrubber preview only starts on the last frame. Needs `encoderStats`.
+ */
+export const ENCODER_POSITION_ARGS = ['-stats_enc_post:v', 'pipe:1', '-stats_enc_post_fmt:v', 'encoded={t}'];
+
+/** Position, in seconds, given by a line of FFmpeg's standard output; null when it gives none. */
+export function parsePosition(line: string): number | null {
+  const [, name, value] = /^(encoded|out_time_us)=(\d+(?:\.\d+)?)\s*$/.exec(line) ?? [];
+  if (!name) return null;
+  return name === 'encoded' ? Number(value) : Number(value) / 1_000_000;
 }
 
 export async function runFfmpeg(args: string[], options: RunFfmpegOptions = {}): Promise<void> {
@@ -93,7 +101,7 @@ export async function runFfmpeg(args: string[], options: RunFfmpegOptions = {}):
     let stallTimer: NodeJS.Timeout | null = null;
     const ring: string[] = [];
     let partial = '';
-    let progressBlock = '';
+    let partialOut = '';
     let position = -1;
     let lastProgressLog = Date.now();
 
@@ -120,15 +128,13 @@ export async function runFfmpeg(args: string[], options: RunFfmpegOptions = {}):
 
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk: string) => {
-      progressBlock += chunk;
-      const end = progressBlock.lastIndexOf('progress=');
-      if (end < 0) return;
-      const progress = parseProgress(progressBlock.slice(0, end).split('progress=').pop() ?? '');
-      progressBlock = progressBlock.slice(end + 'progress='.length);
-      if (!progress || progress.seconds <= position) return;
-      position = progress.seconds;
+      const lines = (partialOut + chunk).split('\n');
+      partialOut = lines.pop() ?? '';
+      const reached = lines.reduce((max, line) => Math.max(max, parsePosition(line) ?? -1), -1);
+      if (reached <= position) return;
+      position = reached;
       watchStall();
-      options.onProgress?.(progress);
+      options.onProgress?.({ seconds: position });
       const now = Date.now();
       if (now - lastProgressLog >= PROGRESS_LOG_INTERVAL_MS) {
         lastProgressLog = now;
@@ -333,6 +339,8 @@ export interface FfmpegCapabilities {
   tonemapx: boolean;
   /** True when the full HDR → SDR tone-mapping chain can be used */
   hdrToneMapping: boolean;
+  /** Encoders can report their position (`ENCODER_POSITION_ARGS`): FFmpeg 6 and later */
+  encoderStats: boolean;
   version: string;
 }
 
@@ -359,7 +367,12 @@ export function getFfmpegCapabilities(): Promise<FfmpegCapabilities> {
 
       const hasFilter = (name: string) => new RegExp(`^\\s*[.A-Z]{2,3}\\s+${name}\\s`, 'm').test(filters);
       const tonemapx = hasFilter('tonemapx');
-      return { tonemapx, hdrToneMapping: tonemapx || (hasFilter('zscale') && hasFilter('tonemap')), version };
+      return {
+        tonemapx,
+        hdrToneMapping: tonemapx || (hasFilter('zscale') && hasFilter('tonemap')),
+        encoderStats: !/^n?[0-5]\./.test(version),
+        version,
+      };
     })();
   }
   return capabilitiesPromise;

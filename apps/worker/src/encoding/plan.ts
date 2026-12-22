@@ -31,6 +31,8 @@ export const MAX_NVENC_SESSIONS = 8;
 const THREAD_OVERCOMMIT = 1.5;
 /** Work of decoding and scaling one pixel, relative to encoding it with x264 `fast`. */
 const DECODE_COST = 0.12;
+/** Time a graphics card takes to encode one pixel, on the same scale (measured on an RTX 4070, 4K source). */
+const CARD_COST = 0.7;
 
 const megapixels = (size: { width: number; height: number }) => (size.width * size.height) / 1_000_000;
 
@@ -63,6 +65,12 @@ export function decoderMemoryMiB(source: { width: number; height: number }, thre
 /** CPU work of one output, in arbitrary units. */
 const workOf = ({ rung, encoder }: PlannedOutput, quality: VideoQuality) =>
   rung.width * rung.height * fpsOf(rung.frameRate) * encoder.cpuCost[quality];
+
+/** What an output adds to the duration of its pass, in the same units. */
+const durationOf = (output: PlannedOutput, quality: VideoQuality) =>
+  output.encoder.accelerator === VIDEO_ENCODER.SOFTWARE
+    ? workOf(output, quality)
+    : output.rung.width * output.rung.height * fpsOf(output.rung.frameRate) * CARD_COST;
 
 /** Threads of each output of a pass, in proportion to its work. */
 function shareThreads(outputs: PlannedOutput[], threads: number, quality: VideoQuality): number[] {
@@ -106,7 +114,7 @@ export function planPasses(outputs: PlannedOutput[], options: PlanOptions): Enco
 
   const decodeWork = options.source.width * options.source.height
     * Math.max(...outputs.map((o) => fpsOf(o.rung.frameRate))) * DECODE_COST;
-  const work = groups.map((group) => decodeWork + group.reduce((sum, o) => sum + workOf(o, options.quality), 0));
+  const work = groups.map((group) => decodeWork + group.reduce((sum, o) => sum + durationOf(o, options.quality), 0));
   const total = work.reduce((a, b) => a + b, 0);
   return groups.map((group, i) => {
     // Back to the order of the ladder: easier to read in the logs.
