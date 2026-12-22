@@ -11,6 +11,7 @@ Start with `docker logs hovod` and `docker ps` for the [all-in-one image](deploy
 | `s6-rc: warning: unable to start service mariadb` | MariaDB did not become ready within `S6_CMD_WAIT_FOR_SERVICES_MAXTIME`; look for InnoDB errors above it, check disk space |
 | `Stored root password does not match the data directory — repairing` | Expected once after upgrading from 0.1.0 or after changing `MARIADB_ROOT_PASSWORD`; harmless |
 | Worker restarts in a loop | `docker logs hovod \| grep worker` — usually S3 credentials or `REDIS_URL` |
+| Processing is slow, or a video has no AV1 | [Encoding troubleshooting](encoding.md#troubleshooting) |
 | Uploads fail in a split deployment | `UPLOAD_DIR` is not shared between API and worker, or use pre-signed uploads |
 
 Process status for the all-in-one container:

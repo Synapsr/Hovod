@@ -146,6 +146,23 @@ mkdir -p "$UPLOAD_DIR"
 chown hovod:hovod "$UPLOAD_DIR"
 setenv UPLOAD_DIR "$UPLOAD_DIR"
 
+# Graphics card given to the container (--device /dev/dri): the device belongs to
+# a group of the host, which `hovod` has to be part of to encode with it.
+if [ "$ROLE" != "api" ]; then
+  for device in /dev/dri/renderD*; do
+    [ -e "$device" ] || continue
+    gid="$(stat -c %g "$device")"
+    [ "$gid" != 0 ] || continue
+    group="$(getent group "$gid" | cut -d: -f1 || true)"
+    if [ -z "$group" ]; then
+      group="hovod-gpu$gid"
+      groupadd -g "$gid" "$group" 2>/dev/null || true
+    fi
+    usermod -aG "$group" hovod 2>/dev/null \
+      || log "Could not give the worker access to $device (group $gid): videos are encoded on the CPU"
+  done
+fi
+
 # Backups written by `hovod-backup` (root only).
 if [ "$EMBEDDED_MARIADB" = 1 ]; then
   mkdir -p "$DATA_DIR/backups"

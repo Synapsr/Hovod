@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'A analisar',
   thumbnails: 'Miniaturas',
   uploadingFiles: 'A guardar os ficheiros',
-  ai: 'Legendas e capítulos',
-  finalizing: 'A finalizar',
   transcodingFailed: 'O processamento falhou',
   errorHelp: 'O ficheiro original foi mantido. Tente processar novamente ou consulte os detalhes técnicos abaixo.',
   technicalDetails: 'Detalhes técnicos',

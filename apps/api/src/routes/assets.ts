@@ -16,7 +16,8 @@ import { s3Client, s3PublicClient } from '../s3.js';
 import { queueRequest, transcodeQueue, transcodeJobId } from '../queue.js';
 import { type AssetWriteConnection, findAssetOrFail, withAssetWrite, publicAsset, getThumbnailUrl, getSourceKey, getUploadStagingKey, localSourceName } from '../services/asset.js';
 import { abortSourceUploads, deleteObjects } from '../services/delete-objects.js';
-import { sourceDownload } from '../services/source-download.js';
+import { mp4Download, sourceDownload } from '../services/source-download.js';
+import { acceptEncodingOptions } from '../services/encoding-options.js';
 import { dispatchWebhook } from '../services/webhooks.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { reverifyCredential } from '../middleware/auth.js';
@@ -175,18 +176,20 @@ export async function assetRoutes(app: FastifyInstance) {
   /* Get asset by ID */
   app.get<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
-    const assetRenditions = await db.select().from(renditions).where(eq(renditions.assetId, asset.id));
+    const assetRenditions = await db.select().from(renditions).where(eq(renditions.assetId, asset.id))
+      .orderBy(renditions.width, desc(renditions.codec));
     // Newest first: re-processing an asset inserts another ai_jobs row, and an
     // unordered LIMIT 1 would happily keep showing the previous run's failure.
     const [aiJob] = await db.select().from(aiJobs).where(eq(aiJobs.assetId, asset.id))
       .orderBy(desc(aiJobs.createdAt)).limit(1);
-    const [activeJob] = await db.select({ currentStep: jobs.currentStep }).from(jobs).where(and(eq(jobs.assetId, asset.id), eq(jobs.status, JOB_STATUS.PROCESSING))).limit(1);
+    const [activeJob] = await db.select({ currentStep: jobs.currentStep, progress: jobs.progress }).from(jobs).where(and(eq(jobs.assetId, asset.id), eq(jobs.status, JOB_STATUS.PROCESSING))).limit(1);
     return {
       data: {
         ...publicAsset(asset),
         thumbnailUrl: getThumbnailUrl(asset.id, asset.status, asset.customThumbnailKey),
         hasCustomThumbnail: !!asset.customThumbnailKey,
         currentStep: activeJob?.currentStep ?? null,
+        progress: activeJob?.progress ?? null,
         renditions: assetRenditions,
         aiJob: aiJob ? {
           status: aiJob.status,
@@ -597,6 +600,8 @@ export async function assetRoutes(app: FastifyInstance) {
       subtitles: z.boolean().default(true),
       chapters: z.boolean().default(true),
     }).optional(),
+    /** Checked by acceptEncodingOptions, whose errors name the accepted values. */
+    encoding: z.unknown(),
   }).optional();
 
   // `ready` is included so a finished asset can be run through again — the only
@@ -609,6 +614,7 @@ export async function assetRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/v1/assets/:id/process', async (request) => {
     const body = processBody.parse(request.body);
+    const encoding = acceptEncodingOptions(body?.encoding);
     // Cloud plan limits — the worker re-checks with the probed duration.
     await assertCanStartEncoding(request.orgId!, await getOrgEntitlement(request.orgId!));
 
@@ -648,13 +654,14 @@ export async function assetRoutes(app: FastifyInstance) {
         attempts: 0,
       });
       // Update only the options so a concurrent archive confirmation stays intact.
+      let metadata = sql`COALESCE(${assets.metadata}, JSON_OBJECT())`;
+      if (body?.aiOptions) metadata = sql`JSON_SET(${metadata}, '$.aiOptions', JSON_EXTRACT(${JSON.stringify(body.aiOptions)}, '$'))`;
+      if (encoding) metadata = sql`JSON_SET(${metadata}, '$.encoding', JSON_EXTRACT(${JSON.stringify(encoding)}, '$'))`;
+      if (encoding === null) metadata = sql`JSON_REMOVE(${metadata}, '$.encoding')`;
       await db.update(assets).set({
         status: ASSET_STATUS.QUEUED,
         errorMessage: null,
-        ...(body?.aiOptions ? {
-          metadata: sql`JSON_SET(COALESCE(${assets.metadata}, JSON_OBJECT()), '$.aiOptions',
-            JSON_EXTRACT(${JSON.stringify(body.aiOptions)}, '$'))`,
-        } : {}),
+        ...(body?.aiOptions || encoding !== undefined ? { metadata } : {}),
       }).where(eq(assets.id, asset.id));
       const response = { data: { assetId: asset.id, jobId, status: JOB_STATUS.QUEUED } };
       try {
@@ -725,7 +732,7 @@ export async function assetRoutes(app: FastifyInstance) {
         // Commit cancellation before storage cleanup so a 502 remains retryable.
         const errorMessage = 'Processing cancelled by asset deletion';
         await db.transaction(async (tx) => {
-          await tx.update(jobs).set({ status: JOB_STATUS.FAILED, currentStep: null, errorMessage })
+          await tx.update(jobs).set({ status: JOB_STATUS.FAILED, currentStep: null, progress: null, errorMessage })
             .where(and(eq(jobs.assetId, asset.id), inArray(jobs.status, [JOB_STATUS.QUEUED, JOB_STATUS.PROCESSING])));
           await tx.update(aiJobs).set({ status: AI_JOB_STATUS.FAILED, errorMessage })
             .where(and(eq(aiJobs.assetId, asset.id), inArray(aiJobs.status, [AI_JOB_STATUS.QUEUED, AI_JOB_STATUS.PROCESSING])));
@@ -873,23 +880,9 @@ export async function assetRoutes(app: FastifyInstance) {
 
     if (quality) {
       if (!/^[a-z0-9]+$/i.test(quality)) throw new AppError(400, 'Invalid quality');
-      // Per-rendition MP4 (legacy assets) → single download.mp4 from the highest rung (current worker)
-      const playbackPrefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
-      const candidates = [
-        { key: `${playbackPrefix}/${quality}/download.mp4`, suffix: `-${quality}` },
-        { key: `${playbackPrefix}/download.mp4`, suffix: '' },
-      ];
-      for (const candidate of candidates) {
-        const headResult = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: candidate.key })).catch(() => null);
-        if (!headResult) continue;
-        const downloadUrl = await getSignedUrl(s3PublicClient, new GetObjectCommand({
-          Bucket: env.S3_BUCKET,
-          Key: candidate.key,
-          ResponseContentDisposition: `attachment; filename="${encodeURIComponent(asset.title)}${candidate.suffix}.mp4"`,
-        }), { expiresIn: 3600 });
-        return { data: { downloadUrl, fileSizeBytes: headResult.ContentLength ?? null } };
-      }
-      throw new NotFoundError('Rendition download not available');
+      const mp4 = await mp4Download(asset, quality);
+      if (!mp4) throw new NotFoundError('Rendition download not available');
+      return { data: mp4 };
     }
 
     return { data: await sourceDownload(asset) };

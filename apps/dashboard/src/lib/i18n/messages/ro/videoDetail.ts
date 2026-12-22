@@ -72,8 +72,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Se analizează',
   thumbnails: 'Miniaturi',
   uploadingFiles: 'Se salvează fișierele',
-  ai: 'Subtitrări și capitole',
-  finalizing: 'Finalizare',
   transcodingFailed: 'Procesarea a eșuat',
   errorHelp: 'Fișierul original a fost păstrat. Reluați procesarea sau verificați detaliile tehnice de mai jos.',
   technicalDetails: 'Detalii tehnice',

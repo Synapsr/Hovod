@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analizuojama',
   thumbnails: 'Miniatiūros',
   uploadingFiles: 'Išsaugomi failai',
-  ai: 'Subtitrai ir skyriai',
-  finalizing: 'Baigiama',
   transcodingFailed: 'Apdoroti nepavyko',
   errorHelp: 'Pradinis failas išsaugotas. Pakartokite apdorojimą arba peržiūrėkite techninius duomenis toliau.',
   technicalDetails: 'Techniniai duomenys',

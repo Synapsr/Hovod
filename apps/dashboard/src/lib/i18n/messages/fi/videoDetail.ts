@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analysoidaan',
   thumbnails: 'Pikkukuvat',
   uploadingFiles: 'Tallennetaan tiedostoja',
-  ai: 'Tekstitykset ja luvut',
-  finalizing: 'Viimeistellään',
   transcodingFailed: 'Käsittely epäonnistui',
   errorHelp: 'Alkuperäinen tiedosto on säilytetty. Yritä käsittelyä uudelleen tai katso tekniset tiedot alta.',
   technicalDetails: 'Tekniset tiedot',

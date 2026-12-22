@@ -286,11 +286,11 @@ R2 charges nothing for egress, so delivery adds no bandwidth bill from the stora
 
    | Path | Edge TTL | Why |
    |------|----------|-----|
-   | `*/segment*.ts`, `*.m4s`, `*.jpg`, `*.webp` | 1 year, immutable | long-lived media |
+   | `*/segment*.ts`, `*.m4s`, `*/init.mp4`, `*.jpg`, `*.webp` | 1 year, immutable | long-lived media |
    | `*/master.m3u8`, `*/index.m3u8` | 60 s | short so a re-encode is picked up quickly |
    | `*/ai/*` | 5 min | transcripts and chapters are editable |
 
-   The worker sets [cache headers per extension](../apps/worker/src/s3.ts). Purge cached media when reprocessing an existing asset.
+   The worker sets [cache headers per extension](../apps/worker/src/s3.ts). Reprocessing gives segments new names, so they never need purging. The poster and the scrubber preview keep theirs: purge `playback/{assetId}/*.jpg` and `playback/{assetId}/thumbnails/*` after reprocessing a video.
 6. **CORS** on the bucket: allow `GET`, `HEAD` from your app origin and `*` for the embeddable player (segments are fetched by hls.js from arbitrary parent pages). Allow `PUT` from `APP_URL` and expose `ETag` for multipart uploads. If you manage CORS yourself, prevent the API from [replacing the bucket rules at startup](configuration.md#s3-storage).
 7. **Lifecycle** — abort incomplete multipart uploads after 7 days, and expire objects under `uploads/` after 1 day (unconfirmed presigned uploads). See [hourly upload cleanup](configuration.md#upload-cleanup) for the worker’s own retention windows.
 
@@ -309,7 +309,8 @@ Uploads go browser → R2 directly (presigned single `PUT` or multipart), so `S3
 Deployment shape (no Kubernetes):
 
 - `HOVOD_ROLE=api`, 2+ replicas behind the proxy, all sharing the same `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL` and S3 variables. TLS terminates at the proxy; raise its body-size limit for direct uploads (or rely on presigned uploads, which bypass it).
-- `HOVOD_ROLE=worker`, on a CPU-heavy machine, scaled with the encoding backlog. Give it disk: `WORK_DIR` needs roughly 3× the largest source.
+- `HOVOD_ROLE=worker`, on a CPU-heavy machine, scaled with the encoding backlog. Give it disk: `WORK_DIR` needs roughly 5× the largest source for each concurrent job.
+- Every codec adds encoding time and storage, and the renditions count toward the customer's storage quota. The default, H.264 and AV1, cuts the bandwidth of most viewers by up to half for about 1.5 times the storage of H.264 alone. Choose with `VIDEO_CODECS` and the other [encoding settings](encoding.md). Customers cannot change them through the API unless you set `ENCODING_OVERRIDES=true`.
 - Managed MySQL 8.4 and Redis, or containers with daily backups shipped to R2.
 - Only one process runs migrations at a time — the runner takes `GET_LOCK('hovod_migrations')`, so rolling deploys are safe.
 - Point uptime monitoring at `GET /health/ready` (it answers 503 when the database is down) and alert on queue depth and worker disk usage.

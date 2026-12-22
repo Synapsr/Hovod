@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Elemzés',
   thumbnails: 'Bélyegképek',
   uploadingFiles: 'Fájlok mentése',
-  ai: 'Feliratok és fejezetek',
-  finalizing: 'Befejezés',
   transcodingFailed: 'Sikertelen feldolgozás',
   errorHelp: 'Az eredeti fájl megmaradt. Próbálja újra a feldolgozást, vagy nézze meg alább a műszaki adatokat.',
   technicalDetails: 'Műszaki adatok',

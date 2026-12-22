@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analizē',
   thumbnails: 'Sīktēli',
   uploadingFiles: 'Saglabā failus',
-  ai: 'Subtitri un nodaļas',
-  finalizing: 'Pabeidz',
   transcodingFailed: 'Apstrāde neizdevās',
   errorHelp: 'Sākotnējais fails ir saglabāts. Atkārtojiet apstrādi vai skatiet tehniskos datus zemāk.',
   technicalDetails: 'Tehniskie dati',

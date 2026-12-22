@@ -25,6 +25,8 @@ export interface Rendition {
   bitrateKbps: number;
   fileSizeBytes: number | null;
   codec: string;
+  /** What encoded it (`libsvtav1`, `h264_nvenc`…); null for videos encoded before 2.2. */
+  encoder?: string | null;
 }
 
 export interface AiJobInfo {
@@ -47,6 +49,8 @@ export interface AssetDetail extends Asset {
   storageBytes?: number;
   renditions: Rendition[];
   currentStep?: string | null;
+  /** Percent of the job done while it is processed. */
+  progress?: number | null;
   aiJob?: AiJobInfo | null;
   publicSettings?: AssetPublicSettings | null;
 }

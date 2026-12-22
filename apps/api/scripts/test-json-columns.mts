@@ -47,8 +47,15 @@ const { db, pool } = await import('../src/db.js');
 const { env, apiKeySecret } = await import('../src/env.js');
 const { hashApiKey, signJwt, apiKeyScopesFields, readKeyScopes } = await import('../src/services/cloud.js');
 const { transcodeQueue, analyticsQueue } = await import('../src/queue.js');
+const { s3Client } = await import('../src/s3.js');
 transcodeQueue.on('error', () => {});
 analyticsQueue.on('error', () => {});
+// No storage here: a download checks that its file exists, so these answer.
+const storedKeys = new Set(['sources/ja_off/input.mp4', 'sources/ja_legacy/input.mp4', 'playback/ja_import/download.mp4']);
+s3Client.send = (async (command: { input: { Key?: string } }) => {
+  if (storedKeys.has(command.input.Key ?? '')) return { ContentLength: 1 };
+  throw Object.assign(new Error('NotFound'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } });
+}) as unknown as typeof s3Client.send;
 const { default: Fastify } = await import('fastify');
 const { eq, inArray } = await import('drizzle-orm');
 const { registerErrorHandler } = await import('../src/middleware/error-handler.js');
@@ -192,6 +199,20 @@ try {
     const noDownload = await app.inject({ method: 'GET', url: '/v1/playback/pb_on/download' });
     assert.equal(noDownload.statusCode, 403);
     ok('downloads follow the stored allowDownload switch');
+
+    // An imported video has no original in the storage.
+    await pool.query(
+      "INSERT INTO assets (id, org_id, status, title, playback_id, public_settings) VALUES ('ja_import', 'org', 'ready', 'Import', 'pb_import', ?)",
+      [JSON.stringify(offSettings)],
+    );
+    const imported = await app.inject({ method: 'GET', url: '/v1/playback/pb_import/download' });
+    assert.equal(imported.statusCode, 200, imported.body);
+    assert.match(imported.json().data.downloadUrl, /playback\/ja_import\/download\.mp4/);
+    storedKeys.delete('playback/ja_import/download.mp4');
+    const nothing = await app.inject({ method: 'GET', url: '/v1/playback/pb_import/download' });
+    assert.equal(nothing.statusCode, 404, nothing.body);
+    await pool.query("DELETE FROM assets WHERE id = 'ja_import'");
+    ok('an imported video downloads its processed MP4, and answers 404 without one');
 
     /* ─── Comments follow the comments switch ───────────── */
     const ownerJwt = signJwt({ sub: 'ju1', org: 'org', tv: 0, mid: 'jm1' }, env.JWT_SECRET);

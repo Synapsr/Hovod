@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Qed jiġi analizzat',
   thumbnails: 'Minjaturi',
   uploadingFiles: 'Qed jiġu salvati l-fajls',
-  ai: 'Sottotitli u kapitli',
-  finalizing: 'Qed jitlesta',
   transcodingFailed: 'L-ipproċessar falla',
   errorHelp: 'Il-fajl oriġinali nżamm. Erġa’ pprova pproċessah jew ara d-dettalji tekniċi hawn taħt.',
   technicalDetails: 'Dettalji tekniċi',

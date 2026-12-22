@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chapterSegments } from '../src/components/watch/player/segments.ts';
+import { levelQuality, qualityOptions, readLevels } from '../src/components/watch/player/levels.ts';
 import { DEFAULT_ESTIMATE_BPS, initialEstimate } from '../src/components/watch/player/start-level.ts';
 import { plural } from '../src/lib/i18n/plural.ts';
 import { fill } from '../src/components/watch/player-strings.ts';
@@ -128,4 +129,33 @@ test('a slow connection type without a downlink value starts conservatively', ()
   assert.equal(initialEstimate({ effectiveType: '3g' }), 1_500_000);
   assert.equal(initialEstimate({ saved: fast, effectiveType: '3g', downlinkMbps: 0, now }), 1_500_000);
   assert.equal(initialEstimate({ effectiveType: '4g' }), DEFAULT_ESTIMATE_BPS);
+});
+
+/* ─── Quality menu ────────────────────────────────────────── */
+
+const level = (dir: string, width: number, height: number, bitrate: number, codecSet = 'avc1,mp4a') =>
+  ({ url: [`https://cdn.example.test/playback/abc/${dir}/index.m3u8?v=1`], width, height, bitrate, codecSet });
+
+test('a quality is named after its rung, not after the height of the picture', () => {
+  assert.equal(levelQuality(level('1080p-av1-Ab3dE_9x', 1080, 1920, 1)), 1080);
+  assert.equal(levelQuality(level('1080p-h264-Ab3dE-9x', 1920, 804, 1)), 1080);
+  assert.equal(levelQuality(level('720p', 1280, 720, 1)), 720);
+  // A playlist Hovod did not write: the short side.
+  assert.equal(levelQuality({ url: 'https://other.example.test/v/main.m3u8', width: 720, height: 1280 }), 720);
+  assert.equal(levelQuality({ url: [], width: 0, height: 0 }), 0);
+});
+
+test('the menu lists each quality once, in the codec being played', () => {
+  const levels = readLevels([
+    level('360p-h264-a', 640, 360, 700_000),
+    level('360p-av1-a', 640, 360, 300_000, 'av01,mp4a'),
+    level('1080p-h264-a', 1920, 1080, 4_000_000),
+    level('1080p-av1-a', 1920, 1080, 2_000_000, 'av01,mp4a'),
+  ]);
+  const shown = (playing: number) => qualityOptions(levels, playing).map((l) => [l.quality, l.index]);
+  assert.deepEqual(shown(2), [[1080, 2], [360, 0]]);
+  assert.deepEqual(shown(1), [[1080, 3], [360, 1]]);
+  // Nothing plays yet: the lightest file of each quality.
+  assert.deepEqual(shown(-1), [[1080, 3], [360, 1]]);
+  assert.deepEqual(qualityOptions([], -1), []);
 });

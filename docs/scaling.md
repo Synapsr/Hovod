@@ -12,6 +12,8 @@ FFmpeg threads = max(1, floor(cores / concurrency))
 DB pool        = max(5, concurrency * 2 + 2)
 ```
 
+These threads are the share of a job when every slot is busy. A job that starts while other slots are free takes their cores too, so a single upload uses the whole machine. `FFMPEG_THREADS` turns this off and sets the number yourself.
+
 | Machine | Concurrency | FFmpeg threads | DB pool |
 |---------|-------------|----------------|---------|
 | 2 cores, 4 GiB | 1 job | 2 | 5 |
@@ -22,11 +24,17 @@ DB pool        = max(5, concurrency * 2 + 2)
 | 8 cores, 4 GiB | 1 job | 8 | 5 |
 | 16 cores, 8 GiB | 3 jobs | 5 | 8 |
 
-The memory budget is 2.25 GiB per job: a 4K transcode peaks at about 2 GB of RAM, so when the worker runs several jobs, concurrent 4K jobs fit in memory. The worker always runs at least one job, so a host with less than about 3.25 GiB (1 GiB reserve + one job) can still run short on a single 4K transcode: give 4K workloads more memory, or set `WORKER_CONCURRENCY` yourself. Hosts whose concurrency is set by the CPU term (4 cores per job), as in the usual sizes above, keep the same number of jobs, so their 1080p throughput does not change; a host with many cores and little memory runs fewer jobs than before.
+Each job may use `(RAM - 1 GiB) / concurrency` for its encoders. The worker estimates the memory of every rendition and groups them so that they fit. A 1080p video in H.264 and AV1 needs about 2 GB and is encoded in one FFmpeg run. A 4K one takes 6.5 GB in one run, or three to four smaller runs on a server with less memory. Fewer runs are faster, because each run decodes the source again.
+
+A single rendition cannot be split, and the worker accepts every video whatever the machine: plan 4 GB per job for 4K sources and 14 GB for 8K ones, or set [`VIDEO_MAX_RESOLUTION`](encoding.md#server-settings).
 
 ## Scratch space
 
-Give each worker its own `WORK_DIR` (default `/data/tmp` in Docker). The worker checks for 3× the source size free before transcoding and 4× before downloading a source of known size. Allow for concurrent jobs.
+Give each worker its own `WORK_DIR` (default `/data/tmp` in Docker). The worker checks for 4× the source size free before transcoding and 5× before downloading a source of known size. Allow for concurrent jobs.
+
+## Encoding faster
+
+A graphics card encodes many times faster than the CPU and is used automatically once the container can see it. The quality preset and the list of codecs matter almost as much: see [video encoding](encoding.md).
 
 ## Horizontal scaling (multiple workers)
 

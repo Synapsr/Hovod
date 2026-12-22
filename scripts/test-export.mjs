@@ -139,8 +139,10 @@ test('symlinked CLI reports empty catalogs and exports derived media while skipp
     assert.equal(req.method, 'GET');
     if (req.url.startsWith('/hls/')) {
       assert.equal(req.headers['x-api-key'], undefined);
-      if (req.url.endsWith('/master.m3u8')) return res.end('#EXTM3U\n1080p/index.m3u8');
-      if (req.url.endsWith('/index.m3u8')) return res.end('#EXTM3U\nsegment.ts');
+      if (req.url.endsWith('/master.m3u8')) return res.end('#EXTM3U\n1080p/index.m3u8\n1080p-av1-Ab3_x-9z/index.m3u8');
+      if (req.url.endsWith('/1080p/index.m3u8')) return res.end('#EXTM3U\nsegment.ts');
+      if (req.url.endsWith('/index.m3u8')) return res.end('#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\nsegment_00000.m4s');
+      if (req.url.endsWith('/init.mp4')) return res.end('init');
       return res.end('segment');
     }
     if (req.url === '/media') {
@@ -198,6 +200,10 @@ test('symlinked CLI reports empty catalogs and exports derived media while skipp
   assert.equal(fallback.derived, 1);
   assert.deepEqual(fallback.failures, []);
   assert.equal(await readFile(join(options.out, 'imported/hls/1080p/segment.ts'), 'utf8'), 'segment');
+  // Fragmented MP4 needs its initialization file as much as its segments.
+  const av1 = join(options.out, 'imported/hls/1080p-av1-Ab3_x-9z');
+  assert.equal(await readFile(join(av1, 'init.mp4'), 'utf8'), 'init');
+  assert.equal(await readFile(join(av1, 'segment_00000.m4s'), 'utf8'), 'segment');
 });
 
 test('renews expired links and resumes only a matching byte range', async t => {

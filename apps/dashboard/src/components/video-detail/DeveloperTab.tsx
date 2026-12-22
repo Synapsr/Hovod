@@ -4,7 +4,7 @@ import { estimateRenditionSize } from '../../lib/helpers.js';
 import { useT } from '../../lib/i18n/index.js';
 import { Button, Card, CopyField, IconButton, IconTrash, Input } from '../ui/index.js';
 import { useUpdateAsset } from './data.js';
-import { formatBitrate, sortedRenditions } from './media.js';
+import { codecName, formatBitrate, qualityGroups, sortedRenditions } from './media.js';
 import { SaveStatus, type SaveState } from './SaveStatus.js';
 
 /** Mirrors the API limits (`METADATA_LIMITS`). */
@@ -45,7 +45,7 @@ function RenditionsTable({ asset }: { asset: AssetDetail }) {
         <h2 className="text-base font-bold tracking-[-0.02em] text-fg">{t.videoDetail.renditions}</h2>
         <p className="mt-1 text-[13px] text-fg-muted">
           {renditions.length
-            ? fmt.plural(renditions.length, t.videoDetail.qualities)
+            ? fmt.plural(qualityGroups(renditions).length, t.videoDetail.qualities)
             : t.videoDetail.renditionsNone}
         </p>
       </div>
@@ -69,7 +69,7 @@ function RenditionsTable({ asset }: { asset: AssetDetail }) {
                     <th scope="row" className="px-6 py-2.5 font-bold text-fg">{r.quality}</th>
                     <td className="px-3 py-2.5 font-mono tabular-nums text-fg-secondary">{r.width} × {r.height}</td>
                     <td className="px-3 py-2.5 font-mono tabular-nums text-fg-secondary">{formatBitrate(r.bitrateKbps, locale)}</td>
-                    <td className="px-3 py-2.5 font-mono text-fg-secondary">{r.codec}</td>
+                    <td className="px-3 py-2.5 font-mono text-fg-secondary" title={r.encoder ?? undefined}>{codecName(r.codec)}</td>
                     <td className="px-6 py-2.5 text-right font-mono tabular-nums text-fg-secondary">
                       {size ? (
                         r.fileSizeBytes ? fmt.fileSize(size) : (

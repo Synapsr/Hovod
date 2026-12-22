@@ -5,6 +5,7 @@ import Hls from 'hls.js/light';
 import type { ThumbnailCue } from '../lib/types.js';
 import { formatTime, parseThumbnailVtt } from '../lib/helpers.js';
 import { PlayerAnalytics } from '../lib/analytics.js';
+import { levelQuality, qualityOptions, readLevels, type PlayerLevel } from './watch/player/levels.js';
 import { rememberBandwidth, startLevelConfig } from './watch/player/start-level.js';
 import { playerAccent } from '../lib/accent.js';
 import { usePlayerStrings } from './watch/player-strings.js';
@@ -196,10 +197,11 @@ export function Player({
   /** A control inside the player has keyboard focus: the bar stays visible. */
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [menu, setMenu] = useState<MenuName | null>(null);
-  const [levels, setLevels] = useState<{ height: number; bitrate: number; index: number }[]>([]);
+  const [levels, setLevels] = useState<PlayerLevel[]>([]);
   const [currentLevel, setCurrentLevel] = useState(-1);
   const [pendingLevel, setPendingLevel] = useState<number | null>(null);
-  const [autoLevelHeight, setAutoLevelHeight] = useState(0);
+  /** The level on screen, chosen by the viewer or not. */
+  const [playingLevel, setPlayingLevel] = useState(-1);
   const [thumbnails, setThumbnails] = useState<ThumbnailCue[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [recovering, setRecovering] = useState(false);
@@ -219,6 +221,7 @@ export function Player({
     setLevels([]);
     setCurrentLevel(-1);
     setPendingLevel(null);
+    setPlayingLevel(-1);
     setMediaRatio(null);
     setCurrentTime(0);
     setBuffered(0);
@@ -290,20 +293,16 @@ export function Player({
     let fragmentsLoaded = 0;
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      const lvls = hls.levels.map((l, i) => ({ height: l.height, bitrate: l.bitrate, index: i }));
-      setLevels(lvls);
+      setLevels(readLevels(hls.levels));
       setCurrentLevel(-1);
+      setPlayingLevel(-1);
       setReady(true);
       attemptAutoplay();
     });
 
     hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
-      if (hls.autoLevelEnabled) {
-        setAutoLevelHeight(hls.levels[data.level]?.height ?? 0);
-        setCurrentLevel(-1);
-      } else {
-        setCurrentLevel(data.level);
-      }
+      setPlayingLevel(data.level);
+      setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level);
       setPendingLevel(null);
     });
 
@@ -533,15 +532,17 @@ export function Player({
       const hls = hlsRef.current;
       if (!hls) return undefined;
       const level = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
-      return level >= 0 ? hls.levels[level]?.height : undefined;
+      const playing = level >= 0 ? hls.levels[level] : undefined;
+      return playing ? levelQuality(playing) : undefined;
     };
 
     const cleanupVideo = analytics.attachToVideo(el, getQualityHeight);
 
     const hls = hlsRef.current;
     const onLevelSwitched = (_: string, data: { level: number }) => {
-      const height = hls?.levels[data.level]?.height;
-      if (height) analytics.trackQualityChange(height, el);
+      const level = hls?.levels[data.level];
+      const quality = level ? levelQuality(level) : 0;
+      if (quality) analytics.trackQualityChange(quality, el);
     };
     const onHlsError = (_: string, data: { fatal: boolean; details: string }) => {
       if (data.fatal) analytics.trackError(data.details, el);
@@ -798,15 +799,16 @@ export function Player({
   const ratio = mediaRatio ?? aspectRatio ?? DEFAULT_RATIO;
   const bg = backgroundColor || '#000';
 
-  const sortedLevels = useMemo(() => [...levels].sort((a, b) => b.height - a.height), [levels]);
-  const levelHeight = (index: number) => levels.find(l => l.index === index)?.height;
+  const qualities = useMemo(() => qualityOptions(levels, playingLevel), [levels, playingLevel]);
+  const qualityOf = (index: number) => levels.find(l => l.index === index)?.quality;
   const selectedLevel = pendingLevel !== null ? pendingLevel : currentLevel;
-  const playingHeight = selectedLevel === -1 ? autoLevelHeight : levelHeight(selectedLevel) ?? 0;
-  const qualityShort = playingHeight ? `${playingHeight}p` : s.auto;
+  const autoQuality = qualityOf(playingLevel);
+  const shownQuality = selectedLevel === -1 ? autoQuality : qualityOf(selectedLevel);
+  const qualityShort = shownQuality ? `${shownQuality}p` : s.auto;
   const qualityLong = selectedLevel === -1
-    ? `${s.auto}${autoLevelHeight ? ` (${autoLevelHeight}p)` : ''}`
-    : `${levelHeight(selectedLevel) ?? '?'}p`;
-  const hasQuality = levels.length > 1;
+    ? `${s.auto}${autoQuality ? ` (${autoQuality}p)` : ''}`
+    : `${shownQuality ?? '?'}p`;
+  const hasQuality = qualities.length > 1;
 
   const volumeLevel: 'muted' | 'low' | 'high' = muted || volume === 0 ? 'muted' : volume < 0.5 ? 'low' : 'high';
   const showCaptions = captionsOn && activeCues.length > 0 && !error;
@@ -819,9 +821,9 @@ export function Player({
   }));
   const qualityItems = (after?: () => void): PlayerMenuItem[] => [
     { key: 'auto', label: selectedLevel === -1 ? qualityLong : s.auto, checked: selectedLevel === -1, onSelect: () => { switchQuality(-1); after?.(); } },
-    ...sortedLevels.map((l) => ({
+    ...qualities.map((l) => ({
       key: String(l.index),
-      label: `${l.height}p`,
+      label: `${l.quality}p`,
       checked: selectedLevel === l.index,
       onSelect: () => { switchQuality(l.index); after?.(); },
     })),

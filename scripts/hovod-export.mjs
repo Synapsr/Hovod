@@ -234,7 +234,9 @@ async function exportAsset(item, options, api, auth) {
     async function playlist(name, pattern) {
       const file = await save('hls/' + name, new URL(name, root), null, true);
       const lines = (await readFile(file, 'utf8')).split(/\r?\n/).map(line => line.trim());
-      const paths = lines.filter(line => line && !line.startsWith('#'));
+      // A fragmented MP4 playlist also names its initialization file, in a tag.
+      const paths = lines.map(line => line.match(/^#EXT-X-MAP:.*URI="([^"]*)"/)?.[1] ?? line)
+        .filter(line => line && !line.startsWith('#'));
       if (lines[0] !== '#EXTM3U' || !paths.length || paths.some(path => !pattern.test(path))) {
         throw new Error('Unsupported playlist: ' + name);
       }
@@ -243,7 +245,7 @@ async function exportAsset(item, options, api, auth) {
     // Only follow the relative paths produced by the Hovod HLS encoder.
     for (const variant of await playlist('master.m3u8', /^[\w-]+\/[\w-]+\.m3u8$/)) {
       await attempt(variant, async () => {
-        for (const segment of await playlist(variant, /^[\w-]+\.ts$/)) {
+        for (const segment of await playlist(variant, /^[\w-]+\.(?:ts|m4s|mp4)$/)) {
           const path = dirname(variant) + '/' + segment;
           await attempt(path, () => save('hls/' + path, new URL(path, root)));
         }

@@ -51,6 +51,9 @@ services:
       # Optional tuning (auto-detected from the container's CPU/RAM otherwise):
       # WORKER_CONCURRENCY: 2
       # FFMPEG_THREADS: 4
+      # Codecs, quality and graphics card: docs/encoding.md
+      # VIDEO_CODECS: h264,av1
+      # VIDEO_QUALITY: balanced
     deploy:
       replicas: 1
       resources:

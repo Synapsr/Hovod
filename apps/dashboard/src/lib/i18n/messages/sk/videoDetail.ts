@@ -72,8 +72,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analýza',
   thumbnails: 'Miniatúry',
   uploadingFiles: 'Ukladanie súborov',
-  ai: 'Titulky a kapitoly',
-  finalizing: 'Dokončovanie',
   transcodingFailed: 'Spracovanie zlyhalo',
   errorHelp: 'Pôvodný súbor zostal zachovaný. Skúste spracovanie znova alebo si pozrite technické detaily nižšie.',
   technicalDetails: 'Technické detaily',

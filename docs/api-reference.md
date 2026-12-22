@@ -160,12 +160,19 @@ Public. What this deployment can do — used by the dashboard to decide which UI
     "emailEnabled": false,
     "registrationEnabled": true,
     "trial": null,
+    "encoding": {
+      "customizable": true,
+      "codecs": ["h264", "hevc", "av1"],
+      "encoders": ["auto", "software", "nvenc", "vaapi"],
+      "qualities": ["fast", "balanced", "high"],
+      "resolutions": ["360p", "480p", "720p", "1080p", "1440p", "2160p", "4320p"]
+    },
     "mcp": { "enabled": true, "url": "https://app.hovod.dev/mcp", "privateStorage": false }
   }
 }
 ```
 
-In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, priced from Stripe when it answers (`amount`, `currency`, and `currencies`: every currency the price can be charged in, from its `currency_options`, with the monthly amount in each), and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. In these `limits` objects a quota ceiling (`encodingMinutes`, `aiMinutes`, `storageGb`, `apiKeys`, `members`) is `null` when the plan sets no limit on it — `members` on Business — and `rateLimitPerMin` is always a number (see [`GET /v1/auth/me`](#get-v1authme) for `limits` itself being `null` in self-host). `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
+In cloud mode `plans` lists `{ id, name, limits }` for `pro` and `business`, priced from Stripe when it answers (`amount`, `currency`, and `currencies`: every currency the price can be charged in, from its `currency_options`, with the monthly amount in each), and `trial` is `{ "days": 14, "limits": { … } }` when Checkout offers a free trial (`STRIPE_TRIAL_DAYS > 0`), `null` otherwise. The trial limits are capped by the chosen plan's own, and their minutes count over the whole trial. In these `limits` objects a quota ceiling (`encodingMinutes`, `aiMinutes`, `storageGb`, `apiKeys`, `members`) is `null` when the plan sets no limit on it — `members` on Business — and `rateLimitPerMin` is always a number (see [`GET /v1/auth/me`](#get-v1authme) for `limits` itself being `null` in self-host). `encoding` lists the values accepted by `encoding` in [`POST /v1/assets/:id/process`](#post-v1assetsidprocess); `customizable` is `false` when this server refuses them. `mcp` is the address AI assistants connect to (`POST /mcp`, the Model Context Protocol endpoint); `url` is `null` when `MCP_ENABLED` is `false`. `privateStorage` is `true` when signed upload URLs point at a loopback, private or single-label host (`S3_PUBLIC_ENDPOINT`, else `S3_ENDPOINT`): assistants on another network can then import from a URL but not upload a local file.
 
 ---
 
@@ -462,7 +469,7 @@ Both the list (default and full) and detail responses include `sourceArchive`. A
 | `"pending"` | The worker is waiting to upload, uploading, verifying or retrying the original. |
 | `"attention"` | Automatic retries stopped. An operator must check storage and the shared upload volume. |
 
-The asset with its `renditions` (each with `quality`, real probed `width`/`height`, `bitrateKbps`, `codec`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. The three JSON fields (`metadata`, `customMetadata`, `publicSettings`) are always JSON objects, or `null` when nothing is stored, on MySQL and MariaDB alike. `404` for an asset of another organization.
+The asset with its `renditions` (one per quality and codec, each with `quality`, `width`, `height`, `codec`, `encoder`, `bitrateKbps`, `playlistPath`, `fileSizeBytes`) plus `description`, `metadata`, `customMetadata` and `publicSettings`. The three JSON fields (`metadata`, `customMetadata`, `publicSettings`) are always JSON objects, or `null` when nothing is stored, on MySQL and MariaDB alike. `404` for an asset of another organization.
 
 ### `PATCH /v1/assets/:id` — update
 
@@ -513,7 +520,18 @@ See the [complete upload workflow](uploads.md#complete-workflow) and [upload met
 
 ### `POST /v1/assets/:id/process`
 
-Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on the asset and picked up by the worker's AI phase.
+Enqueues the transcode job. The body is optional:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `aiOptions` | `{ transcription?, subtitles?, chapters? }` | Which [AI steps](ai.md#process-a-video) to run for this video |
+| `encoding` | `{ codecs?, encoder?, quality?, maxResolution? }` | How to [encode](encoding.md#one-video-at-a-time) this video. A field left out uses the server's setting. `null` forgets earlier choices |
+
+```json
+{ "encoding": { "codecs": ["h264", "av1"], "encoder": "auto", "quality": "high", "maxResolution": "1080p" } }
+```
+
+Both are stored on the asset and apply again when it is reprocessed without them. An unknown field or value in `encoding` is refused with `400` `invalid_encoding_options` and a message that lists the accepted ones, and any choice with `403` `encoding_options_disabled` when the server does not accept them ([`ENCODING_OVERRIDES`](configuration.md#video-encoding)).
 
 ```json
 { "data": { "assetId": "a1b2c3d4e5f6", "jobId": "j1k2l3m4n5o6", "status": "queued" } }
@@ -523,6 +541,7 @@ Enqueues the transcode job. Optional body: `{ aiOptions: { … } }`, stored on t
 - The BullMQ job id is deterministic (`transcode-<assetId>`), so a double click cannot queue the same asset twice; a live job answers `409`.
 - The queue makes up to two attempts, with a 30-second delay before the retry. A deterministic failure (no video stream, quota exhausted) is not retried.
 - In cloud mode the API pre-checks the plan and the worker re-checks authoritatively once the source has been probed.
+- While the job runs, `GET /v1/assets/:id` returns `currentStep` (`downloading`, `probing`, `transcoding`, `thumbnails` or `uploading`) and `progress`, the percentage of the whole job. Both are `null` the rest of the time.
 
 ### `GET /v1/assets/:id/transcript`
 
@@ -561,7 +580,7 @@ A one-hour presigned download link.
 | Query | Result |
 |-------|--------|
 | *(none)* | The original source file |
-| `?quality=1080p` | The MP4 remux. Assets encoded by 0.x have one file per rendition (`playback/{id}/1080p/download.mp4`); assets encoded by 1.0 have a single `playback/{id}/download.mp4` remuxed from the highest rung, which is returned as the fallback |
+| `?quality=1080p` | The processed MP4, in H.264. Assets encoded by 0.x have one per quality. Later ones have a single file in their best quality, returned whatever quality you ask for |
 
 ```json
 { "data": { "downloadUrl": "https://…", "fileSizeBytes": 734003200 } }
@@ -625,7 +644,7 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ### `GET /v1/playback/:playbackId/download`
 
-**Public.** A one-hour presigned link to the original file — only when the asset's `publicSettings.allowDownload` is `true` (`403` otherwise).
+**Public.** A one-hour presigned link to the original file — only when the asset's `publicSettings.allowDownload` is `true` (`403` otherwise). When the storage does not hold the original (a video imported from a URL, or an upload still being archived), the link gives the processed MP4 instead.
 
 ### `GET /v1/playback/:playbackId/ai`
 
@@ -716,7 +735,7 @@ Public, its own 300 requests / minute / IP bucket. Sent by the built-in player; 
 | `currentTime` | number | Playhead position, seconds |
 | `duration` | number | Media duration, seconds |
 | `watchedMs` | number | `heartbeat` / `view_end`: milliseconds actually played since the previous heartbeat (paused and hidden time excluded; clamped to 60 000 per event) |
-| `qualityHeight` | number | Rendition height being played (e.g. `720`) |
+| `qualityHeight` | number | Quality being played, as the number of its name (`720` for `720p`, whatever the shape of the video) |
 | `bufferMs` | number | `buffer_end`: rebuffering duration, ms |
 | `errorMessage` | string | `error`: clipped to 255 characters |
 | `referrer` | string | `document.referrer`, clipped to 512 characters |

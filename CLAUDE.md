@@ -41,6 +41,7 @@ There is no global test runner; each package has its own `npm test`. Several tes
 ```bash
 npm test -w @hovod/db     # migration runner (fresh / no-op / legacy repair / failure / concurrency),
                           # URL guard, quota arithmetic, migration 0004
+npm test -w @hovod/worker # encoding plan and FFmpeg command lines (fake ffmpeg), hardware sizing, rendition cleanup
 npm test -w @hovod/api    # keyset pagination, entitlement state machine, analytics ingestion,
                           # syncSubscription against a fake Stripe client
 node scripts/check-env-docs.mjs   # every env var in api/worker env.ts is documented somewhere
@@ -83,9 +84,11 @@ The API also serves the built dashboard, so a single container answers both. Pla
 
 - **`apps/worker`** — BullMQ consumer.
   - `src/index.ts` — worker setup, startup reconciliation of orphaned jobs, job orchestration, usage accounting, webhooks
-  - `src/hardware.ts` — CPU/RAM detection, cgroup v2 aware
-  - `src/ffmpeg.ts` — ffmpeg/ffprobe wrappers, stderr ring buffer, duration-derived timeouts, capability probing
-  - `src/transcoding.ts` — `TRANSCODING_LADDER`, HLS encode, master playlist with measured values
+  - `src/hardware.ts` — CPU/RAM detection, cgroup v2 aware; concurrency, threads and memory budget of a job
+  - `src/ffmpeg.ts` — ffmpeg/ffprobe wrappers, stderr ring buffer, progress and stall timeout, capability probing
+  - `src/encoding/` — the encoding engine: `ladder` (rungs, dimensions, frame rate, GOP), `encoders` (x264/x265/SVT-AV1/NVENC/VAAPI specs, boot-time test, `pickEncoder`), `filters` (one decode, one filter graph), `plan` (memory-aware grouping into FFmpeg passes), `encode` (passes, fallbacks), `playlist` (measurements, codec strings, master), `download` (`download.mp4`)
+  - `src/playback-cleanup.ts` — deletes renditions replaced by a later run (6 h after it)
+  - `src/progress.ts` — `jobs.progress`
   - `src/thumbnails.ts` — poster + bounded sprite + VTT
   - `src/scratch.ts` — `WORK_DIR` job directories, free-space check, stale sweep
   - `src/s3.ts` — S3 client, streaming upload, per-extension `ContentType`/`CacheControl`, `S3_PUBLIC_ACL`
@@ -120,7 +123,7 @@ MySQL 8.4 / MariaDB 11.4 with Drizzle ORM (mysql2). **Migrations are versioned S
 - a failing statement throws `MigrationError` (file, statement index, MySQL error) and aborts the boot — the file is not recorded
 - an existing pre-migration install (assets table present, no `schema_migrations`) goes through a one-time `legacyRepair()` and the baseline is marked applied without executing
 
-Current files: `0001_baseline` (full v0.2.0 schema), `0002_playback_sessions`, `0003_api_hardening`, `0004_cloud`.
+Current files: `0001_baseline` (full v0.2.0 schema), `0002_playback_sessions`, `0003_api_hardening`, `0004_cloud`, … up to `0014_encoding`.
 
 **Adding a migration**: create the next numbered file, add the matching Drizzle change in `src/schema.ts`, never edit an applied file. `packages/db/scripts/test-migrations.mjs` derives the expected table list from the CREATEs minus the DROPs across all files, so a new file is covered automatically.
 
@@ -175,7 +178,7 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 - Statuses and enums come from `@hovod/db` constants — never inline the strings.
 - IDs: `nanoid` with the lengths in `ID_LENGTH` (asset 12, playback 16, …).
 - DB columns are `snake_case`, Drizzle fields are `camelCase`.
-- S3 paths: sources at `sources/{assetId}/input.{attempt}.mp4` (`input.mp4` for older uploads), presigned uploads staged at `uploads/{assetId}/{attempt}.mp4`, HLS at `playback/{assetId}/` — prefixes in `S3_PATHS`, key shapes in `packages/db/src/upload-keys.ts`.
+- S3 paths: sources at `sources/{assetId}/input.{attempt}.mp4` (`input.mp4` for older uploads), presigned uploads staged at `uploads/{assetId}/{attempt}.mp4`, HLS at `playback/{assetId}/{quality}-{codec}-{run}/` (`{quality}/` before 2.2) — prefixes in `S3_PATHS`, key shapes in `packages/db/src/upload-keys.ts`.
 - ESM everywhere (`"type": "module"`), relative imports end in `.js`.
 - New migration → new numbered file in `packages/db/migrations/`, never an edit to an applied one, never an ad-hoc `ALTER` at runtime.
 - Worker DB updates are wrapped so a bookkeeping failure never flips a `ready` asset back to `error`.
@@ -183,19 +186,19 @@ One `Dockerfile` produces the only image. `HOVOD_ROLE` selects what runs:
 
 ## Transcoding profiles
 
-`apps/worker/src/transcoding.ts`, `TRANSCODING_LADDER` — filtered to the source's short side; a source smaller than 360p still gets the 360p rung:
+`apps/worker/src/encoding/ladder.ts`, `LADDER` — a source gets every rung it fills on at least one side; a source smaller than 360p still gets the 360p rung at its own size:
 
-| Quality | Resolution | Bitrate | Profile |
-|---------|-----------|---------|---------|
-| 360p    | 640×360   | 1000k   | main 3.0 |
-| 480p    | 854×480   | 1800k   | main 3.1 |
-| 720p    | 1280×720  | 3000k   | main 3.1 |
-| 1080p   | 1920×1080 | 6000k   | high 4.0 |
-| 1440p   | 2560×1440 | 10000k  | high 5.0 |
-| 2160p   | 3840×2160 | 20000k  | high 5.1 |
-| 4320p   | 7680×4320 | 40000k  | high 6.0 |
+| Quality | Fits in | H.264 ceiling |
+|---------|---------|---------------|
+| 360p    | 640×360   | 1000k   |
+| 480p    | 854×480   | 1800k   |
+| 720p    | 1280×720  | 3000k   |
+| 1080p   | 1920×1080 | 6000k   |
+| 1440p   | 2560×1440 | 10000k  |
+| 2160p   | 3840×2160 | 20000k  |
+| 4320p   | 7680×4320 | 40000k  |
 
-H.264 + AAC 128k, 6-second HLS segments with keyframes aligned to the segment boundary, VOD playlist type, `yuv420p` output (HDR PQ/HLG tone-mapped when the FFmpeg build provides `zscale`/`tonemap`). One `download.mp4` is remuxed from the highest rung.
+Constant quality capped at the ceiling (AV1 60 %, HEVC 65 % of it) + AAC 128k, 6-second fMP4 HLS segments with keyframes aligned across rungs, `yuv420p` output (HDR PQ/HLG tone-mapped). Published in H.264 (always, first in the master) and AV1 by default; `VIDEO_CODECS`, `VIDEO_ENCODER`, `VIDEO_QUALITY`, `VIDEO_MAX_RESOLUTION` set the server's defaults and `assets.metadata.encoding` one video's (types and validation in `packages/db/src/encoding.ts`). An optional codec that fails is dropped, never the video. Each run writes its own rendition directories (`renditionDir()` in `packages/db/src/playback-keys.ts`): segments are immutable, never overwrite them. One `download.mp4` is remuxed from the best H.264 rung. See `docs/encoding.md`.
 
 ## Scaling & hardware adaptation
 
@@ -204,7 +207,7 @@ Worker and API size themselves from the CPU/RAM budget (cgroup v2 limits honoure
 | Variable | Used by | Default | Description |
 |----------|---------|---------|-------------|
 | `WORKER_CONCURRENCY` | Worker | `min(RAM-based, CPU-based)` | Concurrent transcode jobs |
-| `FFMPEG_THREADS` | Worker | `floor(cores / concurrency)` | Threads per FFmpeg process |
+| `FFMPEG_THREADS` | Worker | `floor(cores / concurrency)`, more when other slots are free | Threads per transcode job |
 | `DB_POOL_SIZE` | API, Worker | API `min(50, max(10, RAM×3))` / Worker `concurrency×2+2` | MySQL pool size |
 
 ## Environment variables

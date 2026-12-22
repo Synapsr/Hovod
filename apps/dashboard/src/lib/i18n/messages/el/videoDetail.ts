@@ -67,8 +67,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Ανάλυση',
   thumbnails: 'Μικρογραφίες',
   uploadingFiles: 'Αποθήκευση αρχείων',
-  ai: 'Υπότιτλοι και κεφάλαια',
-  finalizing: 'Ολοκλήρωση',
   transcodingFailed: 'Αποτυχία επεξεργασίας',
   errorHelp: 'Το αρχικό αρχείο διατηρήθηκε. Επαναλάβετε την επεξεργασία ή δείτε τα τεχνικά στοιχεία παρακάτω.',
   technicalDetails: 'Τεχνικά στοιχεία',

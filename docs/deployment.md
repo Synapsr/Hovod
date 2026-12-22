@@ -239,7 +239,7 @@ Run the infrastructure with Compose and the apps with hot reload:
 ### Prerequisites
 
 - **Node.js** >= 22.23.4
-- **FFmpeg** (required by the worker)
+- **FFmpeg** for the worker, with `libx264`, and `libsvtav1` for AV1. The image ships version 8, a recent one is best
 - Docker (for MySQL, Redis and RustFS) — or your own instances
 
 ### Setup
@@ -271,6 +271,7 @@ npm run build                     # Build all workspaces (correct order)
 npm run typecheck                 # Typecheck all workspaces
 npm run lint                      # Lint all workspaces
 npm test -w @hovod/db             # Migration, URL-guard and quota tests (Docker-backed)
+npm test -w @hovod/worker         # Encoding plan, FFmpeg command lines, hardware sizing
 npm test -w @hovod/api            # Pagination, entitlements, analytics, billing
 node scripts/check-env-docs.mjs   # Every env var in env.ts is documented
 node scripts/check-endpoint-docs.mjs
@@ -297,7 +298,7 @@ docker build -t hovod .
 docker build --platform linux/amd64 -t hovod:amd64 .     # cross-build (needs buildx/QEMU)
 ```
 
-The Dockerfile is multi-stage: a `build` stage compiles every workspace, a `deps` stage installs production dependencies only (`npm ci --omit=dev`), an `s6` stage downloads and checksum-verifies s6-overlay for the target architecture, and the runtime stage assembles the result on `node:22.23.4-bookworm-slim` with Debian's FFmpeg, MariaDB and Redis. Build metadata can be passed with `--build-arg VERSION=… --build-arg VCS_REF=… --build-arg BUILD_DATE=…` (OCI labels).
+The Dockerfile is multi-stage: a `build` stage compiles every workspace, a `deps` stage installs production dependencies only (`npm ci --omit=dev`), the `s6` and `ffmpeg` stages download and checksum-verify s6-overlay and FFmpeg for the target architecture, and the runtime stage assembles the result on `node:22.23.4-bookworm-slim` with Debian's MariaDB and Redis. Build metadata can be passed with `--build-arg VERSION=… --build-arg VCS_REF=… --build-arg BUILD_DATE=…` (OCI labels).
 
 Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) on native amd64 and arm64 runners and merged into one multi-arch manifest.
 

@@ -18,27 +18,27 @@ import {
   ASSET_STATUS, JOB_STATUS, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, PROCESSING_STEP,
   deliverWebhook, type WebhookEvent, assertPublicHttpUrl, publicLookup, BlockedUrlError, MAX_IMPORT_REDIRECTS,
   usageMonthKey, orgWriteRefusal, reserveUsage, settleUsage, releaseUsage, reserveStorage,
+  GENERATION_LENGTH, readEncodingOptions, resolveEncoding, VIDEO_CODEC, type EncodingSettings,
   type UsageKind,
 } from '@hovod/db';
 import { initialArchiveMetadata, retryArchives } from './archive.js';
 import { localUploadPath } from './source-path.js';
-import { env } from './env.js';
+import { encodingDefaults, env } from './env.js';
 import { createAnalyticsWorker } from './analytics-worker.js';
 import { startMaintenance } from './maintenance.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
-import { computeWorkerConfig, detectHardware } from './hardware.js';
+import { computeWorkerConfig, detectHardware, threadsForJob } from './hardware.js';
 import { ensureFreeSpace, sweepStaleJobDirs, JOB_DIR_PREFIX } from './scratch.js';
 import { s3, uploadDirectory, uploadFiles, publicAcl } from './s3.js';
-import { generateThumbnails } from './thumbnails.js';
-import {
-  filterLadder,
-  transcodeRendition,
-  createDownloadableMp4,
-  extractPosterThumbnail,
-  createMasterPlaylist,
-  shouldToneMap,
-  type RenditionOutput,
-} from './transcoding.js';
+import { computeSpriteLayout, extractPoster, spritePath, writeSpriteVtt, type SpriteLayout } from './thumbnails.js';
+import { createDownloadableMp4 } from './encoding/download.js';
+import { encodeRenditions, sourceFrameRate } from './encoding/encode.js';
+import { getAvailableEncoders } from './encoding/encoders.js';
+import { shouldToneMap } from './encoding/filters.js';
+import { fpsOf } from './encoding/ladder.js';
+import { writeMasterPlaylist } from './encoding/playlist.js';
+import { deleteGeneration } from './playback-cleanup.js';
+import { createProgressReporter } from './progress.js';
 import { isAiConfigured } from './ai/provider-factory.js';
 import { processAi } from './ai/process.js';
 
@@ -46,10 +46,8 @@ const TRANSCODE_QUEUE = 'transcode';
 const MAX_SOURCE_SIZE_BYTES = 50 * 1024 * 1024 * 1024; // 50 GB
 /** assets.error_message / jobs.error_message are VARCHAR(1024) */
 const MAX_ERROR_MESSAGE_LENGTH = 1000;
-/** Scratch space required relative to the source size (source + HLS rungs + MP4 remux) */
-const SCRATCH_MULTIPLIER = 3;
-/** MySQL INT upper bound for renditions.file_size_bytes */
-const MAX_INT32 = 2_147_483_647;
+/** Scratch space required relative to the source size (source + HLS renditions of every codec + MP4) */
+const SCRATCH_MULTIPLIER = 4;
 const INTERRUPTED_MESSAGE = 'Processing was interrupted — click Retry';
 /** BullMQ states in which a job is still going to run (or is running) */
 const LIVE_JOB_STATES = new Set(['active', 'waiting', 'delayed', 'prioritized', 'waiting-children']);
@@ -65,6 +63,10 @@ const jobDataSchema = z.object({
 function sanitizeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? unwrapDbError(error).message : 'Unknown worker error';
   return raw.replace(/https?:\/\/\S+/gi, '[URL]').replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_MESSAGE_LENGTH) || 'Unknown worker error';
+}
+
+function describeEncoding({ codecs, encoder, quality, maxResolution }: EncodingSettings): string {
+  return `${codecs.join(' + ')}, encoder=${encoder}, quality=${quality}${maxResolution ? `, up to ${maxResolution}` : ''}`;
 }
 
 /* ─── Hardware-adaptive configuration ─────────────────────── */
@@ -84,10 +86,12 @@ console.log('[worker] Hardware-adaptive config:');
 console.log(`  CPU cores:      ${workerConfig.cpuCores} (${workerConfig.hardware.cpuSource})`);
 console.log(`  Total RAM:      ${workerConfig.totalMemGB.toFixed(1)} GB (${workerConfig.hardware.memSource})`);
 console.log(`  Concurrency:    ${workerConfig.concurrency} job(s)${env.WORKER_CONCURRENCY ? ' (override)' : ''}`);
-console.log(`  FFmpeg threads: ${workerConfig.ffmpegThreads} per job${env.FFMPEG_THREADS !== undefined ? ' (override)' : ''}`);
+console.log(`  FFmpeg threads: ${workerConfig.ffmpegThreads} per job${env.FFMPEG_THREADS !== undefined ? ' (override)' : ', more when other slots are free'}`);
+console.log(`  Encoder memory: ${workerConfig.memoryBudgetMiB} MiB per job`);
 console.log(`  DB pool size:   ${workerConfig.dbPoolSize}${env.DB_POOL_SIZE ? ' (override)' : ''}`);
 console.log(`  Work dir:       ${workDir}${env.WORK_DIR ? '' : ' (os tmpdir)'}`);
 console.log(`  S3 public ACL:  ${publicAcl ? 'public-read' : 'disabled'}`);
+console.log(`  Encoding:       ${describeEncoding(encodingDefaults)}`);
 console.log(`  Mode:           ${env.HOVOD_CLOUD ? 'cloud (plan quotas enforced)' : 'self-host (unlimited)'}`);
 
 const { db } = createDb(env.DATABASE_URL, {
@@ -253,7 +257,7 @@ async function markAssetFailed(assetId: string, jobId: string | null, message: s
       ? and(eq(jobs.id, jobId), eq(jobs.assetId, assetId))
       : and(eq(jobs.assetId, assetId), inArray(jobs.status, [JOB_STATUS.QUEUED, JOB_STATUS.PROCESSING]));
     await db.update(jobs)
-      .set({ status: JOB_STATUS.FAILED, currentStep: null, errorMessage: message })
+      .set({ status: JOB_STATUS.FAILED, currentStep: null, progress: null, errorMessage: message })
       .where(jobCondition);
   } catch (dbError) {
     console.error(`[worker] Failed to write error state for asset ${assetId}: ${sanitizeErrorMessage(dbError)}`);
@@ -265,7 +269,7 @@ async function markRetryPending(assetId: string, jobId: string, message: string,
   try {
     await db.update(assets).set({ status: ASSET_STATUS.QUEUED, errorMessage: message }).where(eq(assets.id, assetId));
     await db.update(jobs)
-      .set({ status: JOB_STATUS.QUEUED, currentStep: null, errorMessage: message, attempts: attempt })
+      .set({ status: JOB_STATUS.QUEUED, currentStep: null, progress: null, errorMessage: message, attempts: attempt })
       .where(and(eq(jobs.id, jobId), eq(jobs.assetId, assetId)));
   } catch (dbError) {
     console.error(`[worker] Failed to write retry state for asset ${assetId}: ${sanitizeErrorMessage(dbError)}`);
@@ -481,13 +485,13 @@ async function resolveSource(asset: typeof assets.$inferSelect, tmpDir: string):
 function describeSource(probe: SourceProbe, toneMap: boolean): string {
   const parts = [
     `${probe.width}x${probe.height}`,
-    `${probe.fps ? probe.fps.toFixed(2) : '?'} fps`,
+    `${fpsOf(sourceFrameRate(probe)).toFixed(2)} fps${probe.interlaced ? ' (interlaced)' : ''}`,
     `${probe.duration.toFixed(1)}s`,
     `video=${probe.videoCodec ?? '?'}#${probe.videoStreamIndex}`,
     probe.hasAudio ? `audio=${probe.audioCodec ?? '?'}#${probe.audioStreamIndex}` : 'no audio',
   ];
   if (probe.rotation) parts.push(`rotation=${probe.rotation}`);
-  if (probe.isHdr) parts.push(`HDR(${probe.colorTransfer}) tone-map=${toneMap ? 'on' : 'off (zscale/tonemap unavailable)'}`);
+  if (probe.isHdr) parts.push(`HDR(${probe.colorTransfer}) tone-map=${toneMap ? 'on' : 'off (filters unavailable)'}`);
   return parts.join(', ');
 }
 
@@ -586,6 +590,9 @@ async function runPostReadyPhase({ asset, assetId, jobKey, sourcePath, tmpDir, p
 
 /* ─── Transcode processor ─────────────────────────────────── */
 
+/** Jobs being processed by this worker right now. */
+let runningJobs = 0;
+
 async function processTranscodeJob(job: Job): Promise<void> {
   const { assetId, jobId } = jobDataSchema.parse(job.data);
   const attempt = job.attemptsMade + 1;
@@ -599,7 +606,7 @@ async function processTranscodeJob(job: Job): Promise<void> {
   // Skip if already processed (idempotency for re-delivered jobs)
   if (asset.status === ASSET_STATUS.READY) {
     console.log(`[worker] Asset ${assetId} already ready, skipping`);
-    await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null }).where(eq(jobs.id, jobId)).catch(() => {});
+    await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, progress: null }).where(eq(jobs.id, jobId)).catch(() => {});
     return;
   }
 
@@ -613,10 +620,11 @@ async function processTranscodeJob(job: Job): Promise<void> {
     }
   }
 
-  const setStep = (step: string) => db.update(jobs).set({ currentStep: step }).where(eq(jobs.id, jobId)).catch(() => {});
+  const progress = createProgressReporter((values) =>
+    db.update(jobs).set(values).where(and(eq(jobs.id, jobId), eq(jobs.status, JOB_STATUS.PROCESSING))));
 
   await db.update(jobs)
-    .set({ status: JOB_STATUS.PROCESSING, currentStep: PROCESSING_STEP.DOWNLOADING, attempts: attempt, errorMessage: null })
+    .set({ status: JOB_STATUS.PROCESSING, currentStep: PROCESSING_STEP.DOWNLOADING, progress: 0, attempts: attempt, errorMessage: null })
     .where(eq(jobs.id, jobId));
   await db.update(assets).set({ status: ASSET_STATUS.PROCESSING, errorMessage: null }).where(eq(assets.id, assetId));
   // Idempotency: a re-delivered or retried job must not accumulate duplicate rows
@@ -626,8 +634,13 @@ async function processTranscodeJob(job: Job): Promise<void> {
   const outputDir = path.join(tmpDir, 'hls');
   await mkdir(outputDir, { recursive: true });
 
+  const playbackPrefix = `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`;
+  // This run's renditions live in directories of their own (see @hovod/db playback-keys).
+  const generation = nanoid(GENERATION_LENGTH);
   let encodingTicket: MinutesTicket | null = null;
   let storageClaimed = false;
+  let uploadStarted = false;
+  runningJobs += 1;
 
   try {
     const source = await resolveSource(asset, tmpDir);
@@ -636,7 +649,7 @@ async function processTranscodeJob(job: Job): Promise<void> {
     await ensureFreeSpace(workDir, source.sizeBytes * SCRATCH_MULTIPLIER, 'transcoding');
 
     /* Probe source video */
-    await setStep(PROCESSING_STEP.PROBING);
+    await progress.step(PROCESSING_STEP.PROBING);
     const probe = await ffprobe(sourcePath);
     if (probe.videoStreamIndex === null || probe.width === 0 || probe.height === 0) {
       throw new UnrecoverableError('Source has no video stream');
@@ -652,67 +665,72 @@ async function processTranscodeJob(job: Job): Promise<void> {
     if (admission.refusal) throw new UnrecoverableError(admission.refusal);
     encodingTicket = admission.ticket;
 
-    /* Transcode each rendition (skip resolutions above source) */
-    const ladder = filterLadder(probe.width, probe.height);
-    console.log(`[worker] Ladder: ${ladder.map(p => p.quality).join(', ')}`);
-
-    const outputs: RenditionOutput[] = [];
-    for (const profile of ladder) {
-      console.log(`[worker] Transcoding ${profile.quality}...`);
-      await setStep(`transcoding_${profile.quality}`);
-      const output = await transcodeRendition(sourcePath, outputDir, profile, {
-        source: probe,
-        threads: workerConfig.ffmpegThreads,
-        capabilities,
-      });
-      outputs.push(output);
-      console.log(`[worker] ${profile.quality}: ${output.width}x${output.height}, avg ${(output.averageBandwidth / 1000).toFixed(0)} kbps${output.hasAudio ? '' : ', no audio'}`);
-
-      await db.insert(renditions).values({
-        id: randomUUID(),
-        assetId,
-        quality: profile.quality,
-        width: output.width,
-        height: output.height,
-        bitrateKbps: output.videoBitrateKbps,
-        fileSizeBytes: Math.min(output.segmentBytes, MAX_INT32),
-        codec: 'h264',
-        playlistPath: `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/${output.playlistPath}`,
-      });
-    }
-
-    /* One downloadable MP4 from the highest rung (fast remux, no re-encoding) */
-    const highest = ladder[ladder.length - 1];
+    /* Every rendition of every codec, with the scrubber sprite, in as few FFmpeg passes as memory allows */
+    const settings = resolveEncoding(encodingDefaults, readEncodingOptions(asset.metadata?.encoding));
+    console.log(`[worker] Encoding: ${describeEncoding(settings)}`);
+    await progress.step(PROCESSING_STEP.TRANSCODING);
+    await mkdir(path.dirname(spritePath(outputDir)), { recursive: true });
+    let sprite: SpriteLayout | null = null;
     try {
-      await createDownloadableMp4(outputDir, highest, probe.duration);
+      sprite = computeSpriteLayout(probe.duration, probe.width, probe.height);
+    } catch (err) {
+      console.warn(`[worker] No scrubber preview: ${(err as Error).message}`);
+    }
+    const encoded = await encodeRenditions({
+      sourcePath, source: probe, outputDir, generation, settings, capabilities,
+      available: await getAvailableEncoders(),
+      threads: threadsForJob(workerConfig, runningJobs, env.FFMPEG_THREADS),
+      memoryBudgetMiB: workerConfig.memoryBudgetMiB,
+      ...(sprite ? { sprite: { layout: sprite, file: spritePath(outputDir) } } : {}),
+      onProgress: progress.fraction,
+    });
+    for (const r of encoded) {
+      console.log(`[worker] ${r.quality} ${r.codec} (${r.encoder}): ${r.width}x${r.height}, avg ${(r.averageBandwidth / 1000).toFixed(0)} kbps, peak ${(r.bandwidth / 1000).toFixed(0)} kbps${r.hasAudio ? '' : ', no audio'}`);
+    }
+    await db.insert(renditions).values(encoded.map((r) => ({
+      id: randomUUID(),
+      assetId,
+      quality: r.quality,
+      width: r.width,
+      height: r.height,
+      bitrateKbps: r.bitrateKbps,
+      fileSizeBytes: r.bytes,
+      codec: r.codec,
+      encoder: r.encoder,
+      playlistPath: `${playbackPrefix}/${r.playlistPath}`,
+    })));
+
+    /* One downloadable MP4 from the best H.264 rendition (repackaged, no re-encoding) */
+    await progress.step(PROCESSING_STEP.THUMBNAILS);
+    const best = encoded.filter((r) => r.codec === VIDEO_CODEC.H264).at(-1)!;
+    try {
+      await createDownloadableMp4(outputDir, best.playlistPath, probe.duration);
     } catch (err) {
       console.warn(`[worker] Downloadable MP4 failed (non-fatal, download disabled): ${(err as Error).message}`);
       await rm(path.join(outputDir, 'download.mp4'), { force: true }).catch(() => {});
     }
 
-    /* Thumbnails — a sprite failure only disables the scrubber preview */
-    await setStep(PROCESSING_STEP.THUMBNAILS);
-    console.log('[worker] Generating thumbnails...');
+    /* Thumbnails — a failure only disables the scrubber preview or the poster */
     try {
-      const layout = await generateThumbnails(sourcePath, outputDir, probe, { capabilities });
-      console.log(`[worker] Sprite: ${layout.count} tiles every ${layout.interval}s (${layout.cols}x${layout.rows})`);
+      if (!sprite) throw new Error('no layout');
+      await stat(spritePath(outputDir));
+      await writeSpriteVtt(outputDir, sprite, probe.duration);
+      console.log(`[worker] Sprite: ${sprite.count} tiles every ${sprite.interval}s (${sprite.cols}x${sprite.rows})`);
     } catch (err) {
-      console.warn(`[worker] Thumbnail sprite failed (non-fatal, scrubber preview disabled): ${(err as Error).message}`);
-      await rm(path.join(outputDir, 'thumbnails'), { recursive: true, force: true }).catch(() => {});
+      if (sprite) console.warn(`[worker] Thumbnail sprite failed (non-fatal, scrubber preview disabled): ${(err as Error).message}`);
+      await rm(path.dirname(spritePath(outputDir)), { recursive: true, force: true }).catch(() => {});
     }
     try {
-      await extractPosterThumbnail(sourcePath, outputDir, { source: probe, capabilities });
+      await extractPoster(sourcePath, outputDir, probe, capabilities);
+      await stat(path.join(outputDir, S3_PATHS.THUMBNAIL));
     } catch (err) {
       console.warn(`[worker] Poster extraction failed, retrying at t=0: ${(err as Error).message}`);
-      try {
-        await extractPosterThumbnail(sourcePath, outputDir, { source: { ...probe, duration: 0 }, capabilities });
-      } catch (retryErr) {
-        console.warn(`[worker] Poster extraction failed (non-fatal): ${(retryErr as Error).message}`);
-      }
+      await extractPoster(sourcePath, outputDir, probe, capabilities, true).catch((retryErr: Error) => {
+        console.warn(`[worker] Poster extraction failed (non-fatal): ${retryErr.message}`);
+      });
     }
 
-    /* Create master playlist and upload */
-    await createMasterPlaylist(outputDir, outputs);
+    await writeMasterPlaylist(path.join(outputDir, S3_PATHS.MASTER_PLAYLIST), encoded);
 
     /* Storage: source object + everything about to be published (AI outputs are added
        later). Checked against the org's limit before anything is uploaded; the local
@@ -722,9 +740,11 @@ async function processTranscodeJob(job: Job): Promise<void> {
     if (storageRefusal) throw new UnrecoverableError(storageRefusal);
     storageClaimed = true;
 
-    await setStep(PROCESSING_STEP.UPLOADING);
+    await progress.step(PROCESSING_STEP.UPLOADING);
     console.log('[worker] Uploading to S3...');
-    await uploadDirectory(outputDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}`);
+    uploadStarted = true;
+    await uploadDirectory(outputDir, playbackPrefix, S3_PATHS.MASTER_PLAYLIST, progress.fraction);
+    await progress.stop();
 
     /* Mark as ready — the job is complete from here on */
     await db.update(assets).set({
@@ -734,7 +754,8 @@ async function processTranscodeJob(job: Job): Promise<void> {
       errorMessage: null,
       metadata: initialArchiveMetadata(source.localUpload ? source.sizeBytes : null),
     }).where(eq(assets.id, assetId));
-    await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, errorMessage: null }).where(eq(jobs.id, jobId));
+    uploadStarted = false;
+    await db.update(jobs).set({ status: JOB_STATUS.COMPLETED, currentStep: null, progress: null, errorMessage: null }).where(eq(jobs.id, jobId));
     console.log(`[worker] Asset ${assetId} is ready (${(storageBytes / (1024 * 1024)).toFixed(1)} MB stored)`);
 
     /* Encoding usage — the probed duration, settled once per successful transcode */
@@ -746,7 +767,13 @@ async function processTranscodeJob(job: Job): Promise<void> {
     console.log(`[worker] Job ${jobId} completed successfully`);
   } catch (error) {
     // Give back what this attempt reserved: a retry reserves again.
+    await progress.stop();
     await releaseMinutes(encodingTicket);
+    if (uploadStarted) {
+      await deleteGeneration(s3, env.S3_BUCKET, assetId, generation).catch((err: Error) => {
+        console.warn(`[worker] Could not remove the partial upload of asset ${assetId}: ${err.message}`);
+      });
+    }
     if (storageClaimed) await writeStorageBytes(assetId, asset.storageBytes);
 
     const message = sanitizeErrorMessage(error);
@@ -762,6 +789,7 @@ async function processTranscodeJob(job: Job): Promise<void> {
 
     throw error;
   } finally {
+    runningJobs -= 1;
     try {
       await rm(tmpDir, { recursive: true, force: true });
     } catch (cleanupError) {
@@ -885,7 +913,10 @@ process.on('uncaughtException', (error) => {
 
 async function boot() {
   const capabilities = await getFfmpegCapabilities();
-  console.log(`[worker] FFmpeg ${capabilities.version}: zscale=${capabilities.zscale ? 'yes' : 'no'}, tonemap=${capabilities.tonemap ? 'yes' : 'no'} → HDR tone-mapping ${capabilities.hdrToneMapping ? 'enabled' : 'disabled (fallback to plain yuv420p)'}`);
+  console.log(`[worker] FFmpeg ${capabilities.version}, HDR tone-mapping ${capabilities.tonemapx ? 'fast (tonemapx)' : capabilities.hdrToneMapping ? 'slow (zscale)' : 'unavailable (plain 8-bit conversion)'}`);
+  const available = await getAvailableEncoders();
+  console.log(`[worker] Encoders: ${[...available.names].join(', ') || 'none'}`);
+  if (!available.names.has('libx264')) console.error('[worker] This FFmpeg has no working libx264 encoder: videos cannot be processed');
 
   try {
     const removed = await sweepStaleJobDirs(workDir);

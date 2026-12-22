@@ -5,7 +5,6 @@ import type { Asset } from '../../lib/types.js';
 import {
   Button,
   IconArrowUpRight,
-  IconCheck,
   IconClock,
   IconCloudCheck,
   IconCloudUpload,
@@ -41,7 +40,7 @@ export function useAssetState(asset: Asset): AssetState {
     ? estimateProgress({
       status: data?.status ?? asset.status,
       currentStep: data?.currentStep,
-      renditions: data?.renditions.map((r) => r.quality),
+      progress: data?.progress,
     })
     : null;
   const ratcheted = ratchetPercent(asset.id, asset.status, progress?.percent ?? null);
@@ -85,22 +84,6 @@ export function PosterState({ state, compact = false }: { state: AssetState; com
       return (
         <Overlay className={hatch}>
           <Meter label={phaseLabel(t, progress)} percent={percent} compact={compact} />
-          {!compact && progress && (progress.done.length > 0 || progress.current) && (
-            <ul aria-label={t.library.renditions} className="mt-3 flex flex-wrap justify-center gap-1">
-              {progress.done.map((rung) => (
-                <li key={rung} className="inline-flex h-5 items-center gap-1 rounded-xs border border-success-border bg-success-subtle px-1.5 font-mono text-[11px] font-semibold text-success">
-                  <IconCheck size={11} />{rung}
-                </li>
-              ))}
-              {progress.current && (
-                <li className="inline-flex h-5 items-center gap-1 rounded-xs border border-accent/30 bg-accent-subtle px-1.5 font-mono text-[11px] font-semibold text-accent-text">
-                  <span className="h-1.5 w-1.5 rounded-full bg-current motion-safe:animate-pulse" aria-hidden="true" />
-                  {progress.current}
-                  <span className="sr-only"> {t.library.inProgress}</span>
-                </li>
-              )}
-            </ul>
-          )}
         </Overlay>
       );
     case 'queued':
@@ -186,13 +169,11 @@ function phaseLabel(t: T, progress: ProgressEstimate | null): string {
     case 'probing':
       return t.library.phaseProbing;
     case 'transcoding':
-      return progress.current ? t.library.phaseTranscodingRung.replace('{rung}', progress.current) : t.library.phaseTranscoding;
+      return t.library.phaseTranscoding;
     case 'thumbnails':
       return t.library.phaseThumbnails;
     case 'uploading':
       return t.library.phasePublishing;
-    case 'finalizing':
-      return t.library.phaseFinishing;
     default:
       return t.library.phaseStarting;
   }

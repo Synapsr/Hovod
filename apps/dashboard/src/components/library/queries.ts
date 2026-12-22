@@ -193,13 +193,13 @@ export function useViewCounts(): (asset: ListAsset) => number | undefined {
   }, [data, top, complete]);
 }
 
-/** Job step and finished renditions of a video being transcoded, polled while it runs. */
+/** Job step and progress of a video being transcoded, polled while it runs. */
 export function useAssetProgress(assetId: string, enabled: boolean) {
-  return useQuery<Pick<AssetDetail, 'status' | 'currentStep' | 'renditions'>, Error>({
+  return useQuery<Pick<AssetDetail, 'status' | 'currentStep' | 'progress'>, Error>({
     queryKey: ['asset-progress', assetId],
     queryFn: async () => {
       const detail = await api<AssetDetail>(`/v1/assets/${assetId}`);
-      return { status: detail.status, currentStep: detail.currentStep ?? null, renditions: detail.renditions ?? [] };
+      return { status: detail.status, currentStep: detail.currentStep ?? null, progress: detail.progress ?? null };
     },
     enabled,
     refetchInterval: (query) => (enabled && (query.state.data?.status ?? 'processing') === 'processing' ? 3000 : false),

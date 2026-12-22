@@ -299,6 +299,10 @@ await resetDb('hovod_it_selfhost');
     assert.equal(r.json.data.cloud, false); assert.deepEqual(r.json.data.plans, []); assert.equal(r.json.data.emailEnabled, false);
     assert.equal(r.json.data.trial, null);
     ok('/v1/config → cloud:false, plans:[], emailEnabled:false, trial:null');
+    assert.equal(r.json.data.encoding.customizable, true);
+    assert.deepEqual(r.json.data.encoding.codecs, ['h264', 'hevc', 'av1']);
+    assert.deepEqual(r.json.data.encoding.encoders, ['auto', 'software', 'nvenc', 'vaapi']);
+    ok('/v1/config → encoding choices, open to API clients when self-hosting');
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'owner@example.test', password: 'password123', name: 'Owner' });
     assert.equal(r.status, 201); assert.ok(r.json.data.token); assert.equal(r.json.data.checkoutUrl, undefined);
@@ -1020,6 +1024,7 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     ok('/v1/config → cloud:true, plans:[pro, business], emailEnabled:true');
     assert.equal(r.json.data.trial.days, 14); assert.equal(r.json.data.trial.limits.encodingMinutes, 120); assert.equal(r.json.data.trial.limits.storageGb, 25);
     ok('/v1/config → trial { days: 14, limits } (STRIPE_TRIAL_DAYS default)');
+    assert.equal(r.json.data.encoding.customizable, false);
 
     r = await api(port, 'POST', '/v1/auth/signup', { email: 'cloud@example.test', password: 'password123', name: 'Cloud' });
     assert.equal(r.status, 400); ok('signup without plan → 400');
@@ -1098,6 +1103,8 @@ console.log('\n[3] cloud boot with all variables (placeholder keys)');
     assert.equal(r.json.data.limits.members, null); ok('/v1/auth/me on business → limits.members: null (no member limit)');
     r = await api(port, 'POST', '/v1/assets', { title: 'ok' }, tokenA);
     assert.equal(r.status, 201); ok('active org: POST /v1/assets → 201');
+    r = await api(port, 'POST', `/v1/assets/${r.json.data.id}/process`, { encoding: { quality: 'high' } }, tokenA);
+    assert.equal(r.status, 403); assert.equal(r.json.code, 'encoding_options_disabled'); ok('encoding options are the operator\'s choice in cloud mode → 403');
     r = await api(port, 'POST', '/v1/billing/checkout', { plan: 'pro' }, tokenA);
     assert.equal(r.status, 409); assert.equal(r.json.code, 'already_subscribed'); ok('checkout for an active org → 409 already_subscribed');
     r = await api(port, 'POST', '/v1/billing/portal', {}, tokenA);

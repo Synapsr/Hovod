@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { readdir, stat, lstat } from 'node:fs/promises';
+import { readdir, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { env } from './env.js';
@@ -14,7 +14,7 @@ export const s3 = new S3Client({
   },
 });
 
-const UPLOAD_BATCH_SIZE = 10;
+const PARALLEL_UPLOADS = 16;
 const MAX_RETRIES = 3;
 
 /** MIME types by extension — browsers refuse `<track>` files and Safari refuses HLS manifests served as octet-stream. */
@@ -39,9 +39,13 @@ export function contentTypeFor(filePath: string): string {
   return CONTENT_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/** Segments and MP4s never change once written; manifests and text tracks may be regenerated. */
+/**
+ * Segments never change once written: each processing run has its own
+ * directories. Everything else is written again under the same name.
+ */
 export function cacheControlFor(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
+  if (path.basename(filePath) === 'download.mp4') return 'public, max-age=300';
   if (ext === '.ts' || ext === '.m4s' || ext === '.mp4') return 'public, max-age=31536000, immutable';
   if (ext === '.m3u8') return 'public, max-age=60';
   if (ext === '.vtt' || ext === '.json') return 'public, max-age=300';
@@ -69,53 +73,67 @@ async function withRetry<T>(fn: () => Promise<T>, retries = MAX_RETRIES): Promis
   throw new Error('Unreachable');
 }
 
-export async function uploadDirectory(root: string, prefix: string): Promise<void> {
-  await uploadFiles(root, prefix, await readdir(root, { recursive: true }));
-}
-
-export async function uploadFiles(root: string, prefix: string, entries: string[]): Promise<number> {
-  let totalBytes = 0;
-  const resolvedRoot = path.resolve(root);
-  const filePaths: { fullPath: string; key: string }[] = [];
+/** Uploads the listed files under `prefix`, a few at a time. Returns their total size. */
+export async function uploadFiles(
+  root: string,
+  prefix: string,
+  entries: string[],
+  onProgress?: (fraction: number) => void,
+): Promise<number> {
+  const resolvedRoot = path.resolve(root) + path.sep;
+  const files: { fullPath: string; key: string; size: number }[] = [];
 
   for (const entry of entries) {
-    const relativePath = entry.toString();
-    const fullPath = path.resolve(root, relativePath);
+    const fullPath = path.resolve(root, entry);
 
     // Path traversal prevention: ensure file is within root
     if (!fullPath.startsWith(resolvedRoot)) continue;
 
-    // Skip symlinks to prevent symlink-based attacks
-    const linkStat = await lstat(fullPath);
-    if (linkStat.isSymbolicLink()) continue;
+    // lstat: symlinks are skipped, never followed
+    const info = await lstat(fullPath);
+    if (!info.isFile()) continue;
 
-    const fileStat = await stat(fullPath);
-    if (!fileStat.isFile()) continue;
-
-    totalBytes += fileStat.size;
-    filePaths.push({
-      fullPath,
-      key: `${prefix}/${relativePath.replaceAll('\\', '/')}`,
-    });
+    files.push({ fullPath, key: `${prefix}/${entry.replaceAll('\\', '/')}`, size: info.size });
   }
 
-  for (let i = 0; i < filePaths.length; i += UPLOAD_BATCH_SIZE) {
-    const batch = filePaths.slice(i, i + UPLOAD_BATCH_SIZE);
-    await Promise.all(
-      batch.map(async ({ fullPath, key }) => {
-        await withRetry(async () => {
-          const body = createReadStream(fullPath);
-          await s3.send(new PutObjectCommand({
-            Bucket: env.S3_BUCKET,
-            Key: key,
-            Body: body,
-            ContentType: contentTypeFor(fullPath),
-            CacheControl: cacheControlFor(fullPath),
-            ...(publicAcl ? { ACL: publicAcl } : {}),
-          }));
-        });
-      })
-    );
-  }
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  let sentBytes = 0;
+  let next = 0;
+  let failed = false;
+  const uploadNext = async (): Promise<void> => {
+    while (next < files.length && !failed) {
+      const { fullPath, key, size } = files[next++];
+      try {
+        await withRetry(() => s3.send(new PutObjectCommand({
+          Bucket: env.S3_BUCKET,
+          Key: key,
+          Body: createReadStream(fullPath),
+          ContentLength: size,
+          ContentType: contentTypeFor(fullPath),
+          CacheControl: cacheControlFor(fullPath),
+          ...(publicAcl ? { ACL: publicAcl } : {}),
+        })));
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+      sentBytes += size;
+      onProgress?.(totalBytes > 0 ? sentBytes / totalBytes : 1);
+    }
+  };
+  // Settled together: nothing is still uploading when a failure is reported.
+  const results = await Promise.allSettled(Array.from({ length: Math.min(PARALLEL_UPLOADS, files.length) }, uploadNext));
+  const failure = results.find((r) => r.status === 'rejected');
+  if (failure) throw (failure as PromiseRejectedResult).reason;
   return totalBytes;
+}
+
+/**
+ * Uploads a directory, `last` after everything else: a player that finds the
+ * new master playlist always finds what it points to.
+ */
+export async function uploadDirectory(root: string, prefix: string, last: string, onProgress?: (fraction: number) => void): Promise<void> {
+  const entries = (await readdir(root, { recursive: true })).map(String);
+  await uploadFiles(root, prefix, entries.filter((e) => e !== last), onProgress);
+  await uploadFiles(root, prefix, [last]);
 }

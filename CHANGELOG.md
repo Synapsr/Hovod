@@ -4,6 +4,45 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Highlights
+
+A new encoding engine. Every quality is now published in AV1 as well as H.264: viewers with a recent browser download up to half as much for the same picture, and everyone else keeps H.264. NVIDIA, Intel and AMD graphics cards are detected and used. Codecs, encoder, quality and highest resolution are settings, for the server or for one video through the API. Read [Upgrading from 2.1 to 2.2](docs/upgrading.md#upgrading-from-21-to-22) first.
+
+### Added
+
+- **AV1 and HEVC.** `VIDEO_CODECS` lists the codecs to publish (default `h264,av1`, `hevc` optional). H.264 is always there, and a player picks what it supports.
+- **Graphics cards.** `VIDEO_ENCODER=auto` uses NVENC or VAAPI when a card works, and the CPU otherwise. Every encoder is tested at boot. A video that fails on the card is encoded on the CPU.
+- **Quality settings.** `VIDEO_QUALITY` (`fast`, `balanced`, `high`) and `VIDEO_MAX_RESOLUTION`.
+- **Per-video encoding through the API.** `POST /v1/assets/:id/process` accepts `encoding: { codecs, encoder, quality, maxResolution }`, and so do the assistant tools that process a video. `GET /v1/config` lists the accepted values. `ENCODING_OVERRIDES` turns this on or off; it is off by default in cloud mode.
+- **Real progress.** `GET /v1/assets/:id` returns the percentage of a running job, shown in the dashboard.
+- `renditions` carry the `encoder` that produced them.
+
+### Changed
+
+- The image ships FFmpeg 8.1 (was Debian's 5.1), checksum-verified, with x264, x265, SVT-AV1, NVENC and VAAPI.
+- The source is decoded once for all qualities and the scrubber preview, instead of once for each. A single upload uses every core instead of four, and encoders are grouped to fit in the memory of the server. FFmpeg runs at a low priority, so the API and the database stay responsive.
+- The master playlist declares the bitrates measured on the files (it declared the ceiling, often twice too high), so players pick a better quality at the start.
+- Segments are fragmented MP4 (CMAF) instead of MPEG-TS, 3 to 6% smaller.
+- The library export copies fragmented MP4 renditions too.
+- Files are uploaded 16 at a time without waiting for the slowest of each batch.
+
+### Fixed
+
+- Portrait videos keep their full size: a 1080 × 1920 phone video was published at about a third of its pixels. Wide films no longer lose their best quality.
+- Reprocessing a video no longer replaces segments that browsers and CDNs keep for a year. Each run writes new files, publishes them last, and the old ones are deleted 6 hours later.
+- Long 4K and 8K encodes are no longer stopped by a fixed time limit: FFmpeg is stopped only when it makes no progress for 10 minutes.
+- Interlaced sources are deinterlaced, sources above 60 fps are brought down to 60 or less, non-square pixels are corrected, and colors no longer shift between qualities on some files.
+- `GET /v1/playback/:playbackId/download` works for videos imported from a URL and for uploads still being archived, with the processed MP4.
+- The quality menu of the player names each quality by its rung on portrait and wide videos (`1080p`, not `1920p` or `800p`).
+
+### Security
+
+- `mysql2` 3.25 (SQL injection fix) and `semver` 7.8.6 (denial of service fix).
+- FFmpeg 8.1 replaces a 2023 version for reading the files people upload.
+- Metadata of the source, such as the place a phone recorded, no longer ends up in public files.
+
 ## [2.1.0] - 2026-12-15
 
 ### Highlights

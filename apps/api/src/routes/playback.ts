@@ -1,13 +1,11 @@
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, isNull } from 'drizzle-orm';
-import { GetObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { and, desc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import { assets, aiJobs, organizations, settings, ASSET_STATUS, S3_PATHS, DEFAULT_SETTINGS, readPublicSettings } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
-import { s3PublicClient } from '../s3.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
-import { findAssetOrFail, getPlaybackUrls, getThumbnailUrl } from '../services/asset.js';
+import { findAssetOrFail, getPlaybackUrls, getThumbnailUrl, sourceArchive } from '../services/asset.js';
+import { mp4Download, sourceDownload } from '../services/source-download.js';
 import { verifySession } from '../middleware/auth.js';
 
 export async function playbackRoutes(app: FastifyInstance) {
@@ -102,7 +100,7 @@ export async function playbackRoutes(app: FastifyInstance) {
   app.get<{ Params: { playbackId: string } }>('/v1/playback/:playbackId/download', async (request) => {
     const { playbackId } = request.params;
     const [asset] = await db
-      .select()
+      .select({ ...getTableColumns(assets), sourceArchive })
       .from(assets)
       .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
       .limit(1);
@@ -110,15 +108,11 @@ export async function playbackRoutes(app: FastifyInstance) {
     if (!asset) throw new NotFoundError('Playback not found');
 
     if (!readPublicSettings(asset.publicSettings).allowDownload) throw new AppError(403, 'Download is not enabled for this video');
-    if (!asset.sourceKey) throw new NotFoundError('No source file available');
 
-    const command = new GetObjectCommand({
-      Bucket: env.S3_BUCKET,
-      Key: asset.sourceKey,
-      ResponseContentDisposition: `attachment; filename="${encodeURIComponent(asset.title)}.mp4"`,
-    });
-
-    const downloadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: 3600 });
-    return { data: { downloadUrl } };
+    // The original, or the processed MP4 when the storage does not hold it: an
+    // imported video, or an upload whose original is still being archived.
+    const file = asset.sourceKey && !asset.sourceArchive ? await sourceDownload(asset) : await mp4Download(asset);
+    if (!file) throw new NotFoundError('No downloadable file available');
+    return { data: { downloadUrl: file.downloadUrl } };
   });
 }

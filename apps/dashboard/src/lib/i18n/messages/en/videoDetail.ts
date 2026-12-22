@@ -70,8 +70,6 @@ export default {
   analyzing: 'Analyzing',
   thumbnails: 'Thumbnails',
   uploadingFiles: 'Saving the files',
-  ai: 'Captions and chapters',
-  finalizing: 'Finalizing',
   transcodingFailed: 'Processing failed',
   errorHelp: 'The original file is kept. Retry processing, or check the technical details below.',
   technicalDetails: 'Technical details',

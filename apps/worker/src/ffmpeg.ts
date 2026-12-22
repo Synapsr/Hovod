@@ -1,5 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
+import os from 'node:os';
 import { promisify } from 'node:util';
+import type { FrameRate } from './encoding/ladder.js';
 
 const capture = promisify(execFile);
 // This input option must precede each -i if a command ever takes multiple inputs.
@@ -9,11 +11,32 @@ const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour default
 const STDERR_RING_SIZE = 40;
 const MAX_ERROR_LENGTH = 900;
 const PROGRESS_LOG_INTERVAL_MS = 10_000;
+/** Scheduling priority of FFmpeg: below the API, the database and this process. */
+const FFMPEG_NICENESS = 10;
+
+export interface FfmpegProgress {
+  /** Position reached in the output, in seconds. */
+  seconds: number;
+}
 
 export interface RunFfmpegOptions {
   timeoutMs?: number;
-  /** Short label used as log prefix, e.g. "720p" */
+  /**
+   * Kill FFmpeg when its output has not moved for this long. For work whose
+   * total duration depends on the machine, where any fixed limit is wrong.
+   */
+  stallTimeoutMs?: number;
+  onProgress?: (progress: FfmpegProgress) => void;
+  /** Short label used as log prefix, e.g. "encode 1/2" */
   label?: string;
+}
+
+/** FFmpeg ended badly. `signal` is set when something killed it (out of memory, most often). */
+export class FfmpegError extends Error {
+  constructor(message: string, readonly signal: NodeJS.Signals | null = null, readonly timedOut = false) {
+    super(message);
+    this.name = 'FfmpegError';
+  }
 }
 
 /** Lines that carry no diagnostic value when picking an error message. */
@@ -26,7 +49,8 @@ function isNoiseLine(line: string): boolean {
   if (/^(Input|Output) #\d+/.test(l) || /^\s+(Stream|Metadata|Duration|Program|Side data|encoder|handler_name|title|creation_time|vendor_id|language|major_brand|minor_version|compatible_brands|comment|timecode)/.test(l)) return true;
   // libx264 end-of-encode statistics and muxer chatter
   if (/^\[libx264 @ [^\]]+\] (using|profile|frame [IPB]:|mb [IPB]|8x8 transform|coded y|i16|i8|i4|ref [PB]|Weighted|kb\/s:|consecutive|direct|final ratefactor|Qavg)/.test(l)) return true;
-  if (/^\[(hls|mp4|mov|segment) @ [^\]]+\] Opening/.test(l)) return true;
+  if (/^Svt\[(info|warn)\]/.test(l) || /^x265 \[info\]/.test(l)) return true;
+  if (/^\[(hls|mp4|mov|segment) @ [^\]]+\] (Opening|track \d+: codec frame size is not set)/.test(l)) return true;
   return false;
 }
 
@@ -42,72 +66,105 @@ export function pickErrorLine(lines: string[]): string | null {
   return pick.trim().slice(0, MAX_ERROR_LENGTH);
 }
 
-export async function runFfmpeg(args: string[], timeoutMsOrOptions?: number | RunFfmpegOptions): Promise<void> {
-  const options: RunFfmpegOptions = typeof timeoutMsOrOptions === 'number'
-    ? { timeoutMs: timeoutMsOrOptions }
-    : (timeoutMsOrOptions ?? {});
+/** Position reported by one block of `-progress` output, or null before the first frame. */
+export function parseProgress(block: string): FfmpegProgress | null {
+  const value = Number(/^out_time_us=(-?\d+)/m.exec(block)?.[1]);
+  return Number.isFinite(value) && value >= 0 ? { seconds: value / 1_000_000 } : null;
+}
+
+export async function runFfmpeg(args: string[], options: RunFfmpegOptions = {}): Promise<void> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const prefix = options.label ? `[ffmpeg:${options.label}]` : '[ffmpeg]';
 
   return new Promise<void>((resolve, reject) => {
-    // warnings/errors only (kept in the ring buffer for error reporting) + periodic progress stats
-    const proc = spawn('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'warning', '-stats', ...LOCAL_INPUT, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let killed = false;
+    // Warnings and errors on stderr (kept in the ring buffer for error reporting), progress on stdout
+    const proc = spawn('ffmpeg', [
+      '-nostdin', '-hide_banner', '-loglevel', 'warning', '-nostats', '-progress', 'pipe:1', '-stats_period', '1',
+      ...LOCAL_INPUT, ...args,
+    ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, SVT_LOG: '1' } });
+    if (proc.pid !== undefined) {
+      try {
+        os.setPriority(proc.pid, FFMPEG_NICENESS);
+      } catch { /* already gone, or not permitted: runs at the default priority */ }
+    }
+
+    let killReason: string | null = null;
     let killTimer: NodeJS.Timeout | null = null;
+    let stallTimer: NodeJS.Timeout | null = null;
     const ring: string[] = [];
-    let lastProgressLog = 0;
     let partial = '';
+    let progressBlock = '';
+    let position = -1;
+    let lastProgressLog = Date.now();
+
+    const kill = (reason: string) => {
+      if (killReason) return;
+      killReason = reason;
+      proc.kill('SIGTERM');
+      // Force kill after 5s if SIGTERM doesn't work
+      killTimer = setTimeout(() => proc.kill('SIGKILL'), 5000);
+    };
+    const { stallTimeoutMs } = options;
+    const watchStall = () => {
+      if (!stallTimeoutMs) return;
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => kill(`made no progress for ${Math.round(stallTimeoutMs / 1000)}s`), stallTimeoutMs);
+    };
+    const timeout = setTimeout(() => kill(`timed out after ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
+    watchStall();
+    const clearTimers = () => {
+      clearTimeout(timeout);
+      if (killTimer) clearTimeout(killTimer);
+      if (stallTimer) clearTimeout(stallTimer);
+    };
+
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk: string) => {
+      progressBlock += chunk;
+      const end = progressBlock.lastIndexOf('progress=');
+      if (end < 0) return;
+      const progress = parseProgress(progressBlock.slice(0, end).split('progress=').pop() ?? '');
+      progressBlock = progressBlock.slice(end + 'progress='.length);
+      if (!progress || progress.seconds <= position) return;
+      position = progress.seconds;
+      watchStall();
+      options.onProgress?.(progress);
+      const now = Date.now();
+      if (now - lastProgressLog >= PROGRESS_LOG_INTERVAL_MS) {
+        lastProgressLog = now;
+        console.log(`${prefix} at ${position.toFixed(0)}s`);
+      }
+    });
 
     const pushLine = (line: string) => {
       const trimmed = line.trimEnd();
       if (!trimmed) return;
       ring.push(trimmed);
       if (ring.length > STDERR_RING_SIZE) ring.shift();
-
-      // Progress lines are emitted very frequently — throttle them in the logs
-      if (/^(frame|size)=/.test(trimmed)) {
-        const now = Date.now();
-        if (now - lastProgressLog >= PROGRESS_LOG_INTERVAL_MS) {
-          lastProgressLog = now;
-          console.log(`${prefix} ${trimmed}`);
-        }
-        return;
-      }
       if (!isNoiseLine(trimmed)) console.log(`${prefix} ${trimmed}`);
     };
-
-    proc.stderr?.setEncoding('utf8');
-    proc.stderr?.on('data', (chunk: string) => {
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', (chunk: string) => {
       partial += chunk;
-      // FFmpeg uses \r for progress updates and \n for regular lines
       const parts = partial.split(/\r\n|\r|\n/);
       partial = parts.pop() ?? '';
       for (const part of parts) pushLine(part);
     });
 
-    const timeout = setTimeout(() => {
-      killed = true;
-      proc.kill('SIGTERM');
-      // Force kill after 5s if SIGTERM doesn't work
-      killTimer = setTimeout(() => proc.kill('SIGKILL'), 5000);
-    }, timeoutMs);
-
     proc.on('error', (err) => {
-      clearTimeout(timeout);
-      if (killTimer) clearTimeout(killTimer);
-      reject(new Error(`Failed to start FFmpeg: ${err.message}`));
+      clearTimers();
+      reject(new FfmpegError(`Failed to start FFmpeg: ${err.message}`));
     });
 
     proc.on('close', (code, signal) => {
-      clearTimeout(timeout);
-      if (killTimer) clearTimeout(killTimer);
+      clearTimers();
       if (partial) pushLine(partial);
-      if (killed) return reject(new Error(`FFmpeg process timed out after ${Math.round(timeoutMs / 1000)}s`));
+      if (killReason) return reject(new FfmpegError(`FFmpeg ${killReason}`, null, true));
       if (code === 0) return resolve();
 
       const detail = pickErrorLine(ring);
       const base = code === null ? `FFmpeg was killed by signal ${signal}` : `FFmpeg exited with code ${code}`;
-      reject(new Error(detail ? `${base}: ${detail}`.slice(0, MAX_ERROR_LENGTH) : base));
+      reject(new FfmpegError(detail ? `${base}: ${detail}`.slice(0, MAX_ERROR_LENGTH) : base, signal));
     });
   });
 }
@@ -115,13 +172,15 @@ export async function runFfmpeg(args: string[], timeoutMsOrOptions?: number | Ru
 /* ─── ffprobe ────────────────────────────────────────────── */
 
 export interface SourceProbe {
-  /** Display width after applying rotation metadata (0 when no video stream) */
+  /** Display width after applying rotation and pixel shape metadata (0 when no video stream) */
   width: number;
   /** Display height after applying rotation metadata (0 when no video stream) */
   height: number;
   duration: number;
-  /** Frames per second of the chosen video stream (0 when unknown) */
-  fps: number;
+  /** Average frame rate of the chosen video stream, as an exact fraction */
+  averageFrameRate: FrameRate | null;
+  /** Rate its timestamps are written for: the same on a constant-rate file, unreliable on a variable one */
+  nominalFrameRate: FrameRate | null;
   /** Absolute stream index of the chosen video stream, or null when none */
   videoStreamIndex: number | null;
   /** Absolute stream index of the first audio stream, or null when none */
@@ -131,12 +190,15 @@ export interface SourceProbe {
   audioCodec: string | null;
   audioChannels: number;
   pixFmt: string | null;
+  colorSpace: string | null;
   colorTransfer: string | null;
   colorPrimaries: string | null;
   /** True when color_transfer is PQ (smpte2084) or HLG (arib-std-b67) */
   isHdr: boolean;
   /** Rotation in degrees from stream side data / tags (0, 90, 180, 270) */
   rotation: number;
+  /** Fields instead of full frames (DVD, broadcast, some cameras) */
+  interlaced: boolean;
 }
 
 interface FfprobeStream {
@@ -149,6 +211,9 @@ interface FfprobeStream {
   r_frame_rate?: string;
   avg_frame_rate?: string;
   pix_fmt?: string;
+  sample_aspect_ratio?: string;
+  field_order?: string;
+  color_space?: string;
   color_transfer?: string;
   color_primaries?: string;
   channels?: number;
@@ -157,12 +222,10 @@ interface FfprobeStream {
   tags?: { rotate?: string };
 }
 
-function parseFps(value: string | undefined): number {
-  if (!value) return 0;
-  const [num, den] = value.split('/').map(Number);
-  if (!num || !den || !Number.isFinite(num) || !Number.isFinite(den)) return 0;
-  const fps = num / den;
-  return Number.isFinite(fps) && fps > 0 ? fps : 0;
+/** `30000/1001` or `4:3` as a fraction; null when missing or zero. */
+function parseFraction(value: string | undefined): FrameRate | null {
+  const [num, den] = (value ?? '').split(/[/:]/).map(Number);
+  return Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0 ? { num, den } : null;
 }
 
 function parseRotation(stream: FfprobeStream): number {
@@ -208,7 +271,7 @@ export async function ffprobe(filePath: string): Promise<SourceProbe> {
   const data = await runFfprobe([
     '-show_entries', [
       'format=duration',
-      'stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate,r_frame_rate,channels,pix_fmt,color_transfer,color_primaries',
+      'stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate,r_frame_rate,channels,pix_fmt,sample_aspect_ratio,field_order,color_space,color_transfer,color_primaries',
       'stream_disposition=attached_pic', 'stream_tags=rotate', 'stream_side_data=rotation',
     ].join(':'),
     filePath,
@@ -228,7 +291,9 @@ export async function ffprobe(filePath: string): Promise<SourceProbe> {
 
   const rotation = video ? parseRotation(video) : 0;
   const swap = rotation === 90 || rotation === 270;
-  const rawWidth = video?.width ?? 0;
+  // Anamorphic files (DVD, HDV) store narrower or wider pixels: encode square ones.
+  const pixelShape = parseFraction(video?.sample_aspect_ratio);
+  const rawWidth = Math.round((video?.width ?? 0) * (pixelShape ? pixelShape.num / pixelShape.den : 1));
   const rawHeight = video?.height ?? 0;
   const colorTransfer = video?.color_transfer ?? null;
 
@@ -236,7 +301,8 @@ export async function ffprobe(filePath: string): Promise<SourceProbe> {
     width: swap ? rawHeight : rawWidth,
     height: swap ? rawWidth : rawHeight,
     duration,
-    fps: video ? (parseFps(video.avg_frame_rate) || parseFps(video.r_frame_rate)) : 0,
+    averageFrameRate: parseFraction(video?.avg_frame_rate),
+    nominalFrameRate: parseFraction(video?.r_frame_rate),
     videoStreamIndex: typeof video?.index === 'number' ? video.index : null,
     audioStreamIndex: typeof audio?.index === 'number' ? audio.index : null,
     hasAudio: !!audio,
@@ -244,21 +310,13 @@ export async function ffprobe(filePath: string): Promise<SourceProbe> {
     audioCodec: audio?.codec_name ?? null,
     audioChannels: audio?.channels ?? 0,
     pixFmt: video?.pix_fmt ?? null,
+    colorSpace: video?.color_space ?? null,
     colorTransfer,
     colorPrimaries: video?.color_primaries ?? null,
     isHdr: colorTransfer === 'smpte2084' || colorTransfer === 'arib-std-b67',
     rotation,
+    interlaced: ['tt', 'bb', 'tb', 'bt'].includes(video?.field_order ?? ''),
   };
-}
-
-/** Probes the actual dimensions of an encoded output (HLS playlist or segment). */
-export async function probeOutputDimensions(filePath: string): Promise<{ width: number; height: number } | null> {
-  const data = await runFfprobe(['-select_streams', 'v:0', '-show_entries', 'stream=width,height', filePath]) as {
-    streams?: { width?: number; height?: number }[];
-  };
-  const stream = data.streams?.find((s) => s.width && s.height);
-  if (!stream || !stream.width || !stream.height) return null;
-  return { width: stream.width, height: stream.height };
 }
 
 /** Probes the duration (seconds) of a media file, 0 when unknown. */
@@ -271,8 +329,8 @@ export async function probeDuration(filePath: string): Promise<number> {
 /* ─── Runtime capability probe ───────────────────────────── */
 
 export interface FfmpegCapabilities {
-  zscale: boolean;
-  tonemap: boolean;
+  /** One-step vectorised HDR conversion (jellyfin-ffmpeg) */
+  tonemapx: boolean;
   /** True when the full HDR → SDR tone-mapping chain can be used */
   hdrToneMapping: boolean;
   version: string;
@@ -300,9 +358,8 @@ export function getFfmpegCapabilities(): Promise<FfmpegCapabilities> {
       } catch { /* ignore */ }
 
       const hasFilter = (name: string) => new RegExp(`^\\s*[.A-Z]{2,3}\\s+${name}\\s`, 'm').test(filters);
-      const zscale = hasFilter('zscale');
-      const tonemap = hasFilter('tonemap');
-      return { zscale, tonemap, hdrToneMapping: zscale && tonemap, version };
+      const tonemapx = hasFilter('tonemapx');
+      return { tonemapx, hdrToneMapping: tonemapx || (hasFilter('zscale') && hasFilter('tonemap')), version };
     })();
   }
   return capabilitiesPromise;

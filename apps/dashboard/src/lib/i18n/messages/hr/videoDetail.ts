@@ -72,8 +72,6 @@ const videoDetail: Messages<'videoDetail'> = {
   analyzing: 'Analiza',
   thumbnails: 'Minijature',
   uploadingFiles: 'Spremanje datoteka',
-  ai: 'Titlovi i poglavlja',
-  finalizing: 'Dovršavanje',
   transcodingFailed: 'Obrada nije uspjela',
   errorHelp: 'Izvorna datoteka je sačuvana. Ponovno pokrenite obradu ili provjerite tehničke pojedinosti u nastavku.',
   technicalDetails: 'Tehničke pojedinosti',
