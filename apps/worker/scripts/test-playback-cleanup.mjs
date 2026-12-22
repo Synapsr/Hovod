@@ -75,6 +75,9 @@ test('replaced renditions go after six hours; everything in use stays', { skip: 
   await video('running', { status: 'processing', job: 'processing' });
   await video('strange', { playlist: 'playback/strange/elsewhere/index.m3u8' });
   await video('empty', { playlist: null });
+  // Processed twice in a row: the first run is old, but its files were replaced an hour ago.
+  await video('again', { finished: 1 });
+  await pool.query("INSERT INTO jobs (asset_id, type, status, updated_at) VALUES ('again', 'transcode', 'completed', ?)", [hoursAgo(10)]);
   // A file another run is writing right now, in a directory no rendition names yet.
   objects['playback/replaced/720p-h264-RUNNINGN/s.m4s'] = hoursAgo(1);
 

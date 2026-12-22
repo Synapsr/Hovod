@@ -7,7 +7,7 @@
  * name Hovod gives, of a video of this database, are ever touched.
  */
 import { DeleteObjectsCommand, ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3';
-import { and, eq, gt, inArray, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, max } from 'drizzle-orm';
 import { assets, ASSET_STATUS, jobs, JOB_STATUS, JOB_TYPE, renditionDirOfKey, renditions, S3_PATHS, type HovodDb } from '@hovod/db';
 
 /** How long replaced renditions remain readable. */
@@ -46,13 +46,14 @@ export function deleteGeneration(s3: S3Client, bucket: string, assetId: string, 
 /** Deletes the renditions replaced more than {@link REPLACED_RENDITIONS_TTL_MS} ago. Idempotent. */
 export async function sweepReplacedRenditions(db: HovodDb, s3: S3Client, bucket: string, now: Date = new Date()): Promise<number> {
   const replacedBefore = new Date(now.getTime() - REPLACED_RENDITIONS_TTL_MS);
-  const finished = await db.selectDistinct({ assetId: jobs.assetId })
+  // Jobs of earlier runs are kept: only the latest one says when the current files took over.
+  const lastRun = max(jobs.updatedAt);
+  const finished = await db.select({ assetId: jobs.assetId })
     .from(jobs)
     .innerJoin(assets, eq(assets.id, jobs.assetId))
-    .where(and(
-      eq(jobs.type, JOB_TYPE.TRANSCODE), eq(jobs.status, JOB_STATUS.COMPLETED), eq(assets.status, ASSET_STATUS.READY),
-      lt(jobs.updatedAt, replacedBefore), gt(jobs.updatedAt, new Date(replacedBefore.getTime() - LOOK_BACK_MS)),
-    ));
+    .where(and(eq(jobs.type, JOB_TYPE.TRANSCODE), eq(jobs.status, JOB_STATUS.COMPLETED), eq(assets.status, ASSET_STATUS.READY)))
+    .groupBy(jobs.assetId)
+    .having(and(lt(lastRun, replacedBefore), gt(lastRun, new Date(replacedBefore.getTime() - LOOK_BACK_MS))));
   if (finished.length === 0) return 0;
 
   const current = new Map<string, Set<string>>();
