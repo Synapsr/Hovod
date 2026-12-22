@@ -5,7 +5,7 @@
 ## All-in-one
 
 1. **Backup**: `docker exec hovod hovod-backup` (and copy the file off-host)
-2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.1.0`)
+2. **Pull**: `docker pull synapsr/hovod:latest` (or a specific version, `synapsr/hovod:2.2.0`)
 3. **Stop**: `docker stop -t 60 hovod` — MariaDB shuts down cleanly
 4. Run `docker rm hovod`, then recreate with the same [docker run command](deployment.md#all-in-one), image tag updated, and the same `/data` volume.
 5. Migrations run **automatically** when the API starts; watch them with `docker logs -f hovod` and wait for `Hovod is ready`.
@@ -23,7 +23,7 @@ docker compose -f docker-compose.prod.yml up -d
 
 Pull the new image and recreate the container as above. One quick migration runs at the first boot. In a split deployment, update the API and the workers together.
 
-**New videos are published in H.264 and AV1.** Viewers whose browser plays AV1 download about half as much in 1080p. In exchange, a video takes about 1.5 times the storage of H.264 alone, and a 1080p one about 40% more CPU time than in 2.1. To keep H.264 only, set `VIDEO_CODECS=h264` on the worker.
+**New videos are published in H.264 and AV1.** Viewers whose browser plays AV1 download about half as much in 1080p. In exchange, the streaming files take about 1.5 times the storage of H.264 alone (the original and the MP4 do not change), and a 1080p video about 40% more CPU time than in 2.1. To keep H.264 only, set `VIDEO_CODECS=h264` on the worker.
 
 **Existing videos do not change** and keep playing. Reprocess the ones you want in AV1, from the video page or with `POST /v1/assets/:id/process`.
 
@@ -86,7 +86,7 @@ Open the one-time link within an hour and set a new password. Keep the link priv
 
 Always upgrade **one major version at a time** and read the [CHANGELOG](../CHANGELOG.md). To roll back, stop the container, start the previous image tag with the same volume, and restore the pre-upgrade backup if the schema changed. Keep traffic paused until the application and database versions match.
 
-Pin a version in production (`synapsr/hovod:2`, `synapsr/hovod:2.1`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
+Pin a version in production (`synapsr/hovod:2`, `synapsr/hovod:2.2`) rather than `latest`. Images are published for `linux/amd64` and `linux/arm64`.
 
 ## Upgrading a local stack
 
